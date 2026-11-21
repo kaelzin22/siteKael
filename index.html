@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1">
+  <title>Minhas Finanças</title>
+  <meta name="description" content="Assistente pessoal de finanças com registro por voz.">
+  <meta name="theme-color" content="#0f1115">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Finanças">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <p class="eyebrow" id="greeting">Olá</p>
+      <h1 id="page-title">Início</h1>
+    </div>
+    <div class="month-nav" id="month-nav" hidden>
+      <button class="icon-btn" data-month="-1" aria-label="Mês anterior">‹</button>
+      <span id="month-label">—</span>
+      <button class="icon-btn" data-month="1" aria-label="Próximo mês">›</button>
+    </div>
+  </header>
+
+  <main id="app">
+    <!-- INÍCIO -->
+    <section class="view" id="view-home">
+      <div class="card hero">
+        <p class="label">Total guardado</p>
+        <p class="hero-value" id="total-balance">R$ 0,00</p>
+        <div class="accounts">
+          <button class="account" data-adjust="banco">
+            <span class="acc-icon">🏦</span>
+            <span><small>Banco</small><strong id="bal-banco">R$ 0,00</strong></span>
+          </button>
+          <button class="account" data-adjust="especie">
+            <span class="acc-icon">💵</span>
+            <span><small>Espécie</small><strong id="bal-especie">R$ 0,00</strong></span>
+          </button>
+        </div>
+        <p class="hint">Toque em Banco ou Espécie para ajustar o saldo atual.</p>
+      </div>
+
+      <div class="card assistant">
+        <p class="label">Assistente</p>
+        <form id="assistant-form" class="assistant-row" autocomplete="off">
+          <input id="assistant-input" type="text" placeholder="Ex.: gastei 35 reais no almoço" enterkeyhint="send">
+          <button type="button" class="mic-inline" id="mic-inline" aria-label="Falar">🎙️</button>
+          <button type="submit" class="send" aria-label="Enviar">➤</button>
+        </form>
+        <div class="examples" id="examples"></div>
+      </div>
+
+      <div class="quick">
+        <button data-new="despesa"><span class="q-ico out">−</span>Gasto</button>
+        <button data-new="receita"><span class="q-ico in">+</span>Entrada</button>
+        <button data-new="transferencia"><span class="q-ico tr">⇄</span>Transferir</button>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2>Este mês</h2><span class="muted" id="home-month"></span></div>
+        <div class="stats">
+          <div><small>Entradas</small><strong class="pos" id="m-in">R$ 0</strong></div>
+          <div><small>Gastos</small><strong class="neg" id="m-out">R$ 0</strong></div>
+          <div><small>Saldo do mês</small><strong id="m-net">R$ 0</strong></div>
+        </div>
+        <div id="home-cats" class="cat-bars"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2>Últimos registros</h2><button class="link" data-goto="records">Ver todos</button></div>
+        <div id="home-recent" class="tx-list"></div>
+      </div>
+    </section>
+
+    <!-- REGISTROS -->
+    <section class="view" id="view-records" hidden>
+      <div class="stats card">
+        <div><small>Entradas</small><strong class="pos" id="r-in">R$ 0</strong></div>
+        <div><small>Gastos</small><strong class="neg" id="r-out">R$ 0</strong></div>
+        <div><small>Saldo</small><strong id="r-net">R$ 0</strong></div>
+      </div>
+      <div class="chips" id="filter-chips"></div>
+      <div id="records-list"></div>
+    </section>
+
+    <!-- RESUMO -->
+    <section class="view" id="view-summary" hidden>
+      <div class="card">
+        <div class="card-head"><h2>Gastos nos últimos 6 meses</h2></div>
+        <div id="trend-chart" class="trend"></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>Gastos por categoria</h2><span class="muted" id="sum-month"></span></div>
+        <div id="sum-cats" class="cat-bars"></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>Números do mês</h2></div>
+        <div class="kpis" id="kpis"></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>Histórico mensal</h2></div>
+        <div class="table-wrap"><table id="history-table"></table></div>
+      </div>
+    </section>
+
+    <!-- AJUSTES -->
+    <section class="view" id="view-settings" hidden>
+      <div class="card">
+        <h2>Saldos</h2>
+        <p class="muted">Informe quanto você tem hoje. O app cria um ajuste para chegar nesse valor.</p>
+        <div class="settings-row"><span>🏦 Banco</span><button class="btn small" data-adjust="banco">Ajustar</button></div>
+        <div class="settings-row"><span>💵 Espécie</span><button class="btn small" data-adjust="especie">Ajustar</button></div>
+      </div>
+      <div class="card">
+        <h2>Preferências</h2>
+        <label class="settings-row"><span>Conta padrão dos gastos</span>
+          <select id="pref-account"><option value="banco">Banco</option><option value="especie">Espécie</option></select>
+        </label>
+        <label class="settings-row"><span>Confirmar antes de salvar o que eu falar</span>
+          <input type="checkbox" id="pref-confirm" checked>
+        </label>
+        <label class="settings-row"><span>Seu nome</span>
+          <input type="text" id="pref-name" placeholder="Opcional" class="text-in">
+        </label>
+      </div>
+      <div class="card">
+        <h2>Backup</h2>
+        <p class="muted">Os dados ficam só neste aparelho. Faça backup de vez em quando.</p>
+        <div class="btn-row">
+          <button class="btn" id="btn-export">Exportar backup</button>
+          <label class="btn">Importar backup<input type="file" id="btn-import" accept="application/json" hidden></label>
+        </div>
+        <button class="btn danger" id="btn-reset">Apagar todos os dados</button>
+      </div>
+      <div class="card">
+        <h2>Como falar com o assistente</h2>
+        <ul class="tips">
+          <li>“Gastei <b>45 reais</b> no <b>mercado</b>”</li>
+          <li>“Paguei <b>120</b> de <b>luz</b> no pix”</li>
+          <li>“Comprei uma camisa de 80 <b>em dinheiro</b>”</li>
+          <li>“<b>Recebi</b> 3 mil de salário”</li>
+          <li>“<b>Saquei</b> 200” (banco → espécie)</li>
+          <li>“<b>Depositei</b> 150” (espécie → banco)</li>
+          <li>“<b>Ontem</b> gastei 30 na farmácia” · “<b>dia 5</b> paguei 90 de internet”</li>
+        </ul>
+      </div>
+      <p class="version muted">Minhas Finanças · v1.0</p>
+    </section>
+  </main>
+
+  <nav class="tabbar">
+    <button class="tab active" data-tab="home"><span>🏠</span>Início</button>
+    <button class="tab" data-tab="records"><span>📋</span>Registros</button>
+    <button class="mic-fab" id="mic-fab" aria-label="Registrar por voz">🎙️</button>
+    <button class="tab" data-tab="summary"><span>📊</span>Resumo</button>
+    <button class="tab" data-tab="settings"><span>⚙️</span>Ajustes</button>
+  </nav>
+
+  <!-- Overlay de voz -->
+  <div class="overlay" id="voice-overlay" hidden>
+    <div class="voice-box">
+      <div class="pulse"><span>🎙️</span></div>
+      <p class="voice-status" id="voice-status">Pode falar…</p>
+      <p class="voice-text" id="voice-text"></p>
+      <button class="btn" id="voice-stop">Concluir</button>
+    </div>
+  </div>
+
+  <!-- Formulário (bottom sheet) -->
+  <div class="overlay" id="sheet-overlay" hidden>
+    <form class="sheet" id="tx-form" autocomplete="off">
+      <div class="grabber"></div>
+      <div class="sheet-head">
+        <h2 id="sheet-title">Novo registro</h2>
+        <button type="button" class="icon-btn" id="sheet-close" aria-label="Fechar">✕</button>
+      </div>
+      <p class="heard" id="heard" hidden></p>
+      <div class="segmented" id="type-seg">
+        <button type="button" data-type="despesa">Gasto</button>
+        <button type="button" data-type="receita">Entrada</button>
+        <button type="button" data-type="transferencia">Transferência</button>
+      </div>
+      <label class="amount-field">
+        <span>R$</span>
+        <input id="f-amount" inputmode="decimal" placeholder="0,00" required>
+      </label>
+      <input id="f-desc" class="text-in" placeholder="Descrição (opcional)">
+      <div id="cat-field">
+        <p class="label">Categoria</p>
+        <div class="cat-grid" id="cat-grid"></div>
+      </div>
+      <div id="acc-field">
+        <p class="label" id="acc-label">Conta</p>
+        <div class="segmented" id="acc-seg">
+          <button type="button" data-acc="banco">🏦 Banco</button>
+          <button type="button" data-acc="especie">💵 Espécie</button>
+        </div>
+      </div>
+      <label class="settings-row"><span>Data</span><input type="date" id="f-date" required></label>
+      <div class="btn-row">
+        <button type="button" class="btn danger" id="f-delete" hidden>Excluir</button>
+        <button type="submit" class="btn primary">Salvar</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="toast" id="toast" hidden></div>
+  <div class="tooltip" id="tooltip" hidden></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
