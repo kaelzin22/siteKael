@@ -1,0 +1,13 @@
+{
+  "name": "controle-cortes",
+  "version": "1.0.0",
+  "description": "Sistema de controle de entrada e saída de cortes (estoque) com login por empresa.",
+  "main": "server.js",
+  "private": true,
+  "engines": {
+    "node": ">=22.5"
+  },
+  "scripts": {
+    "start": "node --no-warnings server.js"
+  }
+}
