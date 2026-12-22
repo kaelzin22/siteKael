@@ -162,7 +162,7 @@
       h('header', { class: 'barra' },
         h('div', { class: 'barra-esq' }, els.perfilBtn, els.menu),
         h('nav', { class: 'abas', attrs: { 'aria-label': 'Abas' } }, els.abas),
-        h('div', { class: 'barra-dir' }, h('span', { class: 'barra-nome', text: UI.NOME_APP, title: UI.NOME_APP }), els.sync, els.config)),
+        h('div', { class: 'barra-dir' }, h('span', { class: 'barra-marca', title: UI.NOME_APP }, UI.logo(15), h('span', { class: 'barra-nome', text: UI.NOME_APP })), els.sync, els.config)),
       els.faixa,
       h('div', { class: 'rolagem' }, els.conteudo));
 

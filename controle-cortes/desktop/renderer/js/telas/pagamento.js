@@ -67,7 +67,7 @@
           : 'Sua assinatura precisa ser ativada';
     limpar(raiz).appendChild(h('div', { class: 'tela-pagamento' },
       h('header', { class: 'pag-topo' },
-        h('div', { class: 'marca marca-escura' }, h('span', { class: 'marca-ic' }, icone('tesoura', 20)), h('span', { class: 'marca-nome', text: UI.NOME_APP })),
+        h('div', { class: 'marca marca-escura' }, h('span', { class: 'marca-ic' }, UI.logo(30)), h('span', { class: 'marca-nome', text: UI.NOME_APP })),
         h('div', { class: 'pag-topo-dir' },
           h('span', { class: 'conta-chip' }, avatar(conta.nome, 'avatar-p avatar-conta'),
             h('span', { class: 'conta-chip-txt' }, h('strong', { text: conta.nome || '' }), h('span', { text: '@' + (conta.usuario || '') }))),

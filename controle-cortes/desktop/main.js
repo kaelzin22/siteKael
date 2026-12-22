@@ -52,6 +52,7 @@ if (!app.requestSingleInstanceLock()) {
       minHeight: 640,
       backgroundColor: '#eef2f7',
       title: 'BN ESTOQUE',
+      icon: path.join(__dirname, 'renderer', 'img', 'icone.png'),
       show: false,
       webPreferences: {
         preload: path.join(__dirname, 'preload.js'),

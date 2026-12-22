@@ -79,6 +79,20 @@
     s.innerHTML = P[nome] || P.info; // desenho fixo do app
     return s;
   }
+  // Logo do BN ESTOQUE (caixa com "BN"), preenchida com a cor do texto (currentColor).
+  const LOGO = 'M33 161L343 0L461 58L154 232ZM191 250L496 79L647 158L339 335ZM0 181L318 364L318 502Q319 528 285 530Q306 537 316 566L316 768L0 577ZM84 316L236 406L236 474L84 384ZM83 472L236 565L236 633L83 540ZM357 367L466 303L594 454L594 231L680 182L680 577L599 626L448 448L448 715L357 772Z';
+  function logo(altura = 24, classe = '') {
+    const s = document.createElementNS(NS, 'svg');
+    s.setAttribute('viewBox', '0 0 680 772');
+    s.setAttribute('height', altura); s.setAttribute('width', Math.round(altura * 680 / 772 * 10) / 10);
+    s.setAttribute('aria-hidden', 'true');
+    s.setAttribute('class', ('logo ' + classe).trim());
+    const p = document.createElementNS(NS, 'path');
+    p.setAttribute('d', LOGO); p.setAttribute('fill', 'currentColor'); p.setAttribute('fill-rule', 'evenodd');
+    s.appendChild(p);
+    return s;
+  }
   window.UI = window.UI || {};
   window.UI.icone = icone;
+  window.UI.logo = logo;
 })();

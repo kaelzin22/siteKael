@@ -184,8 +184,9 @@ select { appearance: none; padding-right: 38px; cursor: pointer; background-imag
 .cab-ordenar { display: inline-flex; align-items: center; gap: 5px; border: 0; background: none; padding: 4px 6px; margin: -4px -6px; border-radius: 7px; font: inherit; color: var(--noite); text-transform: inherit; letter-spacing: inherit; cursor: pointer; white-space: nowrap; }
 .cab-ordenar:hover { background: var(--borda-2); }
 .cab-ordenar:focus-visible { outline: 2px solid var(--noite-3); outline-offset: 1px; }
-.marca-ic { width: 38px; height: 38px; border-radius: 11px; display: grid; place-items: center; background: #eef2f7; color: var(--noite); }
-.marca-escura .marca-ic { background: var(--noite); color: #fff; }
+.marca-ic { display: inline-flex; align-items: center; color: #fff; }
+.marca-escura .marca-ic { color: var(--noite); }
+.logo { display: block; flex-shrink: 0; }
 
 /* ---------------- Tela de registro/login ---------------- */
 .tela-auth { min-height: 100vh; display: grid; grid-template-columns: minmax(380px, 40%) 1fr; }
@@ -283,7 +284,8 @@ select { appearance: none; padding-right: 38px; cursor: pointer; background-imag
 @font-face { font-family: 'Montserrat'; font-style: normal; font-weight: 700; font-display: swap; src: url('fontes/montserrat-latin-700-normal.woff2') format('woff2'); }
 .barra { position: fixed; top: 0; left: 0; right: 0; height: var(--barra-h); background: var(--noite); color: #fff; display: flex; align-items: center; gap: 20px; padding: 0 20px; z-index: 20; box-shadow: 0 2px 12px rgba(11, 19, 32, .2); }
 /* Nome do programa: bem discreto dentro do app (maior só nas telas de entrada). */
-.barra-nome { font-family: 'Montserrat', system-ui, sans-serif; font-weight: 700; font-size: 10.5px; letter-spacing: .18em; color: #6f7d95; white-space: nowrap; user-select: none; margin-right: 6px; }
+.barra-marca { display: inline-flex; align-items: center; gap: 7px; color: #6f7d95; margin-right: 6px; user-select: none; }
+.barra-nome { font-family: 'Montserrat', system-ui, sans-serif; font-weight: 700; font-size: 10.5px; letter-spacing: .18em; color: #6f7d95; white-space: nowrap; }
 .barra-esq { position: relative; display: flex; align-items: center; }
 .barra-perfil { display: flex; align-items: center; gap: 10px; padding: 5px 12px 5px 5px; border-radius: 30px; border: 1px solid transparent; background: none; color: #fff; max-width: 240px; text-align: left; }
 .barra-perfil-txt { display: flex; flex-direction: column; min-width: 0; line-height: 1.2; }
