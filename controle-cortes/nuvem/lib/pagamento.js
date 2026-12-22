@@ -123,8 +123,11 @@ function processarEventoPagamento(ctx, corpo) {
     // CONFIRMED e RECEIVED chegam para o mesmo pagamento: credita uma vez só.
     if (db.prepare('SELECT 1 FROM pagamentos WHERE pagamento_id = ?').get(pagamentoId)) return { ok: true, repetido: true };
     const cobranca = db.prepare('SELECT conta_id, valor_centavos, forma, modo_teste FROM cobrancas WHERE id = ?').get(pagamentoId);
-    // Defesa extra: o valor recebido não pode ser menor que o cobrado.
-    if (cobranca && typeof pagamento.value === 'number' && Math.round(pagamento.value * 100) < cobranca.valor_centavos) {
+    // Defesa extra: o valor recebido não pode ser menor que o cobrado. Valor que não é número (ex.: "9.99")
+    // não passa; pagamento sem cobrança nossa (só externalReference) precisa trazer valor ≥ mensalidade.
+    const valorRecebido = typeof pagamento.value === 'number' && Number.isFinite(pagamento.value) ? Math.round(pagamento.value * 100) : null;
+    const minimo = cobranca ? cobranca.valor_centavos : ctx.config.mensalidadeCentavos;
+    if ((pagamento.value !== undefined || !cobranca) && (valorRecebido === null || valorRecebido < minimo)) {
       console.warn(`[asaas] pagamento ${pagamentoId} com valor ${pagamento.value} menor que o cobrado — ignorado.`);
       return { ok: true, ignorado: true };
     }

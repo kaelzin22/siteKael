@@ -3,6 +3,9 @@
 // Roda a cada 30s e logo depois de cada alteração. Não depende do Electron.
 
 const LOTE_ENVIO = 500;
+// A nuvem recusa corpos acima de 1 MB (CORPO_GRANDE). 500 cortes com textos longos (acentos, €...)
+// passam disso; sem este limite a fila travava para sempre.
+const LIMITE_BYTES_ENVIO = 512 * 1024;
 const ESPERA_APOS_ALTERACAO_MS = 400;
 
 /**
@@ -33,8 +36,11 @@ function criarSincronizador({ chamar, conta, aoMudar = () => {}, antesDeSincroni
   async function enviarPendentes() {
     let voltas = 0;
     while (conta.dados.outbox.length && voltas++ < 1000) {
-      const lote = conta.pendentes(LOTE_ENVIO);
-      if (!lote.length) { conta.dados.outbox = []; break; }
+      let lote = conta.pendentes(LOTE_ENVIO);
+      while (lote.length > 1 && Buffer.byteLength(JSON.stringify({ mudancas: lote })) > LIMITE_BYTES_ENVIO) {
+        lote = lote.slice(0, Math.ceil(lote.length / 2));
+      }
+      if (!lote.length) { conta.dados.outbox = conta.dados.outbox.filter((id) => conta.dados.cortes[id]); continue; } // ids sem corte (arquivo editado à mão): tira só eles
       const antes = conta.dados.outbox.length;
       const resp = await chamar('POST', '/v1/sync', { mudancas: lote });
       conta.confirmarEnvio(resp, lote);
@@ -61,7 +67,8 @@ function criarSincronizador({ chamar, conta, aoMudar = () => {}, antesDeSincroni
       if (antesDeSincronizar) await antesDeSincronizar();
       await enviarPendentes();
       estado.recebidos = await baixarNovidades();
-      conta.aplicarRetencao();
+      // Cortes que somem pela retenção também contam: a tela e o backup automático precisam se atualizar.
+      estado.recebidos += conta.aplicarRetencao();
       estado.online = true;
       estado.erro = null;
       estado.ultimaSync = relogio().toISOString();

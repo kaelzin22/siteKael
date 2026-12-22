@@ -75,7 +75,7 @@ test('pagamento em modo teste e webhook do Asaas', async (t) => {
     // sync liberado
     assert.equal((await n.chamar('GET', '/v1/sync?desde=0', { token: s.access_token })).status, 200);
     // outro pagamento (por externalReference) soma mais um mês a partir do pago_ate
-    await webhook({ id: 'evt_c', event: 'PAYMENT_RECEIVED', payment: { id: 'pay_outro', externalReference: s.conta.id } });
+    await webhook({ id: 'evt_c', event: 'PAYMENT_RECEIVED', payment: { id: 'pay_outro', value: 99.9, externalReference: s.conta.id } });
     eu = await n.chamar('GET', '/v1/eu', { token: s.access_token });
     assert.equal(eu.dados.conta.pago_ate, somarMeses(esperado, 1));
     // eventos desconhecidos são aceitos e ignorados

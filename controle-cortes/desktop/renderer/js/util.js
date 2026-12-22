@@ -49,8 +49,10 @@
   const fmtReal = (c) => (Number(c || 0) / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
   const lerValor = (s) => {
     const t = String(s ?? '').trim().replace(/\s|R\$/g, '');
-    if (!t) return NaN;
-    const n = Number(t.includes(',') ? t.replace(/\./g, '').replace(',', '.') : t);
+    // Só dígitos, ponto e vírgula (nada de letras, sinal, "1e3" ou "0x1F").
+    if (!/^[\d.,]*\d[\d.,]*$/.test(t)) return NaN;
+    // "1.234,56" → 1234.56 · "1.234" → 1234 (ponto de milhar) · "12.50" → 12.5
+    const n = Number(t.includes(',') ? t.replace(/\./g, '').replace(',', '.') : /^\d{1,3}(\.\d{3})+$/.test(t) ? t.replace(/\./g, '') : t);
     return Number.isFinite(n) ? n : NaN;
   };
   const paraCentavos = (s) => { const n = lerValor(s); return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) : NaN; };
@@ -267,7 +269,7 @@
     }
     input.addEventListener('input', (e) => { if (e.isTrusted !== false && document.activeElement === input) abrir(); });
     input.addEventListener('click', abrir);
-    input.addEventListener('blur', () => setTimeout(fechar, 120));
+    input.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== input) fechar(); }, 120));
     input.addEventListener('keydown', (e) => {
       if (lista.hidden) return;
       if (e.key === 'ArrowDown') { e.preventDefault(); ativo = Math.min(itens.length - 1, ativo + 1); marcar(); }

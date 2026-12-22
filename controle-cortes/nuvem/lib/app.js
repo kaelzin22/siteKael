@@ -31,7 +31,8 @@ function lerConfig(sobrescrever = {}) {
     adminUsuario: env.ADMIN_USUARIO || 'mickael2254',
     adminSenha: env.ADMIN_SENHA || 'mickael2254',
     adminPadrao: !env.ADMIN_USUARIO || !env.ADMIN_SENHA,
-    limiteEntrar: 20,      // por IP a cada 15 min
+    limiteEntrar: 300,     // tentativas de login (certas ou erradas) por IP a cada 15 min — teto anti-abuso
+    limiteEntrarErrosIp: 20, // senhas ERRADAS por IP a cada 15 min (clientes atrás do mesmo IP não se bloqueiam)
     limiteRegistrar: 10,   // por IP a cada hora
     limiteRenovar: 120,    // por IP a cada 15 min
     limiteEntrarUsuario: 20, // por usuário a cada 15 min (ataque distribuído contra uma senha)
@@ -73,6 +74,7 @@ function criarNuvem(sobrescrever = {}) {
 
   const limites = {
     entrar: criarLimitador({ maximo: config.limiteEntrar, janelaMs: 15 * 60_000 }),
+    entrarErrosIp: criarLimitador({ maximo: config.limiteEntrarErrosIp, janelaMs: 15 * 60_000 }),
     registrar: criarLimitador({ maximo: config.limiteRegistrar, janelaMs: 60 * 60_000 }),
     renovar: criarLimitador({ maximo: config.limiteRenovar, janelaMs: 15 * 60_000 }),
     entrarUsuario: criarLimitador({ maximo: config.limiteEntrarUsuario, janelaMs: 15 * 60_000 }),
@@ -99,8 +101,18 @@ function criarNuvem(sobrescrever = {}) {
     ['POST', /^\/v1\/entrar$/, async (req) => {
       limites.entrar('e:' + ip(req));
       const c = await corpo(req);
-      limites.entrarUsuario(chaveUsuario(c));
-      return auth.entrar(ctx, c);
+      // Por usuário só contam as senhas erradas: quem acerta a senha várias vezes (3 computadores
+      // abrindo e fechando a conta) não pode ficar bloqueado.
+      const chaveU = chaveUsuario(c);
+      const chaveIp = 'x:' + ip(req);
+      limites.entrarErrosIp.conferir(chaveIp);
+      limites.entrarUsuario.conferir(chaveU);
+      try {
+        return auth.entrar(ctx, c);
+      } catch (e) {
+        if (e && e.codigo === 'SENHA_INCORRETA') { limites.entrarUsuario(chaveU); limites.entrarErrosIp(chaveIp); }
+        throw e;
+      }
     }],
     ['POST', /^\/v1\/renovar$/, async (req) => { limites.renovar('n:' + ip(req)); return auth.renovar(ctx, await corpo(req)); }],
     ['POST', /^\/v1\/sair$/, async (req) => auth.sair(ctx, req, await corpo(req))],

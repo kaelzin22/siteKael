@@ -52,7 +52,7 @@
     const conta = login.conta || {};
     // "obrigatório" = o sistema está travado até pagar. Senão é um pagamento antecipado (Configurações → Assinatura).
     const obrigatorio = !podeVoltar || !!login.precisaPagar;
-    let vivo = true, confirmado = false, timer = null, pagoAteInicial = conta.pago_ate || null, historicoInicial = null;
+    let vivo = true, confirmado = false, timer = null, pagoAteInicial = conta.pago_ate || null, historicoInicial = null, carregado = false;
 
     const lado = h('section', { class: 'pag-resumo' }, carregando());
     const direita = h('section', { class: 'pag-form cartao' }, carregando());
@@ -75,7 +75,7 @@
           botao({ texto: 'Sair da conta', icone: 'sair', classe: obrigatorio ? 'btn-sec' : 'btn-fantasma', aoClicar: () => UI.app.sairDaConta() }))),
       h('main', { class: 'pag-meio' },
         h('div', { class: 'pag-titulo' },
-          h('h1', { text: titulo }),
+          h('h1', { class: 'pag-h1', text: titulo }),
           h('p', { class: 'sub', text: 'Pague por Pix ou boleto. A liberação é automática: assim que o pagamento cair, o sistema libera sozinho em todos os seus computadores.' })),
         aviso,
         h('div', { class: 'pag-grade' }, lado, direita))));
@@ -89,6 +89,8 @@
           if (vivo && !confirmado && est && est.precisaPagar === false) confirmar(est);
         } else {
           const est = await cc().pagamento.estado();
+          // Sem a base (a 1ª consulta falhou, ex.: sem internet): esta vira a base; nada a comparar ainda.
+          if (!carregado) { carregado = true; pagoAteInicial = est.pago_ate || pagoAteInicial; historicoInicial = Array.isArray(est.historico) ? est.historico.length : null; return; }
           const mudouPagoAte = est.pago_ate && est.pago_ate !== pagoAteInicial;
           const novoPagamento = historicoInicial != null && Array.isArray(est.historico) && est.historico.length > historicoInicial;
           if (vivo && !confirmado && (mudouPagoAte || novoPagamento)) confirmar(null, est.pago_ate);
@@ -131,16 +133,25 @@
 
     // ---------- Conteúdo ----------
     (async () => {
-      let est;
+      let est, consultou = true;
       try { est = await cc().pagamento.estado(); }
       catch (err) {
+        consultou = false;
         if (err && err.codigo === 'NAO_PRECISA_PAGAR') { UI.app.aposPagamento(); return; }
-        est = { status: conta.status, pago_ate: conta.pago_ate, dias_restantes: conta.dias_restantes, valor_centavos: VALOR_PADRAO, cobranca_atual: null, historico: [] };
+        // Sem resposta da nuvem (ex.: venceu sem internet): se está travado, a licença não vale — mostra "Vencida".
+        est = { status: conta.status, pago_ate: conta.pago_ate, dias_restantes: conta.dias_restantes, licenca_ativa: obrigatorio ? false : undefined, valor_centavos: VALOR_PADRAO, cobranca_atual: null, historico: [] };
         toast(err.message || 'Não foi possível consultar a assinatura.', 'erro');
       }
       if (!vivo || confirmado) return;
-      if (est.pago_ate && !pagoAteInicial) pagoAteInicial = est.pago_ate;
-      historicoInicial = Array.isArray(est.historico) ? est.historico.length : null;
+      // A base é o que a nuvem diz AGORA (o pago_ate do login pode estar velho: pagou em outro PC, admin deu +1 mês);
+      // senão a 1ª verificação "via" um pagamento que não aconteceu.
+      if (consultou) {
+        if (est.pago_ate) pagoAteInicial = est.pago_ate;
+        historicoInicial = Array.isArray(est.historico) ? est.historico.length : null;
+        carregado = true;
+      }
+      // Conta bloqueada pelo administrador: não dizer "venceu" (pode ter dias pagos sobrando).
+      if (est.status === 'cancelada' && obrigatorio) { const t = raiz.querySelector('.pag-h1'); if (t) t.textContent = 'Sua conta está bloqueada'; }
       desenharResumo(lado, est);
       if (est.cobranca_atual) desenharCobranca(direita, est.cobranca_atual, est);
       else desenharEscolha(direita, est);
@@ -199,7 +210,7 @@
         finally { ocupado(bGerar, false); }
       });
       limpar(alvo).append(form,
-        est.modo_teste ? avisoTeste('Modo teste: nenhuma cobrança real é feita. Você pode simular o pagamento direto, sem gerar cobrança.') : null,
+        est.modo_teste ? avisoTeste('Modo teste: nenhuma cobrança real é feita. Você pode simular o pagamento direto, sem gerar cobrança.') : '', // '' e não null: Element.append(null) escreve "null" na tela
         h('p', { class: 'pag-seguro' }, icone('escudo', 15), h('span', { text: 'Cobrança gerada pelo Asaas. Não guardamos dados de cartão nem de banco.' })));
     }
 
@@ -247,7 +258,7 @@
               !pix && cob.boleto_url ? botao({ texto: 'Abrir boleto', icone: 'link', classe: 'btn-sec', aoClicar: () => abrirLink(cob.boleto_url) }) : null),
             h('p', { class: 'dica', text: pix ? 'Abra o app do seu banco, escolha Pix copia e cola e cole o código.' : 'Pague no app do banco ou em lotérica.' }))),
         esperando,
-        teste ? avisoTeste('Modo teste: esta cobrança é fictícia. Use o botão ao lado para simular o pagamento e ver a liberação automática.') : null,
+        teste ? avisoTeste('Modo teste: esta cobrança é fictícia. Use o botão ao lado para simular o pagamento e ver a liberação automática.') : '',
         h('div', { class: 'pag-rodape' },
           h('button', { class: 'link', type: 'button', text: 'Gerar outra cobrança', on: { click: () => desenharEscolha(alvo, est) } }),
           h('span', { class: 'dica', text: 'Não precisa clicar em nada depois de pagar.' })));

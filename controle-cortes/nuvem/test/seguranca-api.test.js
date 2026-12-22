@@ -114,7 +114,7 @@ test('webhook desligado quando ASAAS_WEBHOOK_TOKEN não está definido', async (
 });
 
 test('limites de tentativas: por usuário, por conta (cobranças) e IP atrás de proxy', async (t) => {
-  const n = await subirNuvem({ limiteEntrarUsuario: 3, limitePagamento: 2, limiteEntrar: 4, confiarProxy: true });
+  const n = await subirNuvem({ limiteEntrarUsuario: 3, limitePagamento: 2, limiteEntrarErrosIp: 4, confiarProxy: true });
   t.after(() => n.fechar());
   const s = await n.registrar();
   const usuario = (await n.chamar('GET', '/v1/eu', { token: s.access_token })).dados.conta.usuario;

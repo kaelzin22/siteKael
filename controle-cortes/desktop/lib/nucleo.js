@@ -26,7 +26,7 @@ const temporizadorPadrao = {
 };
 
 /** Sessão com a nuvem: access token em memória, refresh token guardado (cifrado) na conta local. */
-function criarSessao({ api, conta, deviceId, aoAtualizar, accessToken = null }) {
+function criarSessao({ api, conta, deviceId, aoAtualizar, aoEncerrar = () => {}, accessToken = null }) {
   let access = accessToken;
   let renovando = null;
 
@@ -42,9 +42,15 @@ function criarSessao({ api, conta, deviceId, aoAtualizar, accessToken = null }) 
         return r;
       } catch (e) {
         if (e.status === 401) {
+          // A nuvem encerrou a sessão (computador desconectado, senha trocada em outro computador...):
+          // apaga também a licença local, senão o computador continuaria usando a conta (e abrindo sem
+          // internet com a senha antiga) até o vencimento. Para voltar: entrar de novo, com internet.
           conta.guardarRefresh(null);
+          conta.dados.licenca = null;
           conta.salvar();
-          throw new ErroApp('Sua sessão expirou. Saia da conta e entre de novo com a senha.', 'SESSAO_EXPIRADA');
+          const erro = new ErroApp('Este computador foi desconectado da conta (ou a senha foi trocada). Entre de novo com a senha da conta.', 'SESSAO_EXPIRADA');
+          aoEncerrar(erro);
+          throw erro;
         }
         throw e;
       }
@@ -233,7 +239,8 @@ function criarNucleo({
     if (st.online) a.offline = false;
     const lic = situacaoLicenca(a.conta);
     a.precisaPagarAnterior = !lic.valida;
-    emitir('sync', { ...st, licencaValida: lic.valida, precisaPagar: !lic.valida, perfilAtual: a.perfilAtual ? { ...a.perfilAtual } : null });
+    // `conta` (nome, pago_ate, dias...) vai junto: pagou/renomeou em outro computador → a tela se atualiza.
+    emitir('sync', { ...st, licencaValida: lic.valida, precisaPagar: !lic.valida, perfilAtual: a.perfilAtual ? { ...a.perfilAtual } : null, conta: contaParaTela(a.conta, lic.valida) });
   }
 
   /**
@@ -299,7 +306,16 @@ function criarNucleo({
   // ---------- abrir / fechar a conta ----------
   function ativar(conta, { accessToken = null, offline = false } = {}) {
     if (ativo) desativar();
-    const sessao = criarSessao({ api, conta, deviceId, accessToken, aoAtualizar: (r) => aplicarRespostaNuvem(conta, r) });
+    const sessao = criarSessao({
+      api, conta, deviceId, accessToken, aoAtualizar: (r) => aplicarRespostaNuvem(conta, r),
+      // Sessão encerrada pela nuvem: fecha a conta neste computador na hora e avisa a tela (volta ao início).
+      aoEncerrar: (erro) => {
+        if (!ativo || ativo.conta !== conta) return;
+        const st = ativo.sync.estado();
+        desativar();
+        emitir('sync', { ...st, erro: erro.codigo, mensagem: erro.message, sessaoEncerrada: true, licencaValida: false, precisaPagar: false, perfilAtual: null });
+      },
+    });
     const a = {
       conta, sessao, offline, sync: null, backup: null, perfilAtual: null,
       timerVencimento: null, timerPagamento: null, consultandoPagamento: false, precisaPagarAnterior: undefined,
@@ -307,6 +323,9 @@ function criarNucleo({
     a.backup = criarBackup({
       pastaDocumentos, usuario: conta.usuario, debounceMs: esperaBackupMs,
       obterCortes: () => conta.todosVivos(),
+      // Cópia local nova (dados.json perdido/corrompido, computador formatado, conta recriada): o backup que
+      // já existe pode ter cortes que nunca subiram — guarda uma cópia dele antes de sobrescrever.
+      copiaNova: !conta.dados.ultimaSync,
       aoErro: (e) => console.error('Falha ao gravar backup:', e.message),
     });
     a.sync = criarSincronizador({
@@ -390,12 +409,16 @@ function criarNucleo({
     try {
       r = await api.chamar('POST', '/v1/entrar', { corpo: { usuario, senha, device_id: deviceId, device_nome: deviceNome } });
     } catch (e) {
-      if (e.codigo !== 'SEM_INTERNET') throw e;
+      // MUITAS_TENTATIVAS: alguém errando a senha de propósito não pode trancar o dono para fora — nas
+      // contas já abertas neste computador a senha é conferida aqui (hash local), como sem internet.
+      if (e.codigo !== 'SEM_INTERNET' && e.codigo !== 'MUITAS_TENTATIVAS') throw e;
       // ---- sem internet: só contas já abertas neste computador, com a senha local e licença válida
       const conta = abrirLocal(usuario);
+      if (!conta && e.codigo === 'MUITAS_TENTATIVAS') throw e;
       if (!conta) throw new ErroApp('Sem internet. Para abrir a conta pela primeira vez neste computador é preciso estar conectado.', 'SEM_INTERNET');
       if (!conta.conferirSenha(senha)) throw new ErroApp('Usuário ou senha incorretos.', 'SENHA_INCORRETA');
       if (!situacaoLicenca(conta).valida) {
+        if (e.codigo === 'MUITAS_TENTATIVAS') throw e;
         throw new ErroApp('Sem internet e a licença deste computador venceu. Conecte-se à internet para continuar.', 'SEM_INTERNET');
       }
       if (ativo) desativar();
@@ -415,14 +438,17 @@ function criarNucleo({
     const conta = abrirLocal(usuario);
     if (!conta) throw new ErroApp('Conta não encontrada neste computador.', 'NAO_ENCONTRADO');
     let ok = conta.conferirSenha(senha);
+    let tokenNuvem = null;
     if (!ok && typeof senha === 'string' && senha) {
       // A senha pode ter sido trocada em outro computador: confere na nuvem.
       try {
         const r = await api.chamar('POST', '/v1/entrar', { corpo: { usuario, senha, device_id: deviceId, device_nome: deviceNome } });
         ok = true;
-        api.chamar('POST', '/v1/sair', { token: r.access_token }).catch(() => {});
+        tokenNuvem = r.access_token;
       } catch (e) {
-        if (e.codigo !== 'SENHA_INCORRETA' && e.codigo !== 'SEM_INTERNET') throw e;
+        // LIMITE_APARELHOS só vem depois de a nuvem aceitar a senha (este computador já não estava na conta).
+        if (e.codigo === 'LIMITE_APARELHOS') ok = true;
+        else if (e.codigo !== 'SENHA_INCORRETA' && e.codigo !== 'SEM_INTERNET') throw e;
       }
     }
     if (!ok) throw new ErroApp('Senha incorreta.', 'SENHA_INCORRETA');
@@ -431,8 +457,18 @@ function criarNucleo({
       desativar();
     }
     const refresh = conta.lerRefresh();
-    if (refresh) api.chamar('POST', '/v1/sair', { corpo: { refresh_token: refresh } }).catch(() => {});
     store.remover(conta.usuario);
+    // Libera a vaga deste computador na conta (apagar o aparelho na nuvem também encerra as sessões dele).
+    // Melhor esforço: sem internet, a vaga pode ser liberada depois em Computadores, por outro computador.
+    (async () => {
+      let token = tokenNuvem;
+      if (!token && refresh) token = (await api.chamar('POST', '/v1/renovar', { corpo: { refresh_token: refresh, device_id: deviceId } })).access_token;
+      if (!token) return;
+      const lista = await api.chamar('GET', '/v1/aparelhos', { token });
+      const este = Array.isArray(lista) ? lista.find((x) => x && x.este) : null;
+      if (este) await api.chamar('DELETE', '/v1/aparelhos/' + este.id, { token });
+      else await api.chamar('POST', '/v1/sair', { token });
+    })().catch(() => {});
     return { ok: true };
   }
 
@@ -553,6 +589,10 @@ function criarNucleo({
       if (!origem) return { cancelado: true };
       const lido = lerArquivoBackup(origem, relogio());
       const a = exigirUso(); // a conta pode ter sido fechada enquanto o diálogo estava aberto
+      // Backup de OUTRA conta (outra empresa) misturaria os registros e subiria para a nuvem e os outros PCs.
+      if (lido.usuario && !mesmoUsuario(lido.usuario, a.conta.usuario)) {
+        throw new ErroApp(`Este backup é da conta "${lido.usuario}". Abra essa conta para restaurá-lo.`, 'BACKUP_INVALIDO');
+      }
       const r = a.conta.importar(lido.cortes);
       alterou(a);
       return { ...r, invalidos: lido.invalidos };
@@ -574,6 +614,8 @@ function criarNucleo({
     async agora() {
       const a = exigirConta();
       await a.sync.agora();
+      // A nuvem encerrou a sessão durante a rodada (a conta já foi fechada e a tela avisada).
+      if (ativo !== a) throw new ErroApp('A conta foi fechada neste computador. Entre de novo com a senha da conta.', 'SESSAO_EXPIRADA');
       return sync.estado();
     },
   };

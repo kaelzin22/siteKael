@@ -162,7 +162,7 @@ test('autenticação, sessões e limites', async (t) => {
 });
 
 test('limite de tentativas em /v1/entrar', async (t) => {
-  const n = await subirNuvem({ limiteEntrar: 3 });
+  const n = await subirNuvem({ limiteEntrarErrosIp: 3 });
   t.after(() => n.fechar());
   const codigos = [];
   for (let i = 0; i < 5; i++) {
@@ -170,4 +170,17 @@ test('limite de tentativas em /v1/entrar', async (t) => {
     codigos.push(r.status);
   }
   assert.deepEqual(codigos, [401, 401, 401, 429, 429]);
+});
+
+test('logins certos não contam no limite por IP (clientes atrás do mesmo IP)', async (t) => {
+  const n = await subirNuvem({ limiteEntrarErrosIp: 3 });
+  t.after(() => n.fechar());
+  const s = await n.registrar();
+  const usuario = (await n.chamar('GET', '/v1/eu', { token: s.access_token })).dados.conta.usuario;
+  const device = n.novoDevice();
+  for (let i = 0; i < 10; i++) {
+    const r = await n.chamar('POST', '/v1/entrar', { corpo: { usuario, senha: 'segredo123', device_id: device } });
+    assert.equal(r.status, 200);
+    assert.notEqual(r.status, 429, 'login certo não pode ser bloqueado');
+  }
 });

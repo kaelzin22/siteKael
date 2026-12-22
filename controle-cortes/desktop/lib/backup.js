@@ -24,17 +24,35 @@ function montarConteudo(usuario, cortes, agora = new Date()) {
   return JSON.stringify({ app: 'controle-cortes', versao: VERSAO_BACKUP, usuario, gerado_em: agora.toISOString(), cortes: limpos }, null, 1);
 }
 
-function criarBackup({ pastaDocumentos, usuario, obterCortes, debounceMs = 1000, aoErro = () => {} }) {
+function criarBackup({ pastaDocumentos, usuario, obterCortes, debounceMs = 1000, aoErro = () => {}, copiaNova = false }) {
   // nomeSeguro valida o usuário: impede path traversal (ex.: "../../Windows") vindo da nuvem ou do arquivo local.
   const pasta = path.join(pastaDocumentos, 'ControleCortes', nomeSeguro(usuario));
   const arquivo = path.join(pasta, NOME_ARQUIVO);
   let timer = null;
   let ultimoSalvo = null;
+  let conferirAnterior = copiaNova;
+
+  /**
+   * Na 1ª gravação de uma cópia local nova: se o backup existente tem cortes que a cópia local não tem
+   * (ex.: cortes lançados sem internet que nunca subiram), guarda-o como "anterior" antes de sobrescrever.
+   */
+  function preservarAnterior(cortes) {
+    conferirAnterior = false;
+    let antigo;
+    try { antigo = JSON.parse(fs.readFileSync(arquivo, 'utf8')); } catch { return; }
+    if (!antigo || !Array.isArray(antigo.cortes)) return;
+    const atuais = new Set(cortes.map((c) => c.id));
+    if (!antigo.cortes.some((c) => c && !atuais.has(c.id))) return;
+    const carimbo = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+    fs.copyFileSync(arquivo, path.join(pasta, `backup-controle-cortes-anterior-${carimbo}.json`));
+  }
 
   function salvarAgora() {
     if (timer) { clearTimeout(timer); timer = null; }
     try {
-      gravarAtomico(arquivo, montarConteudo(usuario, obterCortes()));
+      const cortes = obterCortes();
+      if (conferirAnterior) preservarAnterior(cortes);
+      gravarAtomico(arquivo, montarConteudo(usuario, cortes));
       ultimoSalvo = new Date().toISOString();
     } catch (e) {
       aoErro(e);

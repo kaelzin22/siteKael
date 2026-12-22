@@ -42,8 +42,12 @@ function mudarSenha(ctx, euAuth, corpo) {
 
 // ---------- perfis ----------
 
-const nomePerfil = (v) => texto(v, 'o nome do perfil', { min: 1, max: 40 });
-const chaveNome = (nome) => nome.normalize('NFC').toLocaleLowerCase('pt-BR');
+// Tira caracteres invisíveis (zero-width, controle, direção do texto): "Ká\u200btia" não pode virar
+// um segundo perfil idêntico na tela a "Kátia" (o nome do perfil é o registro de quem fez cada alteração).
+const semInvisiveis = (v) => (typeof v === 'string' ? v.normalize('NFC').replace(/(?!\s)[\p{Cc}\p{Cf}]/gu, '') : v);
+const nomePerfil = (v) => texto(semInvisiveis(v), 'o nome do perfil', { min: 1, max: 40 });
+// Chave de "nome repetido": sem diferenciar maiúsculas NEM acentos ("Kátia" = "katia" = "KATIA").
+const chaveNome = (nome) => nome.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase('pt-BR');
 const perfilPublico = (p) => ({ id: p.id, nome: p.nome, criado_em: p.criado_em });
 
 function listarPerfis(ctx, euAuth) {
@@ -52,7 +56,10 @@ function listarPerfis(ctx, euAuth) {
 }
 
 function nomeRepetido(db, contaId, chave, excetoId = '') {
-  if (db.prepare('SELECT 1 FROM perfis WHERE conta_id = ? AND nome_chave = ? AND id <> ?').get(contaId, chave, excetoId)) {
+  // Compara pela chave calculada agora (no máximo 3 perfis), não pela gravada: vale também para perfis
+  // criados antes de a chave ignorar acentos.
+  const perfis = db.prepare('SELECT id, nome FROM perfis WHERE conta_id = ? AND id <> ?').all(contaId, excetoId);
+  if (perfis.some((p) => chaveNome(p.nome) === chave)) {
     falha(409, 'Já existe um perfil com esse nome nesta conta.', 'PERFIL_EXISTE');
   }
 }

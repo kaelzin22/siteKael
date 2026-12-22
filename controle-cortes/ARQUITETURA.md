@@ -302,7 +302,8 @@ quem os ignora) e decisões que não estavam escritas. Onde o resto do documento
 - Licença: payload `{conta_id, perfil_id: null, device_id, status, valido_ate, emitido_em}` (é da conta + computador).
 - `PUT /v1/conta` → `{conta}`. `POST /v1/conta/senha` → `{ok}` e revoga as outras sessões **da conta**.
 - `POST /v1/perfis` → `{id, nome, criado_em}`; `PUT /v1/perfis/:id` → idem; `DELETE` → `{ok}`. Nome 1–40,
-  único na conta sem diferenciar maiúsculas (`PERFIL_EXISTE`, 409). `LIMITE_PERFIS` (403). Criar/renomear/
+  único na conta sem diferenciar maiúsculas nem acentos ("Kátia" = "katia"; caracteres invisíveis/de controle são
+  tirados do nome) (`PERFIL_EXISTE`, 409). `LIMITE_PERFIS` (403). Criar/renomear/
   excluir exigem licença ativa (402); `GET /v1/perfis` só exige login. O super admin também tem o limite de 3 e
   é criado já com um perfil "Administrador".
 - `GET /v1/aparelhos` → `[{id, nome, criado_em, ultimo_acesso, este}]`. Desconectar apaga as sessões dele na hora.
@@ -364,6 +365,8 @@ quem os ignora) e decisões que não estavam escritas. Onde o resto do documento
   a `null` se foi excluído (a tela deve mostrar a escolha de perfil ao receber `perfilAtual: null`).
 - Evento `sync` e `cc.sync.estado()` → `{online, pendentes, ultimaSync, sincronizando, erro, recebidos,
   licencaValida, precisaPagar, perfilAtual}`. `recebidos > 0` = chegaram cortes de outro computador.
+  O **evento** `sync` traz também `conta` (mesmo formato de `EstadoLogin.conta`): pagou/admin mudou o vencimento/
+  renomearam a conta em outro lugar → a tela atualiza a barra e a faixa "vence em N dias" sem sair da conta.
   A cada rodada (30 s e após cada alteração) o app chama `/v1/eu` (licença e perfis atualizados) antes de subir e
   baixar cortes. Cortes recebidos também disparam o backup automático.
 - **Vencimento na hora**: ao abrir a conta e a cada licença nova o núcleo agenda um timer para `valido_ate`
@@ -375,9 +378,25 @@ quem os ignora) e decisões que não estavam escritas. Onde o resto do documento
 - Senha: sempre exigida para abrir a conta. Online confere na nuvem (e atualiza o hash local); offline confere o
   hash scrypt local, só se a conta já foi aberta neste computador e a licença local vale. O refresh token continua
   guardado (cifrado com safeStorage) só para sincronizar depois de um login offline; não existe função que abra a
-  conta sem senha. `sairDaConta` só fecha a conta neste computador; `removerContaDoComputador` revoga a sessão na
-  nuvem e apaga os dados locais (o backup em Documentos fica).
+  conta sem senha. `sairDaConta` só fecha a conta neste computador; `removerContaDoComputador` apaga os dados locais
+  (o backup em Documentos fica) e, com internet, desconecta este computador da conta (libera a vaga; também encerra
+  a sessão). Se a nuvem responder `MUITAS_TENTATIVAS` no login (alguém errando a senha de propósito), a conta já
+  aberta neste computador é conferida com o hash local, como sem internet.
+- **Sessão encerrada pela nuvem** (este computador foi desconectado em Computadores ou a senha foi trocada em outro
+  computador): o `/v1/renovar` responde 401 → o núcleo apaga o refresh token **e a licença local** (não abre mais
+  sem internet nem com a senha antiga), fecha a conta e emite `sync` com `sessaoEncerrada: true`,
+  `erro: 'SESSAO_EXPIRADA'` e `mensagem`; a tela volta para a inicial. Para voltar: entrar de novo, com internet.
+  A tela também chama `sairDaConta()` ao iniciar/recarregar (nada fica aberto por trás da tela inicial).
 - Pesquisa e lista do Estoque (`estoque.listar`) usam a ordem do contrato (mais recente primeiro).
+- Sincronização/backup (QA): cada envio tem no máximo 500 cortes **e** ~512 KB (a nuvem recusa > 1 MB); a retenção
+  local não apaga corte com alteração pendente (some depois de subir); `recebidos` também conta cortes que sumiram
+  (reset/retenção). Ao abrir uma cópia local nova (nunca sincronizada: dados.json perdido/corrompido, PC formatado,
+  conta recriada), se o backup existente tem cortes que ela não tem, ele é copiado para
+  `backup-controle-cortes-anterior-<data-hora>.json` (mesma pasta) antes de ser sobrescrito. `backup.carregar` recusa
+  backup de outra conta (`BACKUP_INVALIDO`). Uma cópia em memória por conta (sair e entrar de novo não cria outra).
+- `cortes.editar(id, campos)` também aceita `data_saida` quando o corte **já saiu** (corrige a data da baixa; `saida_por`
+  não muda). Em corte em estoque ela é ignorada (baixa só por `darBaixa`). `cortes.darBaixa` num corte que já saiu →
+  `JA_SAIU`. A tela recusa datas de entrada/saída depois de hoje.
 - Uma licença nova recebida da nuvem (assinatura válida e emitida depois da guardada) zera o "maior horário visto".
 - Variáveis: `CC_NUVEM_URL` (padrão `http://localhost:3000`), `CC_LICENCA_PUBLICA` (só rodando pelo código-fonte).
   Chave pública: `npm run copiar-chave` copia `nuvem/dados/licenca-publica.pem` para `desktop/lib/licenca-publica.pem`.

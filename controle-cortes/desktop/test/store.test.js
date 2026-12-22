@@ -145,9 +145,12 @@ test('retenção local de 12 meses', () => {
   const recente = p.criar({ ...base, data_entrada: somarMeses(hoje, -15) }, 'Ana');
   p.darBaixa(recente.id, somarMeses(hoje, -11), 'Ana');
   p.criar({ ...base, data_entrada: somarMeses(hoje, -30) }, 'Ana');
+  // Ainda pendente de envio: fica até subir para a nuvem (senão a baixa nunca chega aos outros PCs).
+  assert.equal(p.aplicarRetencao(), 0);
+  assert.ok(p.dados.outbox.includes(velho.id));
+  p.dados.outbox = []; // a nuvem confirmou o envio
   assert.equal(p.aplicarRetencao(), 1);
   assert.equal(p.pesquisar({}).length, 2);
-  assert.ok(!p.dados.outbox.includes(velho.id));
 });
 
 test('pesquisa ordenada do mais recente para o mais antigo (saiu, estoque, todos)', () => {

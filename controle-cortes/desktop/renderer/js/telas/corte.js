@@ -19,10 +19,10 @@
       referencia: campo({ rotulo: 'Referência', nome: 'referencia', valor: v.referencia, placeholder: 'ex.: CAM-1024', icone: 'etiqueta', attrs: { maxlength: 60 } }),
       total_pecas: campo({ rotulo: 'Total de peças', nome: 'total_pecas', tipo: 'text', valor: v.total_pecas, placeholder: '0', icone: 'caixa', attrs: { inputmode: 'numeric', maxlength: 7 } }),
       valor_peca: campo({ rotulo: 'Valor por peça', nome: 'valor_peca', valor: v.valor_peca_centavos != null ? valorParaCampo(v.valor_peca_centavos) : '', placeholder: '0,00', prefixo: 'R$', attrs: { inputmode: 'decimal', maxlength: 12 } }),
-      data_entrada: campoData({ rotulo: 'Data de entrada', nome: 'data_entrada', valor: v.data_entrada || hoje() }),
+      data_entrada: campoData({ rotulo: 'Data de entrada', nome: 'data_entrada', valor: v.data_entrada || hoje(), max: hoje() }),
       observacao: campo({ rotulo: 'Observação', nome: 'observacao', tipo: 'textarea', valor: v.observacao, placeholder: 'Opcional', attrs: { maxlength: 500 } }),
     };
-    if (v.data_saida) campos.data_saida = campoData({ rotulo: 'Data de saída', nome: 'data_saida', valor: v.data_saida });
+    if (v.data_saida) campos.data_saida = campoData({ rotulo: 'Data de saída', nome: 'data_saida', valor: v.data_saida, max: hoje() });
     function ligar(form, aoTotal) {
       const inpPecas = form.querySelector('[name=total_pecas]');
       inpPecas.addEventListener('input', () => { const s = inpPecas.selectionStart; const nv = inpPecas.value.replace(/\D/g, ''); if (nv !== inpPecas.value) { inpPecas.value = nv; inpPecas.setSelectionRange(s - 1, s - 1); } });
@@ -50,11 +50,13 @@
     if (!Number.isInteger(total_pecas) || total_pecas <= 0) return { erro: 'Informe o total de peças (número inteiro maior que zero).', campo: 'total_pecas' };
     if (!Number.isFinite(valor_peca_centavos)) return { erro: 'Valor por peça inválido. Exemplo: 12,50', campo: 'valor_peca' };
     if (!/^\d{4}-\d{2}-\d{2}$/.test(data_entrada)) return { erro: 'Data de entrada inválida. Use dd/mm/aaaa.', campo: 'data_entrada' };
+    if (data_entrada > hoje()) return { erro: 'A data de entrada não pode ser depois de hoje.', campo: 'data_entrada' };
     const dados = { cliente, referencia, total_pecas, valor_peca_centavos, data_entrada, observacao: form.observacao.value.trim() };
     if (form.data_saida) {
       const ds = form.data_saida.value;
       if (!ds) return { erro: 'Data de saída inválida. Use dd/mm/aaaa.', campo: 'data_saida' };
       if (ds < data_entrada) return { erro: 'A data de saída não pode ser antes da entrada.', campo: 'data_saida' };
+      if (ds > hoje()) return { erro: 'A data de saída não pode ser depois de hoje.', campo: 'data_saida' };
       dados.data_saida = ds;
     }
     return { dados };
@@ -89,13 +91,14 @@
     const feito = (msg) => { toast(msg); m.fechar(); aoMudar(); };
 
     if (!saiu) {
-      const campoSaida = campoData({ rotulo: 'Data de saída', nome: 'data_saida', valor: hoje(), classe: 'campo-inline', min: c.data_entrada });
+      const campoSaida = campoData({ rotulo: 'Data de saída', nome: 'data_saida', valor: hoje(), classe: 'campo-inline', min: c.data_entrada, max: hoje() });
       const data = campoSaida.querySelector('.data-iso');
       const erro = caixaErro();
       const bBaixa = botao({ texto: 'Dar baixa', icone: 'saida', classe: 'btn-pri', attrs: { 'data-foco': '' } });
       bBaixa.addEventListener('click', async () => {
         if (!data.value) return mostrarErro(erro, 'Data de saída inválida. Use dd/mm/aaaa.');
         if (data.value < c.data_entrada) return mostrarErro(erro, 'A data de saída não pode ser antes da entrada.');
+        if (data.value > hoje()) return mostrarErro(erro, 'A data de saída não pode ser depois de hoje.');
         mostrarErro(erro, ''); ocupado(bBaixa, true);
         try { await cc().cortes.darBaixa(c.id, data.value); feito('Baixa registrada: Ref. ' + c.referencia); }
         catch (err) { mostrarErro(erro, err.message); UI.app.tratarErro(err, true); }

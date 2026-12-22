@@ -97,7 +97,8 @@
       return true;
     }
     if (c === 'SESSAO_EXPIRADA' || c === 'NAO_AUTENTICADO' || c === 'APARELHO_REMOVIDO' || c === 'SESSAO_REVOGADA') {
-      if (estado.fase !== 'inicial') { toast(err.message || 'Abra a conta novamente.', 'erro'); mostrarInicial(); }
+      // sairDaConta também fecha a conta no núcleo (nada fica aberto por trás da tela inicial).
+      if (estado.fase !== 'inicial') { estado.fase = 'inicial'; toast(err.message || 'Abra a conta novamente.', 'erro'); sairDaConta(); } // fase já marcada: um aviso só
       return true;
     }
     if (!silencioso) toast((err && err.message) || 'Algo deu errado.', 'erro');
@@ -107,6 +108,9 @@
   // ---------- Evento de sincronização (um só ouvinte, para o app inteiro) ----------
   function aoSync(s) {
     if (!s || !estado.login) return;
+    // A nuvem encerrou a sessão (computador desconectado, senha trocada em outro computador): a conta já foi
+    // fechada no núcleo; volta para a tela inicial (abrir de novo pede a senha, com internet).
+    if (s.sessaoEncerrada) { tratarErro({ codigo: 'SESSAO_EXPIRADA', message: s.mensagem }); return; }
     const antes = estado.sync;
     estado.sync = s;
     if (estado.fase === 'pagamento') {
@@ -128,6 +132,9 @@
       }
       if (s.perfilAtual && atual && s.perfilAtual.id === atual.id && s.perfilAtual.nome !== atual.nome) { atual.nome = s.perfilAtual.nome; atualizarBarra(); }
     }
+    // Pagou (ou o admin mudou o vencimento / renomearam a conta) em outro lugar: faixa e barra se atualizam.
+    const ca = estado.login.conta;
+    if (s.conta && ca && ['nome', 'status', 'pago_ate', 'dias_restantes'].some((k) => s.conta[k] !== ca[k])) { Object.assign(ca, s.conta); atualizarBarra(); desenharFaixa(); }
     desenharSync();
     if ((s.recebidos > 0 || s.recebidas > 0) && estado.tela && estado.tela.atualizar && !document.querySelector('.modal-fundo')) estado.tela.atualizar();
     if (antes && typeof antes.online === 'boolean' && typeof s.online === 'boolean' && antes.online !== s.online) {
@@ -277,5 +284,6 @@
     return;
   }
   if (cc().on) cc().on('sync', aoSync);
-  mostrarInicial();
+  // Tela recarregada com uma conta ainda aberta no processo principal: fecha (abrir sempre pede a senha).
+  Promise.resolve().then(() => cc().sairDaConta()).catch(() => {}).finally(mostrarInicial);
 })();

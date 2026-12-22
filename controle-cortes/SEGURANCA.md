@@ -85,8 +85,9 @@ Riscos que continuam (conhecidos e aceitos por enquanto):
   `scrypt$N$r$p$salt$hash` para poder aumentar o custo no futuro.
 - Comparação em tempo constante; hash malformado nunca derruba o servidor (retorna "senha errada").
 - Senhas limitadas a 1024 caracteres (evita gastar CPU de propósito).
-- Login com limite de tentativas por IP (20/15 min) e por usuário (20/15 min, mesmo vindo de IPs
-  diferentes) e mensagem genérica ("usuário ou senha incorretos"). Gerar cobrança: 10 por conta/hora.
+- Login com limite de tentativas por IP (20/15 min) e por usuário (20 senhas **erradas**/15 min, mesmo
+  vindo de IPs diferentes; o app, nas contas já abertas no computador, confere a senha localmente quando recebe 429,
+  para um atacante não trancar o dono para fora) e mensagem genérica ("usuário ou senha incorretos"). Gerar cobrança: 10 por conta/hora.
 - A senha é da **conta** (perfis não têm senha). Ela é exigida toda vez que a conta é aberta no app; online
   é conferida na nuvem, offline contra o hash local (scrypt), e offline só abre conta que já foi aberta neste
   computador com licença local válida. Trocar a senha revoga as outras sessões da conta.
@@ -118,7 +119,8 @@ Riscos que continuam (conhecidos e aceitos por enquanto):
 - Idempotência: cada `payment.id` (ou id do evento) é gravado; reenvio do mesmo evento não soma
   outro mês. A simulação do modo teste passa pela **mesma função** (e também é idempotente).
 - Só eventos `PAYMENT_RECEIVED`/`PAYMENT_CONFIRMED` de cobranças **criadas por nós** (ligadas a uma
-  conta) contam; o valor recebido deve bater com o cobrado.
+  conta) contam; o valor recebido deve ser um número ≥ o cobrado (pagamento avulso, só com `externalReference`:
+  valor numérico ≥ mensalidade; valor em texto, null ou menor é ignorado).
 
 ### 7. App Electron (hardening)
 - `contextIsolation: true`, `sandbox: true`, `nodeIntegration: false`, `webSecurity: true`, sem módulo `remote`.

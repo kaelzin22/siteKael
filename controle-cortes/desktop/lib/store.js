@@ -96,7 +96,7 @@ class ContaLocal {
 
   get usuario() { return this.dados.conta.usuario; }
 
-  salvar() { gravarAtomico(this.arquivo, JSON.stringify(this.dados)); }
+  salvar() { if (!this.removida) gravarAtomico(this.arquivo, JSON.stringify(this.dados)); }
 
   // ---- identidade / sessão ----
   definirSenha(senha) { this.dados.senha_hash = hashSenhaLocal(senha); }
@@ -140,6 +140,8 @@ class ContaLocal {
     const permitido = ['cliente', 'referencia', 'total_pecas', 'valor_peca_centavos', 'data_entrada', 'observacao'];
     const mesclado = { ...c };
     for (const k of permitido) if (campos && campos[k] !== undefined) mesclado[k] = campos[k];
+    // Data de saída só é editável em corte que já saiu (dar/desfazer baixa têm funções próprias).
+    if (c.data_saida && campos && campos.data_saida) mesclado.data_saida = campos.data_saida;
     const v = validarCampos(mesclado);
     Object.assign(c, v, { alterado_por: nomePerfil, alterado_em: proximoCarimbo(c.alterado_em, this.agora()) });
     if (!c.entrada_por) c.entrada_por = nomePerfil;
@@ -148,6 +150,7 @@ class ContaLocal {
 
   darBaixa(id, dataSaida, nomePerfil = '') {
     const c = this._vivo(id);
+    if (c.data_saida) throw new ErroApp('Este corte já saiu (baixa em ' + c.data_saida.split('-').reverse().join('/') + ').', 'JA_SAIU');
     if (!dataValida(dataSaida)) throw new ErroApp('Data de saída inválida.', 'DADOS_INVALIDOS');
     if (dataSaida < c.data_entrada) throw new ErroApp('A data de saída não pode ser antes da entrada.', 'DADOS_INVALIDOS');
     Object.assign(c, { data_saida: dataSaida, saida_por: nomePerfil, alterado_por: nomePerfil, alterado_em: proximoCarimbo(c.alterado_em, this.agora()) });
@@ -275,11 +278,12 @@ class ContaLocal {
   /** Aplica o que veio do GET /v1/sync. Alterações locais mais novas ainda não enviadas são preservadas. */
   aplicarDoServidor(cortes, { reset = false } = {}) {
     const pend = new Set(this.dados.outbox);
+    let mudou = 0;
     if (reset) {
-      for (const id of Object.keys(this.dados.cortes)) if (!pend.has(id)) delete this.dados.cortes[id];
+      // Conta os que somem (purgados na nuvem) para a tela e o backup automático se atualizarem.
+      for (const id of Object.keys(this.dados.cortes)) if (!pend.has(id)) { if (!this.dados.cortes[id].excluido) mudou++; delete this.dados.cortes[id]; }
       this.dados.ultimo_rev = 0;
     }
-    let mudou = 0;
     for (const s of cortes) {
       if (!s || typeof s.id !== 'string' || !REGEX_UUID.test(s.id)) continue;
       const id = s.id.toLowerCase();
@@ -308,11 +312,13 @@ class ContaLocal {
   /** Mesma retenção da nuvem: some o que saiu há mais de 12 meses. */
   aplicarRetencao(agora = this.agora()) {
     const limite = somarMeses(hojeLocal(agora), -RETENCAO_MESES);
+    // Pendente de envio fica até subir: senão a baixa (antiga) nunca chega à nuvem e os outros
+    // computadores continuam com o corte "em estoque" para sempre. Some na próxima rodada.
+    const pend = new Set(this.dados.outbox);
     let n = 0;
     for (const [id, c] of Object.entries(this.dados.cortes)) {
-      if (!c.excluido && c.data_saida && c.data_saida < limite) {
+      if (!c.excluido && c.data_saida && c.data_saida < limite && !pend.has(id)) {
         delete this.dados.cortes[id];
-        this.dados.outbox = this.dados.outbox.filter((x) => x !== id);
         n++;
       }
     }
@@ -338,6 +344,7 @@ class ContaLocal {
 function criarStore({ pastaBase, cofre = null, relogio = () => new Date() }) {
   const pastaContas = path.join(pastaBase, 'contas');
   const arquivoDe = (usuario) => path.join(pastaContas, nomePasta(usuario), 'dados.json');
+  const abertas = new Map(); // arquivo → ContaLocal já carregada
 
   function ler(arquivo) {
     try {
@@ -365,15 +372,26 @@ function criarStore({ pastaBase, cofre = null, relogio = () => new Date() }) {
     },
     abrir(usuario) {
       const arquivo = arquivoDe(usuario);
+      // Uma cópia em memória por arquivo: ao sair e entrar de novo na conta, uma sincronização da abertura
+      // anterior que ainda estava em andamento (rede lenta) não pode gravar por cima do que foi feito depois.
+      if (abertas.has(arquivo)) return abertas.get(arquivo);
       const dados = ler(arquivo);
-      return dados ? new ContaLocal(arquivo, dados, cofre, relogio) : null;
+      if (!dados) return null;
+      const conta = new ContaLocal(arquivo, dados, cofre, relogio);
+      abertas.set(arquivo, conta);
+      return conta;
     },
     criar(usuario) {
       const arquivo = arquivoDe(usuario);
-      return new ContaLocal(arquivo, dadosVazios(usuario), cofre, relogio);
+      if (abertas.has(arquivo)) abertas.get(arquivo).removida = true; // a cópia antiga não grava mais
+      const conta = new ContaLocal(arquivo, dadosVazios(usuario), cofre, relogio);
+      abertas.set(arquivo, conta);
+      return conta;
     },
     remover(usuario) {
-      fs.rmSync(path.dirname(arquivoDe(usuario)), { recursive: true, force: true });
+      const arquivo = arquivoDe(usuario);
+      if (abertas.has(arquivo)) { abertas.get(arquivo).removida = true; abertas.delete(arquivo); }
+      fs.rmSync(path.dirname(arquivo), { recursive: true, force: true });
     },
   };
 }

@@ -70,7 +70,7 @@
       const cliente = form.cliente.value.trim(), referencia = form.referencia.value.trim();
       if (!cliente || !referencia) { aviso.hidden = true; return; }
       try {
-        const l = await cc().cortes.pesquisar({ cliente, referencia, status: 'estoque', limite: 5 });
+        const l = await cc().cortes.pesquisar({ cliente, referencia, status: 'estoque', limite: 500 });
         const igual = l.find((c) => norm(c.cliente) === norm(cliente) && norm(c.referencia) === norm(referencia));
         aviso.hidden = !igual;
         if (igual) { limpar(aviso).append(icone('alerta', 16), h('span', { text: `Já existe um corte em estoque com este cliente e referência (entrada em ${fmtData(igual.data_entrada)}). Você pode registrar mesmo assim.` })); }
