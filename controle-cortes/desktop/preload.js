@@ -1,5 +1,5 @@
 'use strict';
-// Ponte segura entre a tela (renderer) e o processo main. Expõe window.cc conforme ARQUITETURA.md.
+// Ponte segura entre a tela (renderer) e o processo main. Expõe window.cc conforme ARQUITETURA.md (v3).
 // Só repassa chamadas por um canal IPC; nenhuma API do Node chega à tela.
 //
 // Detalhe: um Error que atravessa o contextBridge perde propriedades extras (.codigo). Por isso
@@ -9,16 +9,19 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 // Nomes das funções, na forma "grupo.funcao" ou "funcao" (mesma lista que o main aceita).
 const FUNCOES = [
-  'perfisSalvos', 'registrar', 'entrar', 'entrarAutomatico', 'removerPerfilDoComputador', 'definirManterConectado',
-  'estadoLogin', 'sair', 'clientes', 'abrirExterno',
+  // antes de abrir a conta
+  'contasSalvas', 'registrar', 'entrar', 'removerContaDoComputador',
+  // conta aberta
+  'estadoLogin', 'sairDaConta', 'clientes', 'abrirExterno',
+  'perfis.listar', 'perfis.criar', 'perfis.renomear', 'perfis.excluir', 'perfis.escolher', 'perfis.atual',
+  'conta.mudarNome', 'conta.mudarSenha',
   'cortes.criar', 'cortes.editar', 'cortes.darBaixa', 'cortes.desfazerBaixa', 'cortes.excluir', 'cortes.pesquisar', 'cortes.ultimosMovimentos',
   'estoque.resumo', 'estoque.listar',
-  'perfil.listar', 'perfil.mudarNome', 'perfil.mudarSenha', 'perfil.criarSegundo',
   'backup.info', 'backup.baixar', 'backup.carregar', 'backup.abrirPasta',
   'sync.estado', 'sync.agora',
-  'pagamento.estado', 'pagamento.gerar',
+  'pagamento.estado', 'pagamento.gerar', 'pagamento.simular',
   'aparelhos.listar', 'aparelhos.remover',
-  'admin.clientes', 'admin.atualizarCliente',
+  'admin.clientes', 'admin.acao',
 ];
 
 contextBridge.exposeInMainWorld('__ccPonte', {

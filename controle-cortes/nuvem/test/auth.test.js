@@ -8,11 +8,17 @@ test('autenticação, sessões e limites', async (t) => {
   const n = await subirNuvem();
   t.after(() => n.fechar());
 
-  await t.test('registrar cria conta pendente com licença já expirada', async () => {
-    const s = await n.registrar();
+  await t.test('registrar cria conta pendente, sem perfis, com licença já expirada (formato da Sessão v3)', async () => {
+    const s = await n.registrar({ nome: 'Lavanderia Boa Esperança' });
+    assert.deepEqual(Object.keys(s).sort(), ['access_expira_em', 'access_token', 'conta', 'licenca', 'perfis', 'refresh_token']);
+    assert.deepEqual(Object.keys(s.conta).sort(), ['dias_restantes', 'id', 'licenca_ativa', 'nome', 'pago_ate', 'status', 'super_admin', 'usuario']);
+    assert.equal(s.conta.nome, 'Lavanderia Boa Esperança');
     assert.equal(s.conta.status, 'pendente');
-    assert.equal(s.perfil.dono, true);
-    assert.equal(s.perfil.super_admin, false);
+    assert.equal(s.conta.super_admin, false);
+    assert.equal(s.conta.licenca_ativa, false);
+    assert.equal(s.conta.pago_ate, null);
+    assert.equal(s.conta.dias_restantes, null);
+    assert.deepEqual(s.perfis, []);
     assert.match(s.refresh_token, /^[0-9a-f]{64}$/);
     const pub = require('node:fs').readFileSync(require('node:path').join(n.dataDir, 'licenca-publica.pem'), 'utf8');
     const lic = verificarLicenca(s.licenca, pub);
@@ -37,7 +43,7 @@ test('autenticação, sessões e limites', async (t) => {
 
   await t.test('entrar: senha errada, usuário inexistente, limite de 3 aparelhos', async () => {
     const s = await n.registrar();
-    const usuario = s.perfil.usuario;
+    const usuario = s.conta.usuario;
     let r = await n.chamar('POST', '/v1/entrar', { corpo: { usuario, senha: 'errada', device_id: n.novoDevice() } });
     assert.equal(r.status, 401);
     assert.equal(r.dados.codigo, 'SENHA_INCORRETA');
@@ -114,34 +120,35 @@ test('autenticação, sessões e limites', async (t) => {
     assert.equal(r.dados.codigo, 'NAO_AUTENTICADO');
   });
 
-  await t.test('perfil: mudar nome, senha (revoga outras sessões) e limite de 2 perfis', async () => {
+  await t.test('conta: mudar nome e senha (revoga as outras sessões da conta)', async () => {
     const s = await n.registrar();
-    let r = await n.chamar('PUT', '/v1/perfil', { token: s.access_token, corpo: { nome: 'Novo Nome' } });
-    assert.equal(r.dados.perfil.nome, 'Novo Nome');
-    const outra = await n.chamar('POST', '/v1/entrar', { corpo: { usuario: s.perfil.usuario, senha: 'segredo123', device_id: n.novoDevice() } });
-    r = await n.chamar('POST', '/v1/perfil/senha', { token: s.access_token, corpo: { atual: 'errada', nova: 'outrasenha' } });
+    let r = await n.chamar('PUT', '/v1/conta', { token: s.access_token, corpo: { nome: 'Novo Nome' } });
+    assert.equal(r.status, 200);
+    assert.equal(r.dados.conta.nome, 'Novo Nome');
+    r = await n.chamar('PUT', '/v1/conta', { token: s.access_token, corpo: { nome: '' } });
+    assert.equal(r.dados.codigo, 'DADOS_INVALIDOS');
+    const outra = await n.chamar('POST', '/v1/entrar', { corpo: { usuario: s.conta.usuario, senha: 'segredo123', device_id: n.novoDevice() } });
+    r = await n.chamar('POST', '/v1/conta/senha', { token: s.access_token, corpo: { atual: 'errada', nova: 'outrasenha' } });
     assert.equal(r.dados.codigo, 'SENHA_INCORRETA');
-    r = await n.chamar('POST', '/v1/perfil/senha', { token: s.access_token, corpo: { atual: 'segredo123', nova: 'outrasenha' } });
+    r = await n.chamar('POST', '/v1/conta/senha', { token: s.access_token, corpo: { atual: 'segredo123', nova: 'outrasenha' } });
     assert.equal(r.status, 200);
     assert.equal((await n.chamar('GET', '/v1/eu', { token: outra.dados.access_token })).status, 401);
     assert.equal((await n.chamar('GET', '/v1/eu', { token: s.access_token })).status, 200);
-
-    r = await n.chamar('POST', '/v1/perfis', { token: s.access_token, corpo: { nome: 'Funcionário', usuario: 'func_' + Date.now(), senha: 'segredo123' } });
+    r = await n.chamar('POST', '/v1/entrar', { corpo: { usuario: s.conta.usuario, senha: 'segredo123', device_id: n.novoDevice() } });
+    assert.equal(r.dados.codigo, 'SENHA_INCORRETA');
+    r = await n.chamar('POST', '/v1/entrar', { corpo: { usuario: s.conta.usuario, senha: 'outrasenha', device_id: n.novoDevice() } });
     assert.equal(r.status, 200);
-    assert.equal(r.dados.perfil.dono, false);
-    const segundo = await n.chamar('POST', '/v1/entrar', { corpo: { usuario: r.dados.perfil.usuario, senha: 'segredo123', device_id: n.novoDevice() } });
-    assert.equal(segundo.dados.conta.id, s.conta.id);
-    r = await n.chamar('POST', '/v1/perfis', { token: segundo.dados.access_token, corpo: { nome: 'X', usuario: 'x_' + Date.now(), senha: 'segredo123' } });
-    assert.equal(r.dados.codigo, 'PROIBIDO');
-    r = await n.chamar('POST', '/v1/perfis', { token: s.access_token, corpo: { nome: 'Terceiro', usuario: 'terc_' + Date.now(), senha: 'segredo123' } });
-    assert.equal(r.status, 403);
-    assert.equal(r.dados.codigo, 'LIMITE_PERFIS');
+    // rotas antigas (v2) não existem mais
+    assert.equal((await n.chamar('PUT', '/v1/perfil', { token: s.access_token, corpo: { nome: 'x' } })).status, 404);
+    assert.equal((await n.chamar('POST', '/v1/perfil/senha', { token: s.access_token, corpo: {} })).status, 404);
   });
 
   await t.test('super admin semeado: conta interna ativa e licença de 30 dias', async () => {
     const adm = await n.entrarAdmin();
-    assert.equal(adm.perfil.super_admin, true);
+    assert.equal(adm.conta.super_admin, true);
     assert.equal(adm.conta.status, 'ativa');
+    assert.equal(adm.conta.licenca_ativa, true);
+    assert.deepEqual(adm.perfis.map((p) => p.nome), ['Administrador']);
     const pub = require('node:fs').readFileSync(require('node:path').join(n.dataDir, 'licenca-publica.pem'), 'utf8');
     const lic = verificarLicenca(adm.licenca, pub);
     assert.ok(Date.parse(lic.valido_ate) > Date.now() + 29 * 86400_000);

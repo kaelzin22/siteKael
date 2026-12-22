@@ -20,8 +20,7 @@ test('sincronização de cortes', async (t) => {
     assert.equal(r.status, 200);
     assert.deepEqual(r.dados.cortes, []);
     // admin bloqueia => volta a 402 na hora, mesmo com pago_ate no futuro
-    const adm = await n.entrarAdmin();
-    await n.chamar('PUT', '/v1/admin/clientes/' + s.conta.id, { token: adm.access_token, corpo: { status: 'cancelada' } });
+    await n.acaoAdmin(s.conta.id, { acao: 'bloquear' });
     r = await n.chamar('GET', '/v1/sync?desde=0', { token: s.access_token });
     assert.equal(r.status, 402);
   });

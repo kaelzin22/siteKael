@@ -8,7 +8,8 @@
 
   function render(alvo, ctx) {
     let limite = PASSO;
-    const primeiroNome = String(ctx.login.perfil.nome || '').split(' ')[0];
+    const perfil = ctx.login.perfilAtual || { nome: '' };
+    const primeiroNome = String(perfil.nome || '').split(' ')[0];
     const dataLonga = new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 
     // ----- Painel de registro -----
@@ -52,7 +53,8 @@
 
     limpar(alvo).append(
       h('div', { class: 'pagina-topo' },
-        h('div', null, h('h1', { text: `Olá, ${primeiroNome}` }), h('p', { class: 'sub data-hoje', text: dataLonga }))),
+        h('div', null, h('h1', { text: `Olá, ${primeiroNome}` }), h('p', { class: 'sub data-hoje', text: dataLonga })),
+        h('span', { class: 'quem-lanca', title: 'Os lançamentos e baixas ficam registrados com o nome deste perfil.' }, icone('usuario', 15), h('span', { text: 'Lançando como ' }), h('strong', { text: perfil.nome }))),
       painel, movCard);
 
     // ----- Comportamento -----
@@ -104,7 +106,7 @@
     async function carregarMovs(destacarId) {
       let movs;
       try { movs = await cc().cortes.ultimosMovimentos({ limite }); }
-      catch (err) { limpar(lista).appendChild(estadoVazio({ icone: 'alerta', titulo: 'Não foi possível carregar', texto: err.message })); return; }
+      catch (err) { if (UI.app.tratarErro(err, true)) return; limpar(lista).appendChild(estadoVazio({ icone: 'alerta', titulo: 'Não foi possível carregar', texto: err.message })); return; }
       limpar(lista);
       if (!movs.length) {
         lista.appendChild(estadoVazio({ icone: 'vazio', titulo: 'Nenhum lançamento ainda', texto: 'Registre o primeiro corte no painel acima. As entradas e saídas aparecem aqui.' }));

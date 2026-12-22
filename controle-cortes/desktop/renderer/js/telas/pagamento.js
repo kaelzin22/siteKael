@@ -1,164 +1,275 @@
-// Tela de pagamento da mensalidade (Pix ou Boleto).
+// Tela de pagamento da mensalidade (v3): plano R$ 99,90, Pix ou boleto, e detecção AUTOMÁTICA do pagamento
+// (evento sync com precisaPagar:false + checagem a cada 5 s). Ao confirmar, libera na hora.
 'use strict';
 (function () {
   const UI = window.UI;
   const { h, icone, limpar, botao, ocupado, campo, caixaErro, mostrarErro, toast, fmtReal, fmtData, selo, carregando, copiarTexto, avatar } = UI;
   const cc = () => window.cc;
+  const INTERVALO_MS = 5000;
+  const VALOR_PADRAO = 9990;
 
-  const NOMES_STATUS = { pendente: 'Aguardando pagamento', ativa: 'Ativa', atrasada: 'Atrasada', cancelada: 'Cancelada' };
-  const TIPO_STATUS = { pendente: 'aviso', ativa: 'estoque', atrasada: 'perigo', cancelada: 'saiu' };
+  const BENEFICIOS = [
+    'Lançamentos e retiradas ilimitados',
+    'Até 3 usuários (perfis)',
+    'Até 3 computadores conectados',
+    'Nuvem',
+    'Backup automático',
+    'Funciona sem internet',
+  ];
 
   function mascaraDoc(v) {
     const d = v.replace(/\D/g, '').slice(0, 14);
     if (d.length <= 11) return d.replace(/(\d{3})(\d)/, '$1.$2').replace(/(\d{3})(\d)/, '$1.$2').replace(/(\d{3})(\d{1,2})$/, '$1-$2');
     return d.replace(/^(\d{2})(\d)/, '$1.$2').replace(/^(\d{2})\.(\d{3})(\d)/, '$1.$2.$3').replace(/\.(\d{3})(\d)/, '.$1/$2').replace(/(\d{4})(\d)/, '$1-$2');
   }
-
   function abrirLink(url) {
     if (cc().abrirExterno) cc().abrirExterno(url).catch(() => {});
     else window.open(url, '_blank', 'noopener');
   }
+  // Situação para mostrar (a licença manda: ativa só se pago até hoje).
+  // Dias até o vencimento (negativo = já venceu). O back-end manda dias_restantes ≥ 0; com pago_ate calculamos aqui.
+  function diasAte(est) {
+    if (est.pago_ate) return UI.diasEntre(UI.hoje(), est.pago_ate);
+    return typeof est.dias_restantes === 'number' ? est.dias_restantes : null;
+  }
+  const estaVencida = (est) => est.licenca_ativa === false || est.status === 'atrasada' || (est.pago_ate && est.pago_ate < UI.hoje());
+  function situacao(est) {
+    if (est.status === 'cancelada') return ['Bloqueada', 'perigo'];
+    if (est.status === 'pendente' && !est.pago_ate) return ['Aguardando pagamento', 'aviso'];
+    if (estaVencida(est)) return ['Vencida', 'perigo'];
+    if (est.status === 'ativa' || est.licenca_ativa) return ['Ativa', 'estoque'];
+    return [est.status || '—', 'saiu'];
+  }
+  function textoDias(d) {
+    if (typeof d !== 'number') return '—';
+    if (d < 0) return d === -1 ? 'venceu ontem' : `venceu há ${-d} dias`;
+    if (d === 0) return 'vence hoje';
+    return d === 1 ? 'falta 1 dia' : `faltam ${d} dias`;
+  }
 
-  // mostrar(raiz, {login, podeVoltar, novaConta})
-  async function mostrar(raiz, { login, podeVoltar = false, novaConta = false } = {}) {
-    const perfil = login.perfil;
+  // mostrar(raiz, {login, podeVoltar, novaConta, venceu}) → {aoSync, desmontar}
+  function mostrar(raiz, { login, podeVoltar = false, novaConta = false, venceu = false } = {}) {
+    const conta = login.conta || {};
+    // "obrigatório" = o sistema está travado até pagar. Senão é um pagamento antecipado (Configurações → Assinatura).
+    const obrigatorio = !podeVoltar || !!login.precisaPagar;
+    let vivo = true, confirmado = false, timer = null, pagoAteInicial = conta.pago_ate || null, historicoInicial = null;
+
     const lado = h('section', { class: 'pag-resumo' }, carregando());
-    const direita = h('section', { class: 'pag-form cartao' });
+    const direita = h('section', { class: 'pag-form cartao' }, carregando());
+    const aviso = venceu
+      ? h('div', { class: 'pag-alerta', attrs: { role: 'alert' } }, icone('cadeado', 20), h('div', null,
+          h('strong', { text: 'O sistema está travado até o pagamento.' }),
+          h('span', { text: ' Seus registros continuam guardados. Assim que o pagamento cair, tudo é liberado na hora, sem precisar fazer mais nada.' })))
+      : null;
+    const titulo = novaConta ? 'Falta pouco! Ative sua assinatura'
+      : venceu ? 'Sua assinatura venceu'
+        : !obrigatorio ? 'Pagar mensalidade'
+          : 'Sua assinatura precisa ser ativada';
     limpar(raiz).appendChild(h('div', { class: 'tela-pagamento' },
       h('header', { class: 'pag-topo' },
         h('div', { class: 'marca marca-escura' }, h('span', { class: 'marca-ic' }, icone('tesoura', 20)), h('span', { class: 'marca-nome', text: 'Controle de Cortes' })),
         h('div', { class: 'pag-topo-dir' },
-          h('span', { class: 'pag-quem' }, avatar(perfil.nome, 'avatar-p'), h('span', { text: perfil.nome })),
-          podeVoltar ? botao({ texto: 'Voltar ao sistema', icone: 'voltar', classe: 'btn-sec', aoClicar: () => UI.app.mostrarApp() }) : null,
-          botao({ texto: 'Sair', icone: 'sair', classe: 'btn-fantasma', aoClicar: () => UI.app.sair() }))),
+          h('span', { class: 'conta-chip' }, avatar(conta.nome, 'avatar-p avatar-conta'),
+            h('span', { class: 'conta-chip-txt' }, h('strong', { text: conta.nome || '' }), h('span', { text: '@' + (conta.usuario || '') }))),
+          !obrigatorio ? botao({ texto: 'Voltar ao sistema', icone: 'voltar', classe: 'btn-sec', aoClicar: () => UI.app.mostrarApp() }) : null,
+          botao({ texto: 'Sair da conta', icone: 'sair', classe: obrigatorio ? 'btn-sec' : 'btn-fantasma', aoClicar: () => UI.app.sairDaConta() }))),
       h('main', { class: 'pag-meio' },
         h('div', { class: 'pag-titulo' },
-          h('h1', { text: novaConta ? 'Falta pouco! Ative sua assinatura' : podeVoltar ? 'Assinatura' : 'Sua assinatura precisa ser ativada' }),
-          h('p', { class: 'sub', text: 'Pague a mensalidade por Pix ou boleto. Assim que o pagamento for confirmado, o sistema é liberado em todos os seus computadores.' })),
+          h('h1', { text: titulo }),
+          h('p', { class: 'sub', text: 'Pague por Pix ou boleto. A liberação é automática: assim que o pagamento cair, o sistema libera sozinho em todos os seus computadores.' })),
+        aviso,
         h('div', { class: 'pag-grade' }, lado, direita))));
 
-    let est;
-    try { est = await cc().pagamento.estado(); }
-    catch (err) { toast(err.message, 'erro'); est = { status: login.conta && login.conta.status, pago_ate: login.conta && login.conta.pago_ate, valor_centavos: 4990, cobranca_atual: null }; }
-    desenharResumo(lado, est);
-    if (est.cobranca_atual) desenharCobranca(direita, est.cobranca_atual, login);
-    else desenharEscolha(direita, login);
-  }
-
-  function desenharResumo(lado, est) {
-    const st = est.status || 'pendente';
-    const item = (t) => h('li', null, icone('check', 16), h('span', { text: t }));
-    limpar(lado).append(
-      h('div', { class: 'pag-plano' },
-        h('span', { class: 'pag-plano-rotulo', text: 'Mensalidade' }),
-        h('div', { class: 'pag-preco' }, h('strong', { text: fmtReal(est.valor_centavos || 0) }), h('span', { text: '/ mês' })),
-        h('ul', { class: 'pag-beneficios' },
-          item('Lançamentos e retiradas ilimitados'),
-          item('Até 2 perfis por conta'),
-          item('Até 3 computadores conectados'),
-          item('Nuvem + backup automático'),
-          item('Funciona sem internet'))),
-      h('div', { class: 'pag-status' },
-        h('div', null, h('span', { class: 'rotulo-peq', text: 'Situação' }), selo(NOMES_STATUS[st] || st, TIPO_STATUS[st] || 'saiu')),
-        h('div', null, h('span', { class: 'rotulo-peq', text: 'Pago até' }), h('strong', { text: est.pago_ate ? fmtData(est.pago_ate) : '—' }))));
-  }
-
-  function desenharEscolha(alvo, login) {
-    let forma = 'PIX';
-    const opc = (valor, ic, titulo, desc) => {
-      const b = h('button', { class: ['forma', valor === forma && 'ativa'], type: 'button', data: { forma: valor }, attrs: { 'aria-pressed': String(valor === forma) } },
-        h('span', { class: 'forma-ic' }, icone(ic, 24)),
-        h('span', { class: 'forma-txt' }, h('strong', { text: titulo }), h('span', { text: desc })),
-        h('span', { class: 'forma-marca' }, icone('check', 14)));
-      b.addEventListener('click', () => {
-        forma = valor;
-        alvo.querySelectorAll('.forma').forEach((x) => { const sim = x.dataset.forma === valor; x.classList.toggle('ativa', sim); x.setAttribute('aria-pressed', String(sim)); });
-      });
-      return b;
-    };
-    const erro = caixaErro();
-    const bGerar = botao({ texto: 'Gerar cobrança', icone: 'documento', classe: 'btn-pri btn-grande', tipo: 'submit' });
-    const cDoc = campo({ rotulo: 'CPF ou CNPJ', nome: 'cpf_cnpj', placeholder: '000.000.000-00', attrs: { inputmode: 'numeric', maxlength: 18 } });
-    const cNome = campo({ rotulo: 'Nome do pagador', nome: 'nome', valor: login.perfil.nome, placeholder: 'Nome completo ou razão social', attrs: { maxlength: 100 } });
-    const form = h('form', { class: 'form-pag', attrs: { novalidate: true } },
-      h('h2', { text: 'Forma de pagamento' }),
-      h('div', { class: 'formas' },
-        opc('PIX', 'pix', 'Pix', 'Liberação em poucos minutos'),
-        opc('BOLETO', 'boleto', 'Boleto', 'Compensa em até 3 dias úteis')),
-      h('div', { class: 'grade-2' }, cDoc, cNome),
-      erro, bGerar);
-    const inpDoc = cDoc.querySelector('input');
-    inpDoc.addEventListener('input', () => { inpDoc.value = mascaraDoc(inpDoc.value); });
-    form.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const dig = form.cpf_cnpj.value.replace(/\D/g, '');
-      if (dig.length !== 11 && dig.length !== 14) return mostrarErro(erro, 'Informe um CPF (11 dígitos) ou CNPJ (14 dígitos).');
-      if (!form.nome.value.trim()) return mostrarErro(erro, 'Informe o nome do pagador.');
-      mostrarErro(erro, ''); ocupado(bGerar, true);
+    // ---------- Detecção automática ----------
+    async function verificar() {
+      if (!vivo || confirmado) return;
       try {
-        const cob = await cc().pagamento.gerar({ forma, cpf_cnpj: dig, nome: form.nome.value.trim() });
-        desenharCobranca(alvo, cob, login);
-      } catch (err) { mostrarErro(erro, err.message); }
-      finally { ocupado(bGerar, false); }
-    });
-    limpar(alvo).append(form, rodapeAcoes(login, null));
-  }
-
-  function desenharCobranca(alvo, cob, login) {
-    const pix = cob.forma === 'PIX' || !!cob.pix_copia_cola;
-    const codigo = pix ? cob.pix_copia_cola : cob.linha_digitavel;
-    const bCopiar = botao({
-      texto: 'Copiar', icone: 'copiar', classe: 'btn-pri',
-      aoClicar: async () => {
-        const ok = await copiarTexto(codigo || '');
-        toast(ok ? (pix ? 'Código Pix copiado.' : 'Linha digitável copiada.') : 'Não foi possível copiar. Selecione o texto e copie.', ok ? 'ok' : 'erro');
-        if (ok) { bCopiar.classList.add('copiado'); bCopiar.lastChild.textContent = 'Copiado'; setTimeout(() => { bCopiar.classList.remove('copiado'); bCopiar.lastChild.textContent = 'Copiar'; }, 2000); }
-      },
-    });
-    const codigoEl = h('textarea', { class: 'codigo', attrs: { readonly: true, rows: pix ? 4 : 2, spellcheck: 'false', 'aria-label': pix ? 'Código Pix copia e cola' : 'Linha digitável' } });
-    codigoEl.value = codigo || '';
-    codigoEl.addEventListener('focus', () => codigoEl.select());
-    const qr = pix && cob.pix_qrcode_base64
-      ? h('div', { class: 'qr' }, h('img', { attrs: { src: 'data:image/png;base64,' + String(cob.pix_qrcode_base64).replace(/[^A-Za-z0-9+/=]/g, ''), alt: 'QR Code do Pix' } }), h('span', { text: 'Aponte a câmera do app do banco' }))
-      : null;
-    limpar(alvo).append(
-      h('div', { class: 'cob-topo' },
-        h('div', null,
-          h('h2', { text: pix ? 'Pague com Pix' : 'Boleto gerado' }),
-          h('p', { class: 'sub', text: `${fmtReal(cob.valor_centavos)} · vence em ${fmtData(cob.vencimento)}` })),
-        cob.modo_teste ? h('span', { class: 'selo selo-teste' }, icone('alerta', 13), 'Modo teste') : null),
-      h('div', { class: ['cob-corpo', qr && 'com-qr'] },
-        qr,
-        h('div', { class: 'cob-codigo' },
-          h('span', { class: 'rotulo', text: pix ? 'Pix copia e cola' : 'Linha digitável' }),
-          codigoEl,
-          h('div', { class: 'cob-acoes' }, bCopiar,
-            !pix && cob.boleto_url ? botao({ texto: 'Abrir boleto', icone: 'link', classe: 'btn-sec', aoClicar: () => abrirLink(cob.boleto_url) }) : null),
-          h('p', { class: 'dica', text: pix ? 'Abra o app do seu banco, escolha Pix copia e cola e cole o código.' : 'Pague no app do banco ou em lotérica. A confirmação pode levar até 3 dias úteis.' }))),
-      cob.modo_teste ? h('p', { class: 'aviso-teste' }, icone('info', 16), h('span', { text: 'Modo teste: esta cobrança é fictícia. A liberação é feita manualmente pelo administrador.' })) : null,
-      rodapeAcoes(login, () => desenharEscolha(alvo, login)));
-  }
-
-  function rodapeAcoes(login, outra) {
-    const bVer = botao({ texto: 'Já paguei — verificar', icone: 'atualizar', classe: outra ? 'btn-escuro' : 'btn-sec' });
-    bVer.addEventListener('click', async () => {
-      ocupado(bVer, true);
-      try {
-        const est = await cc().pagamento.estado();
-        if (est.status === 'ativa') {
-          toast('Pagamento confirmado! Sistema liberado.');
-          if (cc().estadoLogin) return UI.app.aposLogin(await cc().estadoLogin());
-          toast('Entre novamente para atualizar sua licença.', 'info');
-          return UI.app.sair();
+        if (obrigatorio) {
+          const est = await cc().estadoLogin();
+          if (vivo && !confirmado && est && est.precisaPagar === false) confirmar(est);
+        } else {
+          const est = await cc().pagamento.estado();
+          const mudouPagoAte = est.pago_ate && est.pago_ate !== pagoAteInicial;
+          const novoPagamento = historicoInicial != null && Array.isArray(est.historico) && est.historico.length > historicoInicial;
+          if (vivo && !confirmado && (mudouPagoAte || novoPagamento)) confirmar(null, est.pago_ate);
         }
-        toast('Pagamento ainda não confirmado. Pix leva alguns minutos; boleto, até 3 dias úteis.', 'info');
-      } catch (err) { toast(err.message, 'erro'); }
-      finally { ocupado(bVer, false); }
-    });
-    return h('div', { class: 'pag-rodape' },
-      outra ? h('button', { class: 'link', type: 'button', text: 'Gerar outra cobrança', on: { click: outra } }) : h('span'),
-      bVer);
+      } catch (err) {
+        if (err && (err.codigo === 'NAO_AUTENTICADO' || err.codigo === 'SESSAO_EXPIRADA' || err.codigo === 'SESSAO_REVOGADA')) UI.app.tratarErro(err);
+        /* sem internet etc.: tenta de novo na próxima rodada */
+      }
+    }
+    timer = setInterval(verificar, INTERVALO_MS);
+
+    function aoSync(s) {
+      if (!vivo || confirmado || !s) return;
+      if (obrigatorio && s.precisaPagar === false) verificar();
+      else if (!obrigatorio) verificar();
+    }
+
+    async function confirmar(est, pagoAte) {
+      if (confirmado) return;
+      confirmado = true;
+      clearInterval(timer);
+      let novo = est;
+      if (!novo) { try { novo = await cc().estadoLogin(); } catch { novo = null; } }
+      if (!vivo) return;
+      const ate = pagoAte || (novo && novo.conta && novo.conta.pago_ate);
+      const bSeguir = botao({ texto: novo && novo.perfilAtual ? 'Voltar ao sistema' : 'Continuar', icone: 'direita', classe: 'btn-pri btn-grande', attrs: { 'data-foco': '' } });
+      limpar(direita).append(h('div', { class: 'pag-ok', attrs: { role: 'status' } },
+        h('span', { class: 'pag-ok-ic' }, icone('check', 40)),
+        h('h2', { text: 'Pagamento confirmado!' }),
+        h('p', { text: ate ? `Sistema liberado até ${fmtData(ate)}.` : 'Sistema liberado.' }),
+        bSeguir,
+        h('span', { class: 'pag-ok-auto', text: 'Continuando automaticamente...' })));
+      toast('Pagamento confirmado! Sistema liberado.');
+      bSeguir.focus();
+      let foi = false;
+      const seguir = () => { if (foi || !vivo) return; foi = true; UI.app.aposPagamento(novo); };
+      bSeguir.addEventListener('click', seguir);
+      setTimeout(seguir, 2600);
+    }
+
+    // ---------- Conteúdo ----------
+    (async () => {
+      let est;
+      try { est = await cc().pagamento.estado(); }
+      catch (err) {
+        if (err && err.codigo === 'NAO_PRECISA_PAGAR') { UI.app.aposPagamento(); return; }
+        est = { status: conta.status, pago_ate: conta.pago_ate, dias_restantes: conta.dias_restantes, valor_centavos: VALOR_PADRAO, cobranca_atual: null, historico: [] };
+        toast(err.message || 'Não foi possível consultar a assinatura.', 'erro');
+      }
+      if (!vivo || confirmado) return;
+      if (est.pago_ate && !pagoAteInicial) pagoAteInicial = est.pago_ate;
+      historicoInicial = Array.isArray(est.historico) ? est.historico.length : null;
+      desenharResumo(lado, est);
+      if (est.cobranca_atual) desenharCobranca(direita, est.cobranca_atual, est);
+      else desenharEscolha(direita, est);
+    })();
+
+    function desenharResumo(alvo, est) {
+      const [nome, tipo] = situacao(est);
+      const item = (t) => h('li', null, h('span', { class: 'pag-check' }, icone('check', 14)), h('span', { text: t }));
+      limpar(alvo).append(
+        h('div', { class: 'pag-plano' },
+          h('span', { class: 'pag-plano-rotulo', text: 'Plano mensal' }),
+          h('div', { class: 'pag-preco' }, h('strong', { text: fmtReal(est.valor_centavos || VALOR_PADRAO) }), h('span', { text: '/ mês' })),
+          h('ul', { class: 'pag-beneficios' }, BENEFICIOS.map(item))),
+        h('div', { class: 'pag-status' },
+          h('div', null, h('span', { class: 'rotulo-peq', text: 'Situação' }), selo(nome, tipo)),
+          h('div', null, h('span', { class: 'rotulo-peq', text: 'Pago até' }), h('strong', { text: est.pago_ate ? fmtData(est.pago_ate) : '—' }),
+            est.pago_ate ? h('span', { class: ['pag-dias', estaVencida(est) && 'txt-perigo'], text: textoDias(diasAte(est)) }) : null)));
+    }
+
+    function desenharEscolha(alvo, est) {
+      let forma = 'PIX';
+      const opc = (valor, ic, t, desc) => {
+        const b = h('button', { class: ['forma', valor === forma && 'ativa'], type: 'button', data: { forma: valor }, attrs: { 'aria-pressed': String(valor === forma) } },
+          h('span', { class: 'forma-ic' }, icone(ic, 24)),
+          h('span', { class: 'forma-txt' }, h('strong', { text: t }), h('span', { text: desc })),
+          h('span', { class: 'forma-marca' }, icone('check', 14)));
+        b.addEventListener('click', () => {
+          forma = valor;
+          alvo.querySelectorAll('.forma').forEach((x) => { const sim = x.dataset.forma === valor; x.classList.toggle('ativa', sim); x.setAttribute('aria-pressed', String(sim)); });
+        });
+        return b;
+      };
+      const erro = caixaErro();
+      const bGerar = botao({ texto: 'Gerar cobrança de ' + fmtReal(est.valor_centavos || VALOR_PADRAO), icone: 'documento', classe: 'btn-pri btn-grande', tipo: 'submit' });
+      const cDoc = campo({ rotulo: 'CPF ou CNPJ', nome: 'cpf_cnpj', placeholder: '000.000.000-00', attrs: { inputmode: 'numeric', maxlength: 18 } });
+      const cNome = campo({ rotulo: 'Nome do pagador', nome: 'nome', valor: conta.nome || '', placeholder: 'Nome completo ou razão social', attrs: { maxlength: 100 } });
+      const form = h('form', { class: 'form-pag', attrs: { novalidate: true } },
+        h('h2', { text: 'Forma de pagamento' }),
+        h('div', { class: 'formas' },
+          opc('PIX', 'pix', 'Pix', 'Liberação na hora'),
+          opc('BOLETO', 'boleto', 'Boleto', 'Compensa em até 3 dias úteis')),
+        h('div', { class: 'grade-2' }, cDoc, cNome),
+        erro, bGerar);
+      const inpDoc = cDoc.querySelector('input');
+      inpDoc.addEventListener('input', () => { inpDoc.value = mascaraDoc(inpDoc.value); });
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const dig = form.cpf_cnpj.value.replace(/\D/g, '');
+        if (dig.length !== 11 && dig.length !== 14) { mostrarErro(erro, 'Informe um CPF (11 dígitos) ou CNPJ (14 dígitos).'); return inpDoc.focus(); }
+        if (!form.nome.value.trim()) return mostrarErro(erro, 'Informe o nome do pagador.');
+        mostrarErro(erro, ''); ocupado(bGerar, true);
+        try {
+          const cob = await cc().pagamento.gerar({ forma, cpf_cnpj: dig, nome: form.nome.value.trim() });
+          if (vivo && !confirmado) desenharCobranca(alvo, cob, est);
+        } catch (err) { if (!UI.app.tratarErro(err, true)) mostrarErro(erro, err.message); }
+        finally { ocupado(bGerar, false); }
+      });
+      limpar(alvo).append(form,
+        est.modo_teste ? avisoTeste('Modo teste: nenhuma cobrança real é feita. Você pode simular o pagamento direto, sem gerar cobrança.') : null,
+        h('p', { class: 'pag-seguro' }, icone('escudo', 15), h('span', { text: 'Cobrança gerada pelo Asaas. Não guardamos dados de cartão nem de banco.' })));
+    }
+
+    function desenharCobranca(alvo, cob, est) {
+      const pix = cob.forma === 'PIX' || !!cob.pix_copia_cola;
+      const codigo = pix ? cob.pix_copia_cola : cob.linha_digitavel;
+      const teste = !!(cob.modo_teste || est.modo_teste);
+      const bCopiar = botao({
+        texto: 'Copiar', icone: 'copiar', classe: 'btn-pri',
+        aoClicar: async () => {
+          const ok = await copiarTexto(codigo || '');
+          toast(ok ? (pix ? 'Código Pix copiado.' : 'Linha digitável copiada.') : 'Não foi possível copiar. Selecione o texto e copie.', ok ? 'ok' : 'erro');
+          if (ok) { bCopiar.classList.add('copiado'); bCopiar.lastChild.textContent = 'Copiado'; setTimeout(() => { bCopiar.classList.remove('copiado'); bCopiar.lastChild.textContent = 'Copiar'; }, 2000); }
+        },
+      });
+      const codigoEl = h('textarea', { class: 'codigo', attrs: { readonly: true, rows: pix ? 4 : 2, spellcheck: 'false', 'aria-label': pix ? 'Código Pix copia e cola' : 'Linha digitável' } });
+      codigoEl.value = codigo || '';
+      codigoEl.addEventListener('focus', () => codigoEl.select());
+      const qr = pix && cob.pix_qrcode_base64
+        ? h('div', { class: 'qr' }, h('img', { attrs: { src: 'data:image/png;base64,' + String(cob.pix_qrcode_base64).replace(/[^A-Za-z0-9+/=]/g, ''), alt: 'QR Code do Pix' } }), h('span', { text: 'Aponte a câmera do app do banco' }))
+        : null;
+
+      const bVerificar = h('button', { class: 'link', type: 'button', text: 'Verificar agora' });
+      bVerificar.addEventListener('click', async () => { bVerificar.disabled = true; await verificar(); bVerificar.disabled = false; if (!confirmado) toast('Ainda não caiu. Assim que cair, o sistema libera sozinho.', 'info'); });
+      const esperando = h('div', { class: 'aguardando', attrs: { role: 'status', 'aria-live': 'polite' } },
+        h('span', { class: 'pulso', attrs: { 'aria-hidden': 'true' } }, h('span'), h('span'), h('span')),
+        h('div', { class: 'aguardando-txt' },
+          h('strong', { text: 'Aguardando pagamento…' }),
+          h('span', { text: pix ? 'Pague pelo app do banco. Esta tela libera sozinha assim que o Pix cair.' : 'Esta tela libera sozinha quando o boleto for compensado (até 3 dias úteis).' })),
+        bVerificar);
+
+
+      limpar(alvo).append(
+        h('div', { class: 'cob-topo' },
+          h('div', null,
+            h('h2', { text: pix ? 'Pague com Pix' : 'Boleto gerado' }),
+            h('p', { class: 'sub', text: `${fmtReal(cob.valor_centavos)} · vence em ${fmtData(cob.vencimento)}` })),
+          teste ? h('span', { class: 'selo selo-teste' }, icone('alerta', 13), 'Modo teste') : null),
+        h('div', { class: ['cob-corpo', qr && 'com-qr'] },
+          qr,
+          h('div', { class: 'cob-codigo' },
+            h('span', { class: 'rotulo', text: pix ? 'Pix copia e cola' : 'Linha digitável' }),
+            codigoEl,
+            h('div', { class: 'cob-acoes' }, bCopiar,
+              !pix && cob.boleto_url ? botao({ texto: 'Abrir boleto', icone: 'link', classe: 'btn-sec', aoClicar: () => abrirLink(cob.boleto_url) }) : null),
+            h('p', { class: 'dica', text: pix ? 'Abra o app do seu banco, escolha Pix copia e cola e cole o código.' : 'Pague no app do banco ou em lotérica.' }))),
+        esperando,
+        teste ? avisoTeste('Modo teste: esta cobrança é fictícia. Use o botão ao lado para simular o pagamento e ver a liberação automática.') : null,
+        h('div', { class: 'pag-rodape' },
+          h('button', { class: 'link', type: 'button', text: 'Gerar outra cobrança', on: { click: () => desenharEscolha(alvo, est) } }),
+          h('span', { class: 'dica', text: 'Não precisa clicar em nada depois de pagar.' })));
+    }
+
+    // Aviso de modo teste com o botão "Simular pagamento (teste)" (o pagamento cai pelo mesmo caminho do webhook).
+    function avisoTeste(texto) {
+      const b = botao({ texto: 'Simular pagamento (teste)', icone: 'check', classe: 'btn-teste' });
+      b.addEventListener('click', async () => {
+        ocupado(b, true);
+        try { await cc().pagamento.simular(); setTimeout(verificar, 300); }
+        catch (err) { if (!UI.app.tratarErro(err, true)) toast(err.message, 'erro'); }
+        finally { if (b.isConnected) ocupado(b, false); }
+      });
+      return h('div', { class: 'aviso-teste' }, icone('info', 16), h('span', { text: texto }), b);
+    }
+
+    return {
+      aoSync, obrigatorio,
+      desmontar() { vivo = false; clearInterval(timer); },
+    };
   }
 
-  UI.telas.pagamento = { mostrar };
+  UI.telas.pagamento = { mostrar, situacao, textoDias, diasAte, estaVencida, BENEFICIOS };
 })();

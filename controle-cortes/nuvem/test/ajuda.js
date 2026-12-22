@@ -17,7 +17,7 @@ async function subirNuvem(opcoes = {}) {
       dataDir,
       adminUsuario: 'admin.teste', adminSenha: 'senha-admin', adminPadrao: false,
       asaasWebhookToken: 'token-webhook-teste',
-      limiteEntrar: 1000, limiteRegistrar: 1000, limiteRenovar: 1000, limiteEntrarUsuario: 1000, limitePagamento: 1000,
+      limiteEntrar: 1000, limiteRegistrar: 1000, limiteRenovar: 1000, limiteEntrarUsuario: 1000, limitePagamento: 1000, limiteSenhaAdmin: 1000,
       agora: () => new Date(Date.now() + relogio.deslocamentoMs),
       ...opcoes,
     });
@@ -49,26 +49,34 @@ async function subirNuvem(opcoes = {}) {
     const r = await chamar('POST', '/v1/entrar', { corpo: { usuario: 'admin.teste', senha: 'senha-admin', device_id: novoDevice() } });
     return r.dados;
   }
-  /** Libera a conta pelo painel do admin (status ativa, 1 mês). */
+  /** Ação do admin na aba Clientes (com a senha do admin). */
+  async function acaoAdmin(contaId, corpo, adm) {
+    adm ||= await entrarAdmin();
+    return chamar('PUT', '/v1/admin/clientes/' + contaId, { token: adm.access_token, corpo: { senha: 'senha-admin', ...corpo } });
+  }
+  /** Libera a conta pelo painel do admin ("mais um mês"). */
   async function liberar(contaId) {
-    const adm = await entrarAdmin();
-    const r = await chamar('PUT', '/v1/admin/clientes/' + contaId, { token: adm.access_token, corpo: { status: 'ativa' } });
+    const r = await acaoAdmin(contaId, { acao: 'mais_um_mes' });
     if (r.status !== 200) throw new Error('liberar falhou: ' + JSON.stringify(r.dados));
     return r.dados;
+  }
+  /** Cria um perfil (sem senha) na conta. */
+  async function criarPerfil(sessao, nome) {
+    return chamar('POST', '/v1/perfis', { token: sessao.access_token, corpo: { nome } });
   }
 
   async function fechar() {
     await nuvem.fechar();
     fs.rmSync(dataDir, { recursive: true, force: true });
   }
-  return { nuvem, base, porta, dataDir, relogio, chamar, registrar, entrarAdmin, liberar, novoDevice, fechar };
+  return { nuvem, base, porta, dataDir, relogio, chamar, registrar, entrarAdmin, acaoAdmin, liberar, criarPerfil, novoDevice, fechar };
 }
 
 function novoCorte(extra = {}) {
   const agora = new Date().toISOString();
   return {
     id: crypto.randomUUID(), cliente: 'Loja Bela', referencia: 'REF-1', total_pecas: 100, valor_peca_centavos: 250,
-    data_entrada: '2026-12-01', data_saida: null, observacao: '', entrada_por: 'Ana', saida_por: '',
+    data_entrada: '2026-12-01', data_saida: null, observacao: '', entrada_por: 'Ana', saida_por: '', alterado_por: 'Ana',
     criado_em: agora, alterado_em: agora, excluido: 0, ...extra,
   };
 }

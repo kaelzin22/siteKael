@@ -1,19 +1,20 @@
 'use strict';
-// Autenticação: registrar, entrar, renovar, sair, conferência do access token e emissão de licença.
+// Autenticação (v3): a CONTA faz login (usuario + senha). Registrar, entrar, renovar, sair,
+// conferência do access token, regra de licença e emissão da licença assinada.
 
 const crypto = require('node:crypto');
 const cripto = require('./cripto');
 const licenca = require('./licenca');
 const { transacao } = require('./db');
 const {
-  falha, texto, validarUsuario, validarSenha, validarDevice, hojeBrasil, somarDias, fimDoDiaBrasil,
+  falha, texto, validarUsuario, validarSenha, validarDevice, hojeBrasil, fimDoDiaBrasil, diasEntre,
 } = require('./util');
 
 const ACCESS_TTL_S = 15 * 60;                   // 15 minutos
 const REFRESH_TTL_MS = 60 * 24 * 3600 * 1000;   // 60 dias
 const GRACA_REUSO_MS = 30 * 1000;               // reenvio do mesmo refresh logo após rotação (rede caiu na resposta)
 const LIMITE_APARELHOS = 3;
-const TOLERANCIA_DIAS = 3;
+const LICENCA_ADMIN_MS = 30 * 86400_000;
 
 // Hash "de mentira" para conferir senha mesmo quando o usuário não existe (tempo parecido).
 let hashFalso = null;
@@ -21,73 +22,96 @@ const obterHashFalso = () => (hashFalso ||= cripto.hashSenha(crypto.randomBytes(
 
 // ---------- licença ----------
 
-/** Regra única do servidor: a conta pode usar cortes/sync? Decide só pelo banco. */
+/**
+ * Regra única do servidor: a conta pode usar cortes/sync/perfis? Decide só pelo banco.
+ * Ativa ⇔ status 'ativa' e hoje (Brasília) ≤ pago_ate. Sem tolerância. Super admin: sempre.
+ */
 function licencaAtiva(conta, hoje) {
   if (!conta) return false;
-  if (conta.interna) return true;
-  if (conta.status !== 'ativa' && conta.status !== 'atrasada') return false;
-  if (!conta.pago_ate) return false;
-  return hoje <= somarDias(conta.pago_ate, TOLERANCIA_DIAS);
+  if (conta.super_admin) return true;
+  return conta.status === 'ativa' && !!conta.pago_ate && hoje <= conta.pago_ate;
 }
 
-function emitirLicencaPara(ctx, conta, perfil, deviceId) {
+/** Status mostrado: conta 'ativa' com pago_ate vencido aparece como 'atrasada' mesmo antes da rotina rodar. */
+function statusEfetivo(conta, hoje) {
+  if (conta.super_admin) return 'ativa';
+  if (conta.status === 'ativa' && (!conta.pago_ate || conta.pago_ate < hoje)) return 'atrasada';
+  return conta.status;
+}
+
+/** Dias até o vencimento (0 = vence hoje; nunca negativo). null sem pago_ate ou para o super admin. */
+function diasRestantes(conta, hoje) {
+  if (conta.super_admin || !conta.pago_ate) return null;
+  return Math.max(0, diasEntre(hoje, conta.pago_ate));
+}
+
+function emitirLicencaPara(ctx, conta, deviceId) {
   const agora = ctx.agora();
   let validoAte;
-  if (conta.interna || perfil.super_admin) validoAte = new Date(agora.getTime() + 30 * 86400_000);
-  else if (licencaAtiva(conta, hojeBrasil(agora))) validoAte = fimDoDiaBrasil(somarDias(conta.pago_ate, TOLERANCIA_DIAS));
+  if (conta.super_admin) validoAte = new Date(agora.getTime() + LICENCA_ADMIN_MS);
+  else if (licencaAtiva(conta, hojeBrasil(agora))) validoAte = fimDoDiaBrasil(conta.pago_ate);
   else validoAte = agora; // já expirada
   return licenca.emitirLicenca({
     conta_id: conta.id,
-    perfil_id: perfil.id,
+    perfil_id: null,
     device_id: deviceId,
-    status: conta.interna ? 'ativa' : conta.status,
+    status: statusEfetivo(conta, hojeBrasil(agora)),
     valido_ate: validoAte.toISOString(),
     emitido_em: agora.toISOString(),
   }, ctx.chaves.chavePrivada);
 }
 
-const perfilPublico = (p) => ({
-  id: p.id, nome: p.nome, usuario: p.usuario, dono: !!p.dono, super_admin: !!p.super_admin,
-});
-const contaPublica = (ctx, c) => ({
-  id: c.id,
-  status: c.interna ? 'ativa' : c.status,
-  pago_ate: c.pago_ate || null,
-  licenca_ativa: licencaAtiva(c, hojeBrasil(ctx.agora())),
-});
+function contaPublica(ctx, c) {
+  const hoje = hojeBrasil(ctx.agora());
+  return {
+    id: c.id,
+    nome: c.nome,
+    usuario: c.usuario,
+    status: statusEfetivo(c, hoje),
+    pago_ate: c.super_admin ? null : c.pago_ate || null,
+    dias_restantes: diasRestantes(c, hoje),
+    licenca_ativa: licencaAtiva(c, hoje),
+    super_admin: !!c.super_admin,
+  };
+}
+
+const perfisDaConta = (ctx, contaId) =>
+  ctx.db.prepare('SELECT id, nome FROM perfis WHERE conta_id = ? ORDER BY criado_em, nome').all(contaId)
+    .map((p) => ({ id: p.id, nome: p.nome }));
 
 // ---------- sessão ----------
 
-function novoRefresh(ctx, familia, perfilId, aparelhoId) {
+function novoRefresh(ctx, familia, contaId, aparelhoId) {
   const token = cripto.gerarTokenOpaco();
-  ctx.db.prepare(`INSERT INTO sessoes (token_hash, familia, perfil_id, aparelho_id, criado_em, expira_em)
+  ctx.db.prepare(`INSERT INTO sessoes (token_hash, familia, conta_id, aparelho_id, criado_em, expira_em)
                   VALUES (?, ?, ?, ?, ?, ?)`)
-    .run(cripto.hashToken(token), familia, perfilId, aparelhoId, ctx.agora().toISOString(), ctx.agora().getTime() + REFRESH_TTL_MS);
+    .run(cripto.hashToken(token), familia, contaId, aparelhoId, ctx.agora().toISOString(), ctx.agora().getTime() + REFRESH_TTL_MS);
   return token;
 }
 
-function montarSessao(ctx, { perfil, conta, aparelho, familia, refreshToken }) {
-  const access = cripto.gerarAccessToken({ p: perfil.id, c: conta.id, a: aparelho.id, f: familia }, ctx.segredo, ACCESS_TTL_S);
+/** Sessão = {access_token, refresh_token, access_expira_em, conta, perfis, licenca}. */
+function montarSessao(ctx, { conta, aparelho, familia, refreshToken }) {
+  const access = cripto.gerarAccessToken({ c: conta.id, a: aparelho.id, f: familia }, ctx.segredo, ACCESS_TTL_S);
   return {
     access_token: access,
     access_expira_em: new Date(Date.now() + ACCESS_TTL_S * 1000).toISOString(),
     refresh_token: refreshToken,
-    perfil: perfilPublico(perfil),
     conta: contaPublica(ctx, conta),
-    licenca: emitirLicencaPara(ctx, conta, perfil, aparelho.device_id),
+    perfis: perfisDaConta(ctx, conta.id),
+    licenca: emitirLicencaPara(ctx, conta, aparelho.device_id),
   };
 }
 
-function abrirSessao(ctx, perfil, conta, aparelho) {
+function abrirSessao(ctx, conta, aparelho) {
   const familia = crypto.randomUUID();
-  const refreshToken = novoRefresh(ctx, familia, perfil.id, aparelho.id);
-  return montarSessao(ctx, { perfil, conta, aparelho, familia, refreshToken });
+  const refreshToken = novoRefresh(ctx, familia, conta.id, aparelho.id);
+  return montarSessao(ctx, { conta, aparelho, familia, refreshToken });
 }
 
 const revogarFamilia = (ctx, familia) => ctx.db.prepare('UPDATE sessoes SET revogado = 1 WHERE familia = ?').run(familia);
 
 /** Encontra ou cria o aparelho da conta, respeitando o limite de 3 (super admin não tem limite). */
-function garantirAparelho(ctx, conta, perfil, deviceId, deviceNome) {
+function garantirAparelho(ctx, conta, deviceId, deviceNome) {
   const db = ctx.db;
   const agoraIso = ctx.agora().toISOString();
   const existente = db.prepare('SELECT * FROM aparelhos WHERE conta_id = ? AND device_id = ?').get(conta.id, deviceId);
@@ -96,7 +120,7 @@ function garantirAparelho(ctx, conta, perfil, deviceId, deviceNome) {
     return { ...existente, nome: deviceNome };
   }
   const total = db.prepare('SELECT COUNT(*) AS n FROM aparelhos WHERE conta_id = ?').get(conta.id).n;
-  if (total >= LIMITE_APARELHOS && !perfil.super_admin && !conta.interna) {
+  if (total >= LIMITE_APARELHOS && !conta.super_admin) {
     falha(403, `Esta conta já está conectada em ${LIMITE_APARELHOS} computadores. Desconecte um deles nas Configurações de outro computador.`, 'LIMITE_APARELHOS');
   }
   const aparelho = { id: crypto.randomUUID(), conta_id: conta.id, device_id: deviceId, nome: deviceNome, criado_em: agoraIso, ultimo_acesso: agoraIso };
@@ -105,51 +129,47 @@ function garantirAparelho(ctx, conta, perfil, deviceId, deviceNome) {
   return aparelho;
 }
 
-const marcarAcesso = (ctx, perfil, conta) => {
-  const agoraIso = ctx.agora().toISOString();
-  ctx.db.prepare('UPDATE perfis SET ultimo_acesso = ? WHERE id = ?').run(agoraIso, perfil.id);
-  ctx.db.prepare('UPDATE contas SET ultimo_acesso = ? WHERE id = ?').run(agoraIso, conta.id);
+const marcarAcesso = (ctx, conta) => {
+  ctx.db.prepare('UPDATE contas SET ultimo_acesso = ? WHERE id = ?').run(ctx.agora().toISOString(), conta.id);
 };
 
 // ---------- rotas públicas ----------
 
+/** {nome, usuario, senha, device_id, device_nome} → conta 'pendente' (sem perfis) + aparelho → Sessão. */
 function registrar(ctx, corpo) {
-  const nome = texto(corpo.nome, 'o nome', { min: 1, max: 80 });
+  const nome = texto(corpo.nome, 'o nome da conta', { min: 1, max: 80 });
   const usuario = validarUsuario(corpo.usuario);
   const senha = validarSenha(corpo.senha);
   const { deviceId, deviceNome } = validarDevice(corpo.device_id, corpo.device_nome);
   const db = ctx.db;
-  if (db.prepare('SELECT 1 FROM perfis WHERE usuario = ?').get(usuario)) {
-    falha(409, 'Esse usuário já existe. Escolha outro.', 'USUARIO_EXISTE');
-  }
+  const existe = () => {
+    if (db.prepare('SELECT 1 FROM contas WHERE usuario = ?').get(usuario)) falha(409, 'Esse usuário já existe. Escolha outro.', 'USUARIO_EXISTE');
+  };
+  existe();
   const senhaHash = cripto.hashSenha(senha); // lento: fora da transação
   return transacao(db, () => {
-    if (db.prepare('SELECT 1 FROM perfis WHERE usuario = ?').get(usuario)) {
-      falha(409, 'Esse usuário já existe. Escolha outro.', 'USUARIO_EXISTE');
-    }
+    existe();
     const agoraIso = ctx.agora().toISOString();
-    const conta = { id: crypto.randomUUID(), status: 'pendente', pago_ate: null, interna: 0 };
-    db.prepare('INSERT INTO contas (id, status, criado_em, ultimo_acesso) VALUES (?, ?, ?, ?)').run(conta.id, conta.status, agoraIso, agoraIso);
-    const perfil = { id: crypto.randomUUID(), conta_id: conta.id, nome, usuario, dono: 1, super_admin: 0 };
-    db.prepare(`INSERT INTO perfis (id, conta_id, nome, usuario, senha_hash, dono, super_admin, criado_em, ultimo_acesso)
-                VALUES (?, ?, ?, ?, ?, 1, 0, ?, ?)`).run(perfil.id, conta.id, nome, usuario, senhaHash, agoraIso, agoraIso);
-    const aparelho = garantirAparelho(ctx, conta, perfil, deviceId, deviceNome);
-    return abrirSessao(ctx, perfil, conta, aparelho);
+    const conta = { id: crypto.randomUUID(), nome, usuario, status: 'pendente', pago_ate: null, super_admin: 0 };
+    db.prepare(`INSERT INTO contas (id, nome, usuario, senha_hash, status, criado_em, ultimo_acesso)
+                VALUES (?, ?, ?, ?, 'pendente', ?, ?)`).run(conta.id, nome, usuario, senhaHash, agoraIso, agoraIso);
+    const aparelho = garantirAparelho(ctx, conta, deviceId, deviceNome);
+    return abrirSessao(ctx, conta, aparelho);
   });
 }
 
+/** {usuario, senha, device_id, device_nome} → Sessão. Sempre com senha. */
 function entrar(ctx, corpo) {
   const usuario = typeof corpo.usuario === 'string' ? corpo.usuario.trim() : '';
   const senha = typeof corpo.senha === 'string' ? corpo.senha : '';
   const { deviceId, deviceNome } = validarDevice(corpo.device_id, corpo.device_nome);
-  const perfil = usuario.length <= 40 ? ctx.db.prepare('SELECT * FROM perfis WHERE usuario = ?').get(usuario) : null;
-  const ok = cripto.conferirSenha(senha, perfil ? perfil.senha_hash : obterHashFalso());
-  if (!perfil || !ok) falha(401, 'Usuário ou senha incorretos.', 'SENHA_INCORRETA');
-  const conta = ctx.db.prepare('SELECT * FROM contas WHERE id = ?').get(perfil.conta_id);
+  const conta = usuario.length <= 40 ? ctx.db.prepare('SELECT * FROM contas WHERE usuario = ?').get(usuario) : null;
+  const ok = cripto.conferirSenha(senha, conta ? conta.senha_hash : obterHashFalso());
+  if (!conta || !ok) falha(401, 'Usuário ou senha incorretos.', 'SENHA_INCORRETA');
   return transacao(ctx.db, () => {
-    const aparelho = garantirAparelho(ctx, conta, perfil, deviceId, deviceNome);
-    marcarAcesso(ctx, perfil, conta);
-    return abrirSessao(ctx, perfil, conta, aparelho);
+    const aparelho = garantirAparelho(ctx, conta, deviceId, deviceNome);
+    marcarAcesso(ctx, conta);
+    return abrirSessao(ctx, conta, aparelho);
   });
 }
 
@@ -178,14 +198,13 @@ function renovar(ctx, corpo) {
       revogarFamilia(ctx, s.familia);
       return { erroDepois: ['Sessão inválida. Entre novamente.', 'SESSAO_INVALIDA'] };
     }
-    const perfil = db.prepare('SELECT * FROM perfis WHERE id = ?').get(s.perfil_id);
-    const conta = db.prepare('SELECT * FROM contas WHERE id = ?').get(perfil.conta_id);
+    const conta = db.prepare('SELECT * FROM contas WHERE id = ?').get(s.conta_id);
     // Marca todos os tokens ainda atuais da família como substituídos e cria o novo.
     db.prepare('UPDATE sessoes SET substituido_em = ? WHERE familia = ? AND substituido_em IS NULL').run(agoraMs, s.familia);
-    const refreshToken = novoRefresh(ctx, s.familia, perfil.id, aparelho.id);
+    const refreshToken = novoRefresh(ctx, s.familia, conta.id, aparelho.id);
     db.prepare('UPDATE aparelhos SET ultimo_acesso = ? WHERE id = ?').run(ctx.agora().toISOString(), aparelho.id);
-    marcarAcesso(ctx, perfil, conta);
-    return montarSessao(ctx, { perfil, conta, aparelho, familia: s.familia, refreshToken });
+    marcarAcesso(ctx, conta);
+    return montarSessao(ctx, { conta, aparelho, familia: s.familia, refreshToken });
   });
   // A revogação precisa ser gravada (commit) antes de responder com erro.
   if (r.erroDepois) falha(401, r.erroDepois[0], r.erroDepois[1]);
@@ -205,21 +224,21 @@ function sair(ctx, req, corpo) {
 
 // ---------- access token ----------
 
+/** Confere o access token. Retorna {conta, aparelho, familia} (sempre lidos do banco) ou null. */
 function tentarAutenticar(ctx, req) {
   const cab = String(req.headers.authorization || '');
   if (!cab.startsWith('Bearer ')) return null;
   const payload = cripto.verificarAccessToken(cab.slice(7).trim(), ctx.segredo);
-  if (!payload || typeof payload.p !== 'string' || typeof payload.f !== 'string') return null;
+  if (!payload || typeof payload.c !== 'string' || typeof payload.a !== 'string' || typeof payload.f !== 'string') return null;
   const db = ctx.db;
   // A família precisa continuar viva (sair, troca de senha e desconectar aparelho cortam na hora).
-  const viva = db.prepare('SELECT 1 FROM sessoes WHERE familia = ? AND revogado = 0 AND aparelho_id = ? LIMIT 1').get(payload.f, payload.a);
+  const viva = db.prepare('SELECT 1 FROM sessoes WHERE familia = ? AND revogado = 0 AND aparelho_id = ? AND conta_id = ? LIMIT 1')
+    .get(payload.f, payload.a, payload.c);
   if (!viva) return null;
-  const perfil = db.prepare('SELECT * FROM perfis WHERE id = ?').get(payload.p);
-  if (!perfil || perfil.conta_id !== payload.c) return null;
-  const conta = db.prepare('SELECT * FROM contas WHERE id = ?').get(perfil.conta_id);
-  const aparelho = db.prepare('SELECT * FROM aparelhos WHERE id = ?').get(payload.a);
+  const conta = db.prepare('SELECT * FROM contas WHERE id = ?').get(payload.c);
+  const aparelho = db.prepare('SELECT * FROM aparelhos WHERE id = ? AND conta_id = ?').get(payload.a, payload.c);
   if (!conta || !aparelho) return null;
-  return { perfil, conta, aparelho, familia: payload.f };
+  return { conta, aparelho, familia: payload.f };
 }
 
 function autenticar(ctx, req) {
@@ -230,31 +249,31 @@ function autenticar(ctx, req) {
 
 /** Bloqueia quem não tem assinatura em dia (decisão só pelo banco). */
 function exigirLicenca(ctx, eu) {
-  if (eu.perfil.super_admin || eu.conta.interna) return;
   if (!licencaAtiva(eu.conta, hojeBrasil(ctx.agora()))) {
     falha(402, 'Assinatura inativa. Regularize o pagamento para continuar.', 'ASSINATURA_INATIVA');
   }
 }
 
-/** Cria o super admin (conta interna) se ainda não existir. */
+/** Cria a conta do super admin se ainda não existir (com um perfil "Administrador"). */
 function criarSuperAdmin(ctx, usuario, senha) {
   const db = ctx.db;
-  if (db.prepare('SELECT 1 FROM perfis WHERE usuario = ?').get(usuario)) return false;
+  if (db.prepare('SELECT 1 FROM contas WHERE usuario = ?').get(usuario)) return false;
   const agoraIso = ctx.agora().toISOString();
+  const hash = cripto.hashSenha(senha);
   transacao(db, () => {
     const contaId = crypto.randomUUID();
-    db.prepare(`INSERT INTO contas (id, status, interna, observacao, criado_em) VALUES (?, 'ativa', 1, 'Conta interna do administrador', ?)`)
-      .run(contaId, agoraIso);
-    db.prepare(`INSERT INTO perfis (id, conta_id, nome, usuario, senha_hash, dono, super_admin, criado_em)
-                VALUES (?, ?, ?, ?, ?, 1, 1, ?)`)
-      .run(crypto.randomUUID(), contaId, 'Administrador', usuario, cripto.hashSenha(senha), agoraIso);
+    db.prepare(`INSERT INTO contas (id, nome, usuario, senha_hash, status, super_admin, observacao, criado_em)
+                VALUES (?, 'Administrador', ?, ?, 'ativa', 1, 'Conta do administrador do sistema', ?)`)
+      .run(contaId, usuario, hash, agoraIso);
+    db.prepare('INSERT INTO perfis (id, conta_id, nome, nome_chave, criado_em) VALUES (?, ?, ?, ?, ?)')
+      .run(crypto.randomUUID(), contaId, 'Administrador', 'administrador', agoraIso);
   });
   return true;
 }
 
 module.exports = {
-  ACCESS_TTL_S, LIMITE_APARELHOS, TOLERANCIA_DIAS,
-  licencaAtiva, emitirLicencaPara, perfilPublico, contaPublica,
+  ACCESS_TTL_S, LIMITE_APARELHOS,
+  licencaAtiva, statusEfetivo, diasRestantes, emitirLicencaPara, contaPublica, perfisDaConta,
   registrar, entrar, renovar, sair, autenticar, tentarAutenticar, exigirLicenca,
   abrirSessao, revogarFamilia, criarSuperAdmin, marcarAcesso,
 };

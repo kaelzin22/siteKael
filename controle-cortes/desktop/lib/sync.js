@@ -8,13 +8,13 @@ const ESPERA_APOS_ALTERACAO_MS = 400;
 /**
  * @param {object} op
  * @param {(metodo, rota, corpo?) => Promise<object>} op.chamar   chamada autenticada à nuvem
- * @param {import('./store').PerfilLocal} op.perfil
+ * @param {import('./store').ContaLocal} op.conta   dados locais da conta aberta
  * @param {(estado) => void} op.aoMudar        recebe o estado público a cada mudança
  * @param {() => Promise<void>} [op.antesDeSincronizar]  ex.: conferir se o pagamento foi aprovado
  * @param {(erro) => Promise<void>} [op.aoAssinaturaInativa]
  */
-function criarSincronizador({ chamar, perfil, aoMudar = () => {}, antesDeSincronizar, aoAssinaturaInativa, intervaloMs = 30_000, relogio = () => new Date() }) {
-  const estado = { online: null, sincronizando: false, ultimaSync: perfil.dados.ultimaSync || null, erro: null, recebidos: 0 };
+function criarSincronizador({ chamar, conta, aoMudar = () => {}, antesDeSincronizar, aoAssinaturaInativa, intervaloMs = 30_000, relogio = () => new Date() }) {
+  const estado = { online: null, sincronizando: false, ultimaSync: conta.dados.ultimaSync || null, erro: null, recebidos: 0 };
   let emAndamento = null;
   let timerIntervalo = null;
   let timerAgendado = null;
@@ -22,7 +22,7 @@ function criarSincronizador({ chamar, perfil, aoMudar = () => {}, antesDeSincron
 
   const publico = () => ({
     online: estado.online === true,
-    pendentes: perfil.dados.outbox.length,
+    pendentes: conta.dados.outbox.length,
     ultimaSync: estado.ultimaSync,
     sincronizando: estado.sincronizando,
     erro: estado.erro,
@@ -32,23 +32,23 @@ function criarSincronizador({ chamar, perfil, aoMudar = () => {}, antesDeSincron
 
   async function enviarPendentes() {
     let voltas = 0;
-    while (perfil.dados.outbox.length && voltas++ < 1000) {
-      const lote = perfil.pendentes(LOTE_ENVIO);
-      if (!lote.length) { perfil.dados.outbox = []; break; }
-      const antes = perfil.dados.outbox.length;
+    while (conta.dados.outbox.length && voltas++ < 1000) {
+      const lote = conta.pendentes(LOTE_ENVIO);
+      if (!lote.length) { conta.dados.outbox = []; break; }
+      const antes = conta.dados.outbox.length;
       const resp = await chamar('POST', '/v1/sync', { mudancas: lote });
-      perfil.confirmarEnvio(resp, lote);
-      if (perfil.dados.outbox.length >= antes) break; // nada saiu da fila (mudou de novo enquanto subia)
+      conta.confirmarEnvio(resp, lote);
+      if (conta.dados.outbox.length >= antes) break; // nada saiu da fila (mudou de novo enquanto subia)
     }
   }
 
   async function baixarNovidades() {
     let recebidos = 0;
     for (let pagina = 0; pagina < 1000; pagina++) {
-      const resp = await chamar('GET', `/v1/sync?desde=${Number(perfil.dados.ultimo_rev) || 0}`);
-      recebidos += perfil.aplicarDoServidor(Array.isArray(resp.cortes) ? resp.cortes : [], { reset: !!resp.reset });
-      if (Number.isSafeInteger(resp.rev_atual)) perfil.dados.ultimo_rev = resp.rev_atual;
-      perfil.salvar();
+      const resp = await chamar('GET', `/v1/sync?desde=${Number(conta.dados.ultimo_rev) || 0}`);
+      recebidos += conta.aplicarDoServidor(Array.isArray(resp.cortes) ? resp.cortes : [], { reset: !!resp.reset });
+      if (Number.isSafeInteger(resp.rev_atual)) conta.dados.ultimo_rev = resp.rev_atual;
+      conta.salvar();
       if (!resp.mais) break;
     }
     return recebidos;
@@ -61,12 +61,12 @@ function criarSincronizador({ chamar, perfil, aoMudar = () => {}, antesDeSincron
       if (antesDeSincronizar) await antesDeSincronizar();
       await enviarPendentes();
       estado.recebidos = await baixarNovidades();
-      perfil.aplicarRetencao();
+      conta.aplicarRetencao();
       estado.online = true;
       estado.erro = null;
       estado.ultimaSync = relogio().toISOString();
-      perfil.dados.ultimaSync = estado.ultimaSync;
-      perfil.salvar();
+      conta.dados.ultimaSync = estado.ultimaSync;
+      conta.salvar();
     } catch (e) {
       estado.recebidos = 0;
       estado.erro = e && e.codigo ? e.codigo : 'ERRO';

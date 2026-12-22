@@ -1,73 +1,104 @@
 'use strict';
-// Perfil, segundo perfil e aparelhos (computadores) da conta.
+// Conta (nome, senha), perfis (até 3, só nome, sem senha) e aparelhos (computadores) da conta.
 
 const crypto = require('node:crypto');
 const cripto = require('./cripto');
 const { transacao } = require('./db');
-const { falha, texto, validarUsuario, validarSenha } = require('./util');
-const { perfilPublico, contaPublica, emitirLicencaPara } = require('./auth');
+const { falha, texto, validarSenha } = require('./util');
+const { contaPublica, perfisDaConta, emitirLicencaPara, exigirLicenca } = require('./auth');
 
-const LIMITE_PERFIS = 2;
+const LIMITE_PERFIS = 3;
 
+/** GET /v1/eu → {conta, perfis, licenca}. */
 function eu(ctx, euAuth) {
-  const { perfil, conta, aparelho } = euAuth;
+  const { conta, aparelho } = euAuth;
   return {
-    perfil: perfilPublico(perfil),
     conta: contaPublica(ctx, conta),
-    licenca: emitirLicencaPara(ctx, conta, perfil, aparelho.device_id),
+    perfis: perfisDaConta(ctx, conta.id),
+    licenca: emitirLicencaPara(ctx, conta, aparelho.device_id),
   };
 }
 
-function mudarPerfil(ctx, euAuth, corpo) {
-  if (corpo.nome !== undefined) {
-    const nome = texto(corpo.nome, 'o nome', { min: 1, max: 80 });
-    ctx.db.prepare('UPDATE perfis SET nome = ? WHERE id = ?').run(nome, euAuth.perfil.id);
-  }
-  const perfil = ctx.db.prepare('SELECT * FROM perfis WHERE id = ?').get(euAuth.perfil.id);
-  return { perfil: perfilPublico(perfil) };
+/** PUT /v1/conta {nome} → {conta}. Só o nome da conta (status/pago_ate nunca vêm do cliente). */
+function mudarConta(ctx, euAuth, corpo) {
+  const nome = texto(corpo.nome, 'o nome da conta', { min: 1, max: 80 });
+  ctx.db.prepare('UPDATE contas SET nome = ? WHERE id = ?').run(nome, euAuth.conta.id);
+  return { conta: contaPublica(ctx, ctx.db.prepare('SELECT * FROM contas WHERE id = ?').get(euAuth.conta.id)) };
 }
 
-/** Troca a senha e encerra as outras sessões do perfil (a atual continua). */
+/** POST /v1/conta/senha {atual, nova}: troca a senha e encerra as outras sessões da conta (a atual continua). */
 function mudarSenha(ctx, euAuth, corpo) {
   const nova = validarSenha(corpo.nova);
-  if (!cripto.conferirSenha(typeof corpo.atual === 'string' ? corpo.atual : '', euAuth.perfil.senha_hash)) {
+  if (!cripto.conferirSenha(typeof corpo.atual === 'string' ? corpo.atual : '', euAuth.conta.senha_hash)) {
     falha(400, 'A senha atual está incorreta.', 'SENHA_INCORRETA');
   }
   const hash = cripto.hashSenha(nova);
   transacao(ctx.db, () => {
-    ctx.db.prepare('UPDATE perfis SET senha_hash = ? WHERE id = ?').run(hash, euAuth.perfil.id);
-    ctx.db.prepare('UPDATE sessoes SET revogado = 1 WHERE perfil_id = ? AND familia <> ?').run(euAuth.perfil.id, euAuth.familia);
+    ctx.db.prepare('UPDATE contas SET senha_hash = ? WHERE id = ?').run(hash, euAuth.conta.id);
+    ctx.db.prepare('UPDATE sessoes SET revogado = 1 WHERE conta_id = ? AND familia <> ?').run(euAuth.conta.id, euAuth.familia);
   });
   return { ok: true };
 }
 
+// ---------- perfis ----------
+
+const nomePerfil = (v) => texto(v, 'o nome do perfil', { min: 1, max: 40 });
+const chaveNome = (nome) => nome.normalize('NFC').toLocaleLowerCase('pt-BR');
+const perfilPublico = (p) => ({ id: p.id, nome: p.nome, criado_em: p.criado_em });
+
+function listarPerfis(ctx, euAuth) {
+  return ctx.db.prepare('SELECT id, nome, criado_em FROM perfis WHERE conta_id = ? ORDER BY criado_em, nome')
+    .all(euAuth.conta.id).map(perfilPublico);
+}
+
+function nomeRepetido(db, contaId, chave, excetoId = '') {
+  if (db.prepare('SELECT 1 FROM perfis WHERE conta_id = ? AND nome_chave = ? AND id <> ?').get(contaId, chave, excetoId)) {
+    falha(409, 'Já existe um perfil com esse nome nesta conta.', 'PERFIL_EXISTE');
+  }
+}
+
+/** POST /v1/perfis {nome} → perfil. Máximo de 3 por conta. Exige licença ativa. */
 function criarPerfil(ctx, euAuth, corpo) {
-  if (!euAuth.perfil.dono) falha(403, 'Só o dono da conta pode criar outro perfil.', 'PROIBIDO');
-  const nome = texto(corpo.nome, 'o nome', { min: 1, max: 80 });
-  const usuario = validarUsuario(corpo.usuario);
-  const senha = validarSenha(corpo.senha);
+  exigirLicenca(ctx, euAuth);
+  const nome = nomePerfil(corpo.nome);
+  const chave = chaveNome(nome);
   const db = ctx.db;
   const contaId = euAuth.conta.id;
-  const conferir = () => {
+  return transacao(db, () => {
     const n = db.prepare('SELECT COUNT(*) AS n FROM perfis WHERE conta_id = ?').get(contaId).n;
     if (n >= LIMITE_PERFIS) falha(403, `Cada conta pode ter no máximo ${LIMITE_PERFIS} perfis.`, 'LIMITE_PERFIS');
-    if (db.prepare('SELECT 1 FROM perfis WHERE usuario = ?').get(usuario)) falha(409, 'Esse usuário já existe. Escolha outro.', 'USUARIO_EXISTE');
-  };
-  conferir();
-  const hash = cripto.hashSenha(senha);
-  return transacao(db, () => {
-    conferir();
-    const id = crypto.randomUUID();
-    db.prepare(`INSERT INTO perfis (id, conta_id, nome, usuario, senha_hash, dono, super_admin, criado_em)
-                VALUES (?, ?, ?, ?, ?, 0, 0, ?)`).run(id, contaId, nome, usuario, hash, ctx.agora().toISOString());
-    return { perfil: perfilPublico({ id, nome, usuario, dono: 0, super_admin: 0 }) };
+    nomeRepetido(db, contaId, chave);
+    const p = { id: crypto.randomUUID(), nome, criado_em: ctx.agora().toISOString() };
+    db.prepare('INSERT INTO perfis (id, conta_id, nome, nome_chave, criado_em) VALUES (?, ?, ?, ?, ?)')
+      .run(p.id, contaId, nome, chave, p.criado_em);
+    return perfilPublico(p);
   });
 }
 
-function listarPerfis(ctx, euAuth) {
-  return ctx.db.prepare('SELECT id, nome, usuario, dono, super_admin FROM perfis WHERE conta_id = ? ORDER BY criado_em')
-    .all(euAuth.conta.id).map(perfilPublico);
+/** PUT /v1/perfis/:id {nome} → perfil renomeado. Exige licença ativa. */
+function renomearPerfil(ctx, euAuth, id, corpo) {
+  exigirLicenca(ctx, euAuth);
+  const nome = nomePerfil(corpo.nome);
+  const chave = chaveNome(nome);
+  const db = ctx.db;
+  return transacao(db, () => {
+    const p = db.prepare('SELECT * FROM perfis WHERE id = ? AND conta_id = ?').get(String(id), euAuth.conta.id);
+    if (!p) falha(404, 'Perfil não encontrado.', 'NAO_ENCONTRADO');
+    nomeRepetido(db, euAuth.conta.id, chave, p.id);
+    db.prepare('UPDATE perfis SET nome = ?, nome_chave = ? WHERE id = ?').run(nome, chave, p.id);
+    return perfilPublico({ ...p, nome });
+  });
 }
+
+/** DELETE /v1/perfis/:id. Os cortes continuam com o nome gravado (entrada_por/saida_por/alterado_por). */
+function excluirPerfil(ctx, euAuth, id) {
+  exigirLicenca(ctx, euAuth);
+  const r = ctx.db.prepare('DELETE FROM perfis WHERE id = ? AND conta_id = ?').run(String(id), euAuth.conta.id);
+  if (!r.changes) falha(404, 'Perfil não encontrado.', 'NAO_ENCONTRADO');
+  return { ok: true };
+}
+
+// ---------- aparelhos ----------
 
 function listarAparelhos(ctx, euAuth) {
   return ctx.db.prepare('SELECT id, nome, criado_em, ultimo_acesso FROM aparelhos WHERE conta_id = ? ORDER BY criado_em')
@@ -82,4 +113,7 @@ function removerAparelho(ctx, euAuth, id) {
   return { ok: true };
 }
 
-module.exports = { LIMITE_PERFIS, eu, mudarPerfil, mudarSenha, criarPerfil, listarPerfis, listarAparelhos, removerAparelho };
+module.exports = {
+  LIMITE_PERFIS, eu, mudarConta, mudarSenha,
+  listarPerfis, criarPerfil, renomearPerfil, excluirPerfil, listarAparelhos, removerAparelho,
+};

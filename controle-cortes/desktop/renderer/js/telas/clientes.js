@@ -1,28 +1,51 @@
-// CLIENTES (somente super admin): todas as contas, situação do pagamento, liberar/bloquear/estender.
+// CLIENTES (somente super admin, v3): todas as contas, situação da assinatura, perfis, último pagamento.
+// O pagamento libera SOZINHO; as ações daqui são exceções e TODAS pedem a senha do administrador.
 'use strict';
 (function () {
   const UI = window.UI;
-  const { h, icone, limpar, botao, ocupado, campo, caixaErro, mostrarErro, toast, abrirModal, confirmar, fmtData, fmtNum, fmtDataHora, tempoAtras, selo, estadoVazio, carregando, somarMeses, hoje, norm } = UI;
+  const { h, icone, limpar, botao, ocupado, campo, campoSenha, campoData, caixaErro, mostrarErro, toast, abrirModal, fmtData, fmtNum, fmtReal, fmtDataHora, tempoAtras, selo, estadoVazio, carregando, somarMeses, hoje, norm, avatar } = UI;
   const cc = () => window.cc;
-  const NOMES = { pendente: 'Pendente', ativa: 'Ativa', atrasada: 'Atrasada', cancelada: 'Bloqueada' };
-  const TIPOS = { pendente: 'aviso', ativa: 'estoque', atrasada: 'perigo', cancelada: 'saiu' };
-  const memoria = { busca: '', status: 'todos' };
+  const memoria = { busca: '', filtro: 'todos' };
 
+  // Situação exibida: bloqueada > pendente (nunca pagou) > vencida (licença inativa) > ativa.
+  function situacao(x) {
+    if (x.status === 'cancelada') return 'bloqueada';
+    if (x.status === 'pendente' && !x.pago_ate) return 'pendente';
+    if (x.licenca_ativa === false || x.status === 'atrasada' || x.status === 'pendente' || (x.pago_ate && x.pago_ate < hoje())) return 'vencida';
+    return 'ativa';
+  }
+  const NOMES = { ativa: 'Ativa', vencida: 'Vencida', pendente: 'Pendente', bloqueada: 'Bloqueada' };
+  const TIPOS = { ativa: 'estoque', vencida: 'perigo', pendente: 'aviso', bloqueada: 'saiu' };
   const idDe = (x) => x.conta_id ?? x.id;
-  const donoDe = (x) => x.dono_nome || (typeof x.dono === 'string' ? x.dono : '') || x.nome || '—';
-  const usuariosDe = (x) => (Array.isArray(x.usuarios) ? x.usuarios.map((u) => (typeof u === 'string' ? u : u.usuario)).join(', ') : String(x.usuarios || ''));
+  const perfisDe = (x) => (Array.isArray(x.perfis) ? x.perfis.map((p) => (typeof p === 'string' ? p : p.nome)).filter(Boolean) : []);
   const numAparelhos = (x) => (Array.isArray(x.aparelhos) ? x.aparelhos.length : Number(x.aparelhos || 0));
   const numCortes = (x) => Number(x.cortes ?? x.num_cortes ?? 0);
+  const FORMAS = { PIX: 'Pix', BOLETO: 'Boleto' };
+  function textoDias(x) {
+    // dias_restantes do back-end nunca é negativo; com pago_ate calculamos aqui para mostrar "venceu há N dias".
+    const d = x.pago_ate ? UI.diasEntre(hoje(), x.pago_ate) : (typeof x.dias_restantes === 'number' ? x.dias_restantes : null);
+    if (d == null) return '';
+    if (d < 0) return d === -1 ? 'venceu ontem' : `venceu há ${-d} dias`;
+    if (d === 0) return 'vence hoje';
+    return d === 1 ? 'falta 1 dia' : `faltam ${d} dias`;
+  }
+  function ultimoPagamento(x) {
+    const u = x.ultimo_pagamento;
+    if (!u) return { data: '—', det: 'nenhum ainda' };
+    const dataLocal = (iso) => (String(iso).includes('T') && !isNaN(new Date(iso)) ? new Date(iso).toLocaleDateString('pt-BR') : fmtData(iso));
+    if (typeof u === 'string') return { data: dataLocal(u), det: tempoAtras(u) };
+    return { data: dataLocal(u.pago_em || u.data), det: [FORMAS[u.forma] || u.forma, u.valor_centavos != null ? fmtReal(u.valor_centavos) : null].filter(Boolean).join(' · ') };
+  }
 
   function render(alvo) {
     const stats = h('div', { class: 'stats stats-claros' });
-    const inBusca = h('input', { type: 'search', placeholder: 'Buscar nome ou usuário', value: memoria.busca, attrs: { 'aria-label': 'Buscar conta' } });
-    const filtros = [['todos', 'Todas'], ['ativa', 'Ativas'], ['atrasada', 'Atrasadas'], ['pendente', 'Pendentes'], ['cancelada', 'Bloqueadas']].map(([v, t]) =>
-      h('button', { class: ['seg-btn', memoria.status === v && 'ativo'], type: 'button', data: { v }, text: t }));
+    const inBusca = h('input', { type: 'search', placeholder: 'Buscar conta, usuário ou perfil', value: memoria.busca, attrs: { 'aria-label': 'Buscar conta' } });
+    const filtros = [['todos', 'Todas'], ['ativa', 'Ativas'], ['vencida', 'Vencidas'], ['pendente', 'Pendentes'], ['bloqueada', 'Bloqueadas']].map(([v, t]) =>
+      h('button', { class: ['seg-btn', memoria.filtro === v && 'ativo'], type: 'button', data: { v }, text: t }));
     const corpo = h('div', { class: 'tabela-corpo' }, carregando());
     limpar(alvo).append(
       h('div', { class: 'pagina-topo' },
-        h('div', null, h('h1', { text: 'Clientes' }), h('p', { class: 'sub', text: 'Contas que usam o sistema, situação da mensalidade e acesso.' })),
+        h('div', null, h('h1', { text: 'Clientes' }), h('p', { class: 'sub', text: 'Contas que usam o sistema. O pagamento libera sozinho; as ações abaixo são exceções e pedem a sua senha.' })),
         botao({ texto: 'Atualizar', icone: 'atualizar', classe: 'btn-sec', aoClicar: carregar })),
       stats,
       h('section', { class: 'cartao tabela-cartao' },
@@ -30,92 +53,144 @@
           h('div', { class: 'entrada-com-prefixo busca-admin' }, h('span', { class: 'prefixo-ic' }, icone('lupa', 17)), inBusca),
           h('div', { class: 'seg' }, filtros)),
         h('div', { class: 'tabela tab-clientes' },
-          h('div', { class: 'tabela-cab' }, ['Conta', 'Situação', 'Pago até', 'Computadores', 'Cortes', 'Último acesso', 'Ações'].map((t) => h('span', { text: t }))),
+          h('div', { class: 'tabela-cab' }, ['Conta e perfis', 'Situação', 'Pago até', 'Últ. pagamento', 'Uso', 'Ações'].map((t) => h('span', { text: t }))),
           corpo)));
 
     let contas = [];
     function desenharStats() {
-      const n = (s) => contas.filter((x) => x.status === s).length;
+      const n = (s) => contas.filter((x) => situacao(x) === s).length;
       const st = (ic, r, v, cls) => h('div', { class: ['stat-claro', cls] }, h('span', { class: 'stat-ic' }, icone(ic, 18)), h('div', null, h('span', { class: 'stat-rotulo', text: r }), h('strong', { text: v })));
       limpar(stats).append(
         st('pessoas', 'Contas', fmtNum(contas.length)),
         st('ok', 'Ativas', fmtNum(n('ativa'))),
-        st('alerta', 'Atrasadas', fmtNum(n('atrasada')), n('atrasada') ? 'atencao' : ''),
+        st('alerta', 'Vencidas', fmtNum(n('vencida')), n('vencida') ? 'atencao' : ''),
         st('relogio', 'Pendentes', fmtNum(n('pendente'))),
-        st('bloquear', 'Bloqueadas', fmtNum(n('cancelada'))));
+        st('bloquear', 'Bloqueadas', fmtNum(n('bloqueada'))));
     }
     function desenhar() {
       const q = norm(inBusca.value);
-      const l = contas.filter((x) => (memoria.status === 'todos' || x.status === memoria.status) && (!q || norm(donoDe(x) + ' ' + usuariosDe(x)).includes(q)));
+      const l = contas.filter((x) => (memoria.filtro === 'todos' || situacao(x) === memoria.filtro)
+        && (!q || norm([x.nome, x.usuario, ...perfisDe(x)].join(' ')).includes(q)));
       limpar(corpo);
       if (!l.length) { corpo.appendChild(estadoVazio({ icone: 'pessoas', titulo: contas.length ? 'Nenhuma conta com esse filtro' : 'Nenhuma conta ainda' })); return; }
       l.forEach((x) => {
-        const vencida = x.pago_ate && x.pago_ate < hoje();
-        const ativa = x.status === 'ativa' || x.status === 'atrasada';
-        const bLib = botao({ texto: ativa ? '+1 mês' : 'Liberar', icone: ativa ? 'calendarioMais' : 'cadeadoAberto', classe: 'btn-sec btn-peq', titulo: ativa ? 'Estender o acesso por mais 1 mês' : 'Liberar acesso por 1 mês' });
-        const bBloq = x.status !== 'cancelada' ? botao({ texto: 'Bloquear', icone: 'bloquear', classe: 'btn-perigo-sec btn-peq', titulo: 'Bloquear acesso' }) : null;
-        const bEd = h('button', { class: 'btn-icone', type: 'button', title: 'Editar conta', attrs: { 'aria-label': 'Editar conta' } }, icone('lapis', 16));
-        corpo.appendChild(h('div', { class: 'tabela-linha linha-estatica' },
-          h('span', { class: 'conta-cel' }, UI.avatar(donoDe(x), 'avatar-p'), h('span', { class: 'conta-txt' }, h('strong', { text: donoDe(x) }), h('span', { text: usuariosDe(x) }))),
-          h('span', null, selo(NOMES[x.status] || x.status, TIPOS[x.status] || 'saiu')),
-          h('span', { class: vencida ? 'txt-perigo' : '', text: x.pago_ate ? fmtData(x.pago_ate) : '—' }),
-          h('span', { class: 'num', text: `${numAparelhos(x)} de 3` }),
-          h('span', { class: 'num', text: fmtNum(numCortes(x)) }),
-          h('span', { title: fmtDataHora(x.ultimo_acesso), text: tempoAtras(x.ultimo_acesso) }),
-          h('span', { class: 'acoes-cel' }, bLib, bBloq, bEd)));
-        bLib.addEventListener('click', async () => {
+        const sit = situacao(x);
+        const perfis = perfisDe(x);
+        const up = ultimoPagamento(x);
+        const dias = textoDias(x);
+        const bMes = botao({ texto: '+1 mês', icone: 'calendarioMais', classe: 'btn-sec btn-peq', titulo: 'Dar mais um mês de acesso' });
+        const bBloq = sit === 'bloqueada'
+          ? botao({ texto: 'Desbloquear', icone: 'cadeadoAberto', classe: 'btn-sec btn-peq', titulo: 'Desbloquear conta' })
+          : botao({ texto: 'Bloquear', icone: 'bloquear', classe: 'btn-perigo-sec btn-peq', titulo: 'Bloquear acesso' });
+        const bMais = h('button', { class: 'btn-icone', type: 'button', title: 'Vencimento e observação', attrs: { 'aria-label': 'Mais ações: vencimento e observação' } }, icone('lapis', 16));
+        corpo.appendChild(h('div', { class: 'tabela-linha linha-estatica', data: { conta: idDe(x) } },
+          h('span', { class: 'conta-cel' }, avatar(x.nome, 'avatar-p avatar-conta'),
+            h('span', { class: 'conta-txt' },
+              h('strong', { text: x.nome || '—' }),
+              h('span', { text: '@' + (x.usuario || '—') }),
+              h('span', { class: 'conta-perfis', title: perfis.join(', ') }, icone('pessoas', 13), h('span', { text: perfis.length ? `${perfis.join(', ')} (${perfis.length} de 3)` : 'Nenhum perfil ainda' })),
+              h('span', { class: 'conta-uso', text: `${fmtNum(numCortes(x))} cortes · ${numAparelhos(x)} de 3 PCs · acesso ${tempoAtras(x.ultimo_acesso)}` }),
+              x.observacao ? h('span', { class: 'conta-obs', title: x.observacao }, icone('documento', 13), h('span', { text: x.observacao })) : null)),
+          h('span', null, selo(NOMES[sit], TIPOS[sit])),
+          h('span', { class: 'cel-2l' }, h('strong', { class: sit === 'vencida' ? 'txt-perigo' : '', text: x.pago_ate ? fmtData(x.pago_ate) : '—' }), dias ? h('span', { class: sit === 'vencida' ? 'txt-perigo' : '', text: dias }) : null),
+          h('span', { class: 'cel-2l' }, h('strong', { text: up.data }), up.det ? h('span', { text: up.det }) : null),
+          h('span', { class: 'cel-2l', title: 'Último acesso: ' + fmtDataHora(x.ultimo_acesso) },
+            h('strong', { text: `${fmtNum(numCortes(x))} cortes` }),
+            h('span', { text: `${numAparelhos(x)} de 3 PCs · acesso ${tempoAtras(x.ultimo_acesso)}` })),
+          h('span', { class: 'acoes-cel' }, bMes, bBloq, bMais)));
+        bMes.addEventListener('click', () => {
           const base = x.pago_ate && x.pago_ate > hoje() ? x.pago_ate : hoje();
           const novo = somarMeses(base, 1);
-          ocupado(bLib, true);
-          await salvar(x, { status: 'ativa', pago_ate: novo }, ativa ? `Acesso de ${donoDe(x)} estendido até ${fmtData(novo)}.` : `${donoDe(x)} liberado até ${fmtData(novo)}.`);
-          ocupado(bLib, false);
+          acao(x, { acao: 'mais_um_mes', titulo: 'Dar mais um mês', icone: 'calendarioMais', textoOk: 'Dar mais um mês',
+            mensagem: `${x.nome} fica liberada até ${fmtData(novo)}. Use só em casos especiais: o pagamento normal já libera sozinho.`,
+            sucesso: `${x.nome}: acesso até ${fmtData(novo)}.` });
         });
-        if (bBloq) bBloq.addEventListener('click', async () => {
-          const ok = await confirmar({ titulo: 'Bloquear conta?', mensagem: `${donoDe(x)} perde o acesso ao sistema quando a licença offline vencer (até 3 dias). Os dados continuam guardados.`, textoOk: 'Bloquear', perigo: true });
-          if (ok) await salvar(x, { status: 'cancelada' }, `Conta de ${donoDe(x)} bloqueada.`);
+        bBloq.addEventListener('click', () => {
+          if (sit === 'bloqueada') {
+            const pago = x.pago_ate && x.pago_ate >= hoje();
+            acao(x, { acao: 'desbloquear', titulo: 'Desbloquear conta', icone: 'cadeadoAberto', textoOk: 'Desbloquear',
+              mensagem: pago ? `${x.nome} volta a ter acesso (pago até ${fmtData(x.pago_ate)}).` : `${x.nome} deixa de estar bloqueada, mas o pagamento está vencido: o acesso volta quando pagar (ou dê mais um mês).`,
+              sucesso: `${x.nome} desbloqueada.` });
+          } else {
+            acao(x, { acao: 'bloquear', titulo: 'Bloquear conta', icone: 'bloquear', textoOk: 'Bloquear', perigo: true,
+              mensagem: `${x.nome} perde o acesso ao sistema. Os dados continuam guardados e podem ser liberados depois.`,
+              sucesso: `${x.nome} bloqueada.` });
+          }
         });
-        bEd.addEventListener('click', () => editar(x));
+        bMais.addEventListener('click', () => maisAcoes(x));
       });
     }
-    async function salvar(x, campos, msg) {
-      try {
-        const r = await cc().admin.atualizarCliente(idDe(x), campos);
-        Object.assign(x, campos, r && typeof r === 'object' ? r : {});
-        toast(msg); desenharStats(); desenhar(); return true;
-      } catch (err) { UI.app.tratarErro(err); return false; }
-    }
-    function editar(x) {
-      const sel = h('select', { name: 'status' }, Object.entries(NOMES).map(([v, t]) => h('option', { value: v, text: t })));
-      sel.value = x.status;
+
+    // Modal genérico de ação do admin: campos extras (opcional) + senha do admin obrigatória.
+    // Senha errada → erro no próprio modal, nada muda.
+    function acao(x, { acao: nomeAcao, titulo, icone: ic, mensagem, textoOk, perigo, extras, ler, sucesso }) {
       const erro = caixaErro();
-      const form = h('form', { id: 'f-conta', class: 'form-modal', attrs: { novalidate: true } },
-        h('div', { class: 'grade-2' },
-          h('label', { class: 'campo' }, h('span', { class: 'rotulo', text: 'Situação' }), sel),
-          UI.campoData({ rotulo: 'Pago até', nome: 'pago_ate', valor: x.pago_ate || '' })),
-        campo({ rotulo: 'Observação interna', nome: 'observacao', tipo: 'textarea', valor: x.observacao || '', placeholder: 'Ex.: combinou pagar dia 10', attrs: { maxlength: 300 } }),
+      const form = h('form', { class: 'form-modal', attrs: { novalidate: true } },
+        mensagem ? h('p', { class: 'texto-modal', text: mensagem }) : null,
+        extras || null,
+        h('div', { class: 'senha-admin' },
+          campoSenha({ rotulo: 'Sua senha de administrador', nome: 'senha_admin', placeholder: 'Digite sua senha para confirmar', autocomplete: 'current-password' })),
         erro);
-      const bSalvar = botao({ texto: 'Salvar', icone: 'salvar', classe: 'btn-pri', tipo: 'submit', attrs: { form: 'f-conta' } });
-      const bCanc = botao({ texto: 'Cancelar' });
-      const m = abrirModal({ titulo: 'Conta de ' + donoDe(x), subtitulo: usuariosDe(x), icone: 'predio', largura: 'm', corpo: form, rodape: [bCanc, bSalvar] });
-      bCanc.addEventListener('click', () => m.fechar());
+      form.id = 'f-admin-' + Date.now();
+      const bOk = botao({ texto: textoOk, icone: perigo ? 'bloquear' : 'check', classe: perigo ? 'btn-perigo' : 'btn-pri', tipo: 'submit', attrs: { form: form.id } });
+      const bNao = botao({ texto: 'Cancelar' });
+      const m = abrirModal({ titulo, subtitulo: `${x.nome} · @${x.usuario}`, icone: ic, largura: 'p', corpo: form, rodape: [bNao, bOk], classe: perigo ? 'modal-perigo' : '' });
+      bNao.addEventListener('click', () => m.fechar());
+      setTimeout(() => { const alvoFoco = extras ? form.querySelector('input:not([type=date]), textarea') : form.senha_admin; if (alvoFoco) alvoFoco.focus(); }, 40);
       form.addEventListener('submit', async (e) => {
         e.preventDefault();
-        if (form.querySelector('.data-txt').value && !form.pago_ate.value) return mostrarErro(erro, 'Data inválida. Use dd/mm/aaaa.');
-        if (sel.value === 'ativa' && !form.pago_ate.value) return mostrarErro(erro, 'Para liberar, informe até quando está pago.');
-        ocupado(bSalvar, true);
-        const ok = await salvar(x, { status: sel.value, pago_ate: form.pago_ate.value || null, observacao: form.observacao.value.trim() }, 'Conta atualizada.');
-        ocupado(bSalvar, false);
-        if (ok) m.fechar();
+        let dados = {};
+        if (ler) { const r = ler(form); if (r.erro) return mostrarErro(erro, r.erro); dados = r.dados || {}; }
+        const senha = form.senha_admin.value;
+        if (!senha) { mostrarErro(erro, 'Digite sua senha de administrador para confirmar.'); return form.senha_admin.focus(); }
+        mostrarErro(erro, ''); ocupado(bOk, true);
+        try {
+          await cc().admin.acao(idDe(x), { acao: nomeAcao, senha, ...dados });
+          m.fechar(); toast(sucesso || 'Conta atualizada.'); carregar();
+        } catch (err) {
+          if (err && err.codigo === 'SENHA_INCORRETA') { mostrarErro(erro, 'Senha incorreta. Nada foi alterado.'); form.senha_admin.select(); }
+          else if (!UI.app.tratarErro(err, true)) mostrarErro(erro, err.message);
+        } finally { ocupado(bOk, false); }
       });
     }
+
+    function maisAcoes(x) {
+      const opc = (ic, t, d, fn) => h('button', { class: 'opcao', type: 'button', on: { click: () => { m.fechar(); fn(); } } },
+        h('span', { class: 'opcao-ic' }, icone(ic, 20)), h('span', { class: 'opcao-txt' }, h('strong', { text: t }), h('span', { text: d })), icone('direita', 18, 'opcao-seta'));
+      const m = abrirModal({
+        titulo: x.nome, subtitulo: '@' + x.usuario, icone: 'predio', largura: 'p',
+        corpo: h('div', { class: 'opcoes' },
+          opc('calendario', 'Definir vencimento', x.pago_ate ? `Hoje: pago até ${fmtData(x.pago_ate)}` : 'Ainda sem data de vencimento', () => definirVencimento(x)),
+          opc('documento', 'Observação interna', x.observacao ? x.observacao : 'Anotação só para você (ex.: combinou pagar dia 10)', () => observacao(x))),
+      });
+    }
+    function definirVencimento(x) {
+      const cData = campoData({ rotulo: 'Pago até', nome: 'pago_ate', valor: x.pago_ate || '' });
+      acao(x, {
+        acao: 'definir_vencimento', titulo: 'Definir vencimento', icone: 'calendario', textoOk: 'Salvar vencimento',
+        mensagem: 'A conta fica liberada até a data escolhida (inclusive). Use só para corrigir casos especiais.',
+        extras: cData,
+        ler: (f) => (f.pago_ate.value ? { dados: { pago_ate: f.pago_ate.value } } : { erro: 'Data inválida. Use dd/mm/aaaa.' }),
+        sucesso: 'Vencimento atualizado.',
+      });
+    }
+    function observacao(x) {
+      const cObs = campo({ rotulo: 'Observação interna', nome: 'observacao', tipo: 'textarea', valor: x.observacao || '', placeholder: 'Ex.: combinou pagar dia 10', attrs: { maxlength: 300 } });
+      acao(x, {
+        acao: 'observacao', titulo: 'Observação interna', icone: 'documento', textoOk: 'Salvar observação',
+        extras: cObs, ler: (f) => ({ dados: { observacao: f.observacao.value.trim() } }), sucesso: 'Observação salva.',
+      });
+    }
+
     async function carregar() {
-      limpar(corpo).appendChild(carregando());
+      if (!corpo.querySelector('.tabela-linha')) limpar(corpo).appendChild(carregando());
       try { contas = await cc().admin.clientes(); }
-      catch (err) { limpar(corpo).appendChild(estadoVazio({ icone: 'alerta', titulo: 'Não foi possível carregar as contas', texto: err.message })); return; }
+      catch (err) { if (!UI.app.tratarErro(err, true)) limpar(corpo).appendChild(estadoVazio({ icone: 'alerta', titulo: 'Não foi possível carregar as contas', texto: err.message })); return; }
+      if (!corpo.isConnected) return;
       desenharStats(); desenhar();
     }
     inBusca.addEventListener('input', () => { memoria.busca = inBusca.value; desenhar(); });
-    filtros.forEach((b) => b.addEventListener('click', () => { memoria.status = b.dataset.v; filtros.forEach((f) => f.classList.toggle('ativo', f === b)); desenhar(); }));
+    filtros.forEach((b) => b.addEventListener('click', () => { memoria.filtro = b.dataset.v; filtros.forEach((f) => f.classList.toggle('ativo', f === b)); desenhar(); }));
     carregar();
     return { atualizar: carregar };
   }

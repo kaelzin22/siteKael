@@ -10,9 +10,10 @@ const PAGINA_SYNC = 2000;
 const RETENCAO_MESES = 12;
 const RETENCAO_LAPIDE_MESES = 13;
 const FUTURO_TOLERADO_MS = 5 * 60 * 1000;
+const NOME_PERFIL_MAX = 40;
 
 const COLUNAS = `id, cliente, referencia, total_pecas, valor_peca_centavos, data_entrada, data_saida, observacao,
-  entrada_por, saida_por, criado_em, alterado_em, excluido, rev`;
+  entrada_por, saida_por, alterado_por, criado_em, alterado_em, excluido, rev`;
 
 const textoCorte = (v, campo, max, obrigatorio) => {
   if (v == null) v = '';
@@ -55,8 +56,10 @@ function validarCorte(c, agora) {
     data_entrada: dataEntrada,
     data_saida: dataSaida,
     observacao: textoCorte(c.observacao, 'a observação', 500, false),
-    entrada_por: textoCorte(c.entrada_por, 'entrada por', 80, false),
-    saida_por: dataSaida ? textoCorte(c.saida_por, 'saída por', 80, false) : '',
+    // Nome do perfil (até 40) que lançou / deu baixa / alterou por último.
+    entrada_por: textoCorte(c.entrada_por, 'entrada por', NOME_PERFIL_MAX, false),
+    saida_por: dataSaida ? textoCorte(c.saida_por, 'saída por', NOME_PERFIL_MAX, false) : '',
+    alterado_por: textoCorte(c.alterado_por, 'alterado por', NOME_PERFIL_MAX, false),
   };
 }
 
@@ -103,19 +106,21 @@ function enviar(ctx, euAuth, corpo) {
     const proximoRev = db.prepare('UPDATE contas SET rev_atual = rev_atual + 1 WHERE id = ? RETURNING rev_atual');
     const gravarCompleto = db.prepare(`
       INSERT INTO cortes (conta_id, id, cliente, referencia, total_pecas, valor_peca_centavos, data_entrada, data_saida,
-                          observacao, entrada_por, saida_por, criado_em, alterado_em, excluido, rev)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+                          observacao, entrada_por, saida_por, alterado_por, criado_em, alterado_em, excluido, rev)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
       ON CONFLICT (conta_id, id) DO UPDATE SET
         cliente = excluded.cliente, referencia = excluded.referencia, total_pecas = excluded.total_pecas,
         valor_peca_centavos = excluded.valor_peca_centavos, data_entrada = excluded.data_entrada,
         data_saida = excluded.data_saida, observacao = excluded.observacao, entrada_por = excluded.entrada_por,
-        saida_por = excluded.saida_por, alterado_em = excluded.alterado_em, excluido = 0, rev = excluded.rev`);
+        saida_por = excluded.saida_por, alterado_por = excluded.alterado_por, alterado_em = excluded.alterado_em,
+        excluido = 0, rev = excluded.rev`);
     // Lápide: limpa os dados (não guardamos o que foi excluído), mantém só o necessário para sincronizar.
     const gravarLapide = db.prepare(`
       INSERT INTO cortes (conta_id, id, criado_em, alterado_em, excluido, rev) VALUES (?, ?, ?, ?, 1, ?)
       ON CONFLICT (conta_id, id) DO UPDATE SET
         cliente = '', referencia = '', total_pecas = 0, valor_peca_centavos = 0, data_entrada = '', data_saida = NULL,
-        observacao = '', entrada_por = '', saida_por = '', alterado_em = excluded.alterado_em, excluido = 1, rev = excluded.rev`);
+        observacao = '', entrada_por = '', saida_por = '', alterado_por = '', alterado_em = excluded.alterado_em,
+        excluido = 1, rev = excluded.rev`);
 
     for (const c of validas) {
       const atual = buscar.get(contaId, c.id);
@@ -130,7 +135,7 @@ function enviar(ctx, euAuth, corpo) {
         gravarLapide.run(contaId, c.id, c.criado_em, c.alterado_em, rev);
       } else {
         gravarCompleto.run(contaId, c.id, c.cliente, c.referencia, c.total_pecas, c.valor_peca_centavos, c.data_entrada,
-          c.data_saida, c.observacao, c.entrada_por, c.saida_por, c.criado_em, c.alterado_em, rev);
+          c.data_saida, c.observacao, c.entrada_por, c.saida_por, c.alterado_por, c.criado_em, c.alterado_em, rev);
       }
       aplicadas.push({ id: c.id, rev });
     }
@@ -158,7 +163,7 @@ function aplicarRetencao(ctx) {
     let removidos = 0;
     for (const r of porConta) { subir.run(r.max_rev, r.conta_id); removidos += r.n; }
     if (removidos) db.prepare(`DELETE FROM cortes WHERE ${filtro}`).run(limiteSaida, limiteLapide);
-    const atrasadas = db.prepare(`UPDATE contas SET status = 'atrasada' WHERE interna = 0 AND status = 'ativa' AND pago_ate IS NOT NULL AND pago_ate < ?`)
+    const atrasadas = db.prepare(`UPDATE contas SET status = 'atrasada' WHERE super_admin = 0 AND status = 'ativa' AND pago_ate IS NOT NULL AND pago_ate < ?`)
       .run(hoje).changes;
     db.prepare('DELETE FROM sessoes WHERE expira_em < ?').run(agora.getTime());
     db.prepare('DELETE FROM eventos_asaas WHERE recebido_em < ?').run(limiteLapide);

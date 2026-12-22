@@ -1,5 +1,6 @@
 'use strict';
-// Banco local do app: um arquivo JSON por perfil em <userData>/perfis/<usuario>/dados.json.
+// Banco local do app (v3): um arquivo JSON por CONTA em <userData>/contas/<usuario>/dados.json.
+// Todos os perfis da conta usam o mesmo arquivo (os mesmos cortes); cada alteração grava o nome do perfil.
 // Escrita atômica (grava .tmp e renomeia). Não depende do Electron: o "cofre" (safeStorage)
 // e a pasta base são injetados, o que permite testar com node:test.
 
@@ -9,9 +10,9 @@ const crypto = require('node:crypto');
 const { ErroApp } = require('./api');
 const { RETENCAO_MESES, normalizar, hojeLocal, somarMeses, validarCampos, novoId, paraTela, dataValida, REGEX_UUID } = require('./corte');
 
-const VERSAO = 1;
+const VERSAO = 2; // v3 do sistema: arquivo por conta (a v2 guardava por perfil em <userData>/perfis)
 const CAMPOS_CORTE = ['id', 'cliente', 'referencia', 'total_pecas', 'valor_peca_centavos', 'data_entrada', 'data_saida',
-  'observacao', 'entrada_por', 'saida_por', 'criado_em', 'alterado_em', 'excluido', 'rev'];
+  'observacao', 'entrada_por', 'saida_por', 'alterado_por', 'criado_em', 'alterado_em', 'excluido', 'rev'];
 
 // Nomes que o Windows não aceita como pasta (CON, NUL, COM1...) ou que ele "encurta" (ponto no fim:
 // "ana." viraria a mesma pasta de "ana"). Esses casos viram um nome codificado que não colide.
@@ -71,11 +72,11 @@ function proximoCarimbo(anterior, agora) {
 function dadosVazios(usuario) {
   return {
     versao: VERSAO,
-    perfil: { id: null, nome: usuario, usuario, dono: false, super_admin: false },
-    conta: { id: null, status: 'pendente', pago_ate: null },
-    senha_hash: null,
-    manterConectado: false,
-    sessao: null,
+    conta: { id: null, nome: usuario, usuario, status: 'pendente', pago_ate: null, super_admin: false },
+    perfis: [],            // cache da lista de perfis da nuvem [{id, nome}] (para abrir sem internet)
+    ultimoPerfilId: null,  // último perfil escolhido neste computador (só para pré-selecionar)
+    senha_hash: null,      // scrypt da senha da conta (para abrir sem internet)
+    sessao: null,          // refresh token (cifrado com safeStorage quando possível)
     licenca: null,
     maiorHorarioVisto: null,
     ultimo_rev: 0,
@@ -85,7 +86,7 @@ function dadosVazios(usuario) {
   };
 }
 
-class PerfilLocal {
+class ContaLocal {
   constructor(arquivo, dados, cofre, relogio) {
     this.arquivo = arquivo;
     this.dados = dados;
@@ -93,7 +94,7 @@ class PerfilLocal {
     this.agora = relogio;
   }
 
-  get usuario() { return this.dados.perfil.usuario; }
+  get usuario() { return this.dados.conta.usuario; }
 
   salvar() { gravarAtomico(this.arquivo, JSON.stringify(this.dados)); }
 
@@ -126,36 +127,36 @@ class PerfilLocal {
   }
   _vivos() { return Object.values(this.dados.cortes).filter((c) => !c.excluido); }
 
-  criar(campos, nomePerfil) {
+  criar(campos, nomePerfil = '') {
     const v = validarCampos({ ...campos, data_saida: null });
     const agora = this.agora().toISOString();
-    const c = { id: novoId(), ...v, entrada_por: nomePerfil, saida_por: '', criado_em: agora, alterado_em: agora, excluido: 0, rev: null };
+    const c = { id: novoId(), ...v, entrada_por: nomePerfil, saida_por: '', alterado_por: nomePerfil, criado_em: agora, alterado_em: agora, excluido: 0, rev: null };
     this.dados.cortes[c.id] = c;
     return this._marcar(c);
   }
 
-  editar(id, campos, nomePerfil) {
+  editar(id, campos, nomePerfil = '') {
     const c = this._vivo(id);
     const permitido = ['cliente', 'referencia', 'total_pecas', 'valor_peca_centavos', 'data_entrada', 'observacao'];
     const mesclado = { ...c };
     for (const k of permitido) if (campos && campos[k] !== undefined) mesclado[k] = campos[k];
     const v = validarCampos(mesclado);
-    Object.assign(c, v, { alterado_em: proximoCarimbo(c.alterado_em, this.agora()) });
+    Object.assign(c, v, { alterado_por: nomePerfil, alterado_em: proximoCarimbo(c.alterado_em, this.agora()) });
     if (!c.entrada_por) c.entrada_por = nomePerfil;
     return this._marcar(c);
   }
 
-  darBaixa(id, dataSaida, nomePerfil) {
+  darBaixa(id, dataSaida, nomePerfil = '') {
     const c = this._vivo(id);
     if (!dataValida(dataSaida)) throw new ErroApp('Data de saída inválida.', 'DADOS_INVALIDOS');
     if (dataSaida < c.data_entrada) throw new ErroApp('A data de saída não pode ser antes da entrada.', 'DADOS_INVALIDOS');
-    Object.assign(c, { data_saida: dataSaida, saida_por: nomePerfil, alterado_em: proximoCarimbo(c.alterado_em, this.agora()) });
+    Object.assign(c, { data_saida: dataSaida, saida_por: nomePerfil, alterado_por: nomePerfil, alterado_em: proximoCarimbo(c.alterado_em, this.agora()) });
     return this._marcar(c);
   }
 
-  desfazerBaixa(id) {
+  desfazerBaixa(id, nomePerfil = '') {
     const c = this._vivo(id);
-    Object.assign(c, { data_saida: null, saida_por: '', alterado_em: proximoCarimbo(c.alterado_em, this.agora()) });
+    Object.assign(c, { data_saida: null, saida_por: '', alterado_por: nomePerfil, alterado_em: proximoCarimbo(c.alterado_em, this.agora()) });
     return this._marcar(c);
   }
 
@@ -166,14 +167,27 @@ class PerfilLocal {
     this._marcar(this.dados.cortes[c.id]);
   }
 
+  /**
+   * Pesquisa, sempre do mais recente para o mais antigo:
+   * - 'saiu'    → data_saida desc, depois alterado_em desc;
+   * - 'estoque' → data_entrada desc, depois criado_em desc;
+   * - 'todos'   → último movimento (maior entre data_saida e data_entrada) desc, depois alterado_em desc.
+   */
   pesquisar({ cliente = '', referencia = '', status = 'todos', limite = 200 } = {}) {
-    const nc = normalizar(cliente);
-    const nr = normalizar(referencia);
+    const nc = normalizar(typeof cliente === 'string' ? cliente : '');
+    const nr = normalizar(typeof referencia === 'string' ? referencia : '');
     const max = Math.min(Math.max(Number(limite) || 200, 1), 5000);
+    const desc = (a, b) => (b || '').localeCompare(a || '');
+    const ultimoMovimento = (c) => (c.data_saida && c.data_saida > c.data_entrada ? c.data_saida : c.data_entrada);
+    const ordem = status === 'saiu'
+      ? (a, b) => desc(a.data_saida, b.data_saida) || desc(a.alterado_em, b.alterado_em)
+      : status === 'estoque'
+        ? (a, b) => desc(a.data_entrada, b.data_entrada) || desc(a.criado_em, b.criado_em)
+        : (a, b) => desc(ultimoMovimento(a), ultimoMovimento(b)) || desc(a.alterado_em, b.alterado_em);
     return this._vivos()
       .filter((c) => (!nc || normalizar(c.cliente).includes(nc)) && (!nr || normalizar(c.referencia).includes(nr)))
       .filter((c) => status === 'estoque' ? !c.data_saida : status === 'saiu' ? !!c.data_saida : true)
-      .sort((a, b) => b.data_entrada.localeCompare(a.data_entrada) || b.criado_em.localeCompare(a.criado_em))
+      .sort(ordem)
       .slice(0, max)
       .map(paraTela);
   }
@@ -195,7 +209,8 @@ class PerfilLocal {
     const nc = cliente ? normalizar(cliente) : null;
     return this._vivos()
       .filter((c) => !c.data_saida && (!nc || normalizar(c.cliente) === nc))
-      .sort((a, b) => a.data_entrada.localeCompare(b.data_entrada) || a.criado_em.localeCompare(b.criado_em))
+      // Mais recente primeiro (mesma ordem do filtro "Em estoque" da Pesquisa).
+      .sort((a, b) => b.data_entrada.localeCompare(a.data_entrada) || b.criado_em.localeCompare(a.criado_em))
       .map(paraTela);
   }
 
@@ -283,6 +298,7 @@ class PerfilLocal {
       limpo.observacao ||= '';
       limpo.entrada_por ||= '';
       limpo.saida_por ||= '';
+      limpo.alterado_por ||= '';
       this.dados.cortes[id] = limpo;
       mudou++;
     }
@@ -320,13 +336,14 @@ class PerfilLocal {
 }
 
 function criarStore({ pastaBase, cofre = null, relogio = () => new Date() }) {
-  const pastaPerfis = path.join(pastaBase, 'perfis');
-  const arquivoDe = (usuario) => path.join(pastaPerfis, nomePasta(usuario), 'dados.json');
+  const pastaContas = path.join(pastaBase, 'contas');
+  const arquivoDe = (usuario) => path.join(pastaContas, nomePasta(usuario), 'dados.json');
 
   function ler(arquivo) {
     try {
       const dados = JSON.parse(fs.readFileSync(arquivo, 'utf8'));
-      if (!dados || dados.versao !== VERSAO || !dados.perfil) return null;
+      if (!dados || dados.versao !== VERSAO || !dados.conta || typeof dados.conta.usuario !== 'string') return null;
+      if (!Array.isArray(dados.perfis)) dados.perfis = [];
       return dados;
     } catch {
       return null;
@@ -334,25 +351,26 @@ function criarStore({ pastaBase, cofre = null, relogio = () => new Date() }) {
   }
 
   return {
-    pastaPerfis,
-    listarPerfis() {
+    pastaContas,
+    /** Contas já abertas neste computador: [{usuario, nome}] (círculos da tela inicial). */
+    listarContas() {
       let nomes = [];
-      try { nomes = fs.readdirSync(pastaPerfis); } catch { return []; }
+      try { nomes = fs.readdirSync(pastaContas); } catch { return []; }
       const lista = [];
       for (const n of nomes) {
-        const d = ler(path.join(pastaPerfis, n, 'dados.json'));
-        if (d) lista.push({ usuario: d.perfil.usuario, nome: d.perfil.nome, manterConectado: !!d.manterConectado });
+        const d = ler(path.join(pastaContas, n, 'dados.json'));
+        if (d) lista.push({ usuario: d.conta.usuario, nome: String(d.conta.nome || d.conta.usuario) });
       }
       return lista.sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
     },
     abrir(usuario) {
       const arquivo = arquivoDe(usuario);
       const dados = ler(arquivo);
-      return dados ? new PerfilLocal(arquivo, dados, cofre, relogio) : null;
+      return dados ? new ContaLocal(arquivo, dados, cofre, relogio) : null;
     },
     criar(usuario) {
       const arquivo = arquivoDe(usuario);
-      return new PerfilLocal(arquivo, dadosVazios(usuario), cofre, relogio);
+      return new ContaLocal(arquivo, dadosVazios(usuario), cofre, relogio);
     },
     remover(usuario) {
       fs.rmSync(path.dirname(arquivoDe(usuario)), { recursive: true, force: true });
@@ -360,4 +378,4 @@ function criarStore({ pastaBase, cofre = null, relogio = () => new Date() }) {
   };
 }
 
-module.exports = { criarStore, PerfilLocal, hashSenhaLocal, conferirSenhaLocal, gravarAtomico, nomeSeguro, nomePasta };
+module.exports = { criarStore, ContaLocal, hashSenhaLocal, conferirSenhaLocal, gravarAtomico, nomeSeguro, nomePasta };

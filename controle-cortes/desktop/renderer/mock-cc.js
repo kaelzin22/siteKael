@@ -1,132 +1,196 @@
-// Implementação FALSA de window.cc (tudo em memória) para testar a tela no navegador.
+// Implementação FALSA de window.cc (contrato v3, tudo em memória) para testar a tela no navegador.
 // No Electron o preload define window.cc antes deste arquivo, então nada aqui é executado.
 //
-// Cenários pela URL:
-//   ?cenario=novo    → nenhum perfil salvo neste computador (tela de registro)
-//   ?cenario=pagar   → perfil "ana" com conta pendente (vai para o pagamento)
-//   ?cenario=admin   → inclui o super admin "mickael2254" nos perfis salvos
-//   (padrão)         → perfis "ana" (dona) e "carlos" (manter conectado ligado)
-//   &offline=1       → simula computador sem internet
-// Senhas de exemplo: 123456 (admin: mickael2254).
+// Cenários (pela URL ?cenario=... ou pelo hash #cenario-...):
+//   novo      → nenhuma conta salva neste computador (tela "Criar conta / Entrar")
+//   pagar     → a conta "boaesperanca" está vencida (vai direto para o pagamento)
+//   vencendo  → ~20 s depois de abrir uma conta a licença vence (trava ao vivo e mostra o pagamento)
+//   admin     → o super admin aparece entre as contas salvas
+//   (padrão)  → contas salvas "Lavanderia Boa Esperança" e "Confecções Silva"
+//   offline=1 (ou #offline) → simula computador sem internet
+// Senhas: boaesperanca / 123456 · silva / 123456 · admin mickael2254 / mickael2254.
+// Modo teste: a cobrança gerada fica pendente até "Simular pagamento" (ou aprova sozinha após ~15 s).
 'use strict';
 (function () {
   if (window.cc) return;
 
   const params = new URLSearchParams(location.search);
-  const cenario = params.get('cenario') || 'padrao';
-  let online = params.get('offline') !== '1';
+  const hash = location.hash || '';
+  const mHash = /cenario-([a-z]+)/.exec(hash);
+  const cenario = params.get('cenario') || (mHash && mHash[1]) || 'padrao';
+  const online = params.get('offline') !== '1' && !/offline/.test(hash);
+
+  const MENSALIDADE = 9990;
+  const LIMITE_PERFIS = 3;
+  const VENCER_EM_MS = 20000;
+  const AUTO_APROVAR_MS = 15000;
 
   const espera = (ms) => new Promise((r) => setTimeout(r, ms));
-  const latencia = () => espera(80 + Math.random() * 160);
+  const latencia = () => espera(60 + Math.random() * 140);
   const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : 'id-' + Math.random().toString(36).slice(2));
   const agoraIso = () => new Date().toISOString();
-  const dataLocal = (d) => {
-    const x = new Date(d.getTime() - d.getTimezoneOffset() * 60000);
-    return x.toISOString().slice(0, 10);
-  };
+  const dataLocal = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  const hoje = () => dataLocal(new Date());
   const diasAtras = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return dataLocal(d); };
   const diasFrente = (n) => diasAtras(-n);
+  const isoEm = (data, hora) => new Date(`${data}T${hora}`).toISOString();
+  const diasEntre = (a, b) => Math.round((Date.parse(b + 'T12:00:00') - Date.parse(a + 'T12:00:00')) / 86400000);
+  const somarMes = (iso) => { const d = new Date(iso + 'T12:00:00'); d.setMonth(d.getMonth() + 1); return dataLocal(d); };
   const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
-  const copia = (o) => JSON.parse(JSON.stringify(o));
+  const copia = (o) => (o == null ? o : JSON.parse(JSON.stringify(o)));
   function falha(mensagem, codigo) { const e = new Error(mensagem); e.codigo = codigo; return e; }
 
-  // ---------------- Dados de exemplo ----------------
+  // ---------------- Contas de exemplo ----------------
+  function perfil(nome, dias) { return { id: uuid(), nome, criado_em: new Date(Date.now() - dias * 86400000).toISOString() }; }
   const contas = {
-    c1: { id: 'c1', status: cenario === 'pagar' ? 'pendente' : 'ativa', pago_ate: cenario === 'pagar' ? null : diasFrente(18) },
-    cadm: { id: 'cadm', status: 'ativa', pago_ate: diasFrente(30) },
+    boaesperanca: {
+      id: 'c1', nome: 'Lavanderia Boa Esperança', usuario: 'boaesperanca', senha: '123456', super_admin: false,
+      status: 'ativa', pago_ate: cenario === 'pagar' ? diasAtras(1) : diasFrente(18),
+      perfis: [perfil('Moacir', 120), perfil('Mikael', 90), perfil('Kátia', 40)],
+      historico: [
+        { pago_em: isoEm(diasAtras(12), '10:14:00'), valor_centavos: MENSALIDADE, forma: 'PIX', referencia: 'Mensalidade' },
+        { pago_em: isoEm(diasAtras(43), '09:02:00'), valor_centavos: MENSALIDADE, forma: 'PIX', referencia: 'Mensalidade' },
+        { pago_em: isoEm(diasAtras(74), '16:40:00'), valor_centavos: MENSALIDADE, forma: 'BOLETO', referencia: 'Mensalidade' },
+      ],
+      aparelhos: [
+        { id: 'ap1', nome: 'BALCAO-PC', ultimo_acesso: agoraIso(), este: true },
+        { id: 'ap2', nome: 'NOTEBOOK-KATIA', ultimo_acesso: new Date(Date.now() - 3 * 86400000).toISOString(), este: false },
+      ],
+      cortes: [], observacao: '', criado_em: isoEm(diasAtras(120), '08:00:00'), ultimo_acesso: agoraIso(),
+    },
+    silva: {
+      id: 'c2', nome: 'Confecções Silva', usuario: 'silva', senha: '123456', super_admin: false,
+      status: 'ativa', pago_ate: diasFrente(4), perfis: [perfil('Ronaldo', 30)],
+      historico: [{ pago_em: isoEm(diasAtras(26), '11:20:00'), valor_centavos: MENSALIDADE, forma: 'PIX', referencia: 'Mensalidade' }],
+      aparelhos: [{ id: 'ap3', nome: 'ESCRITORIO-SILVA', ultimo_acesso: agoraIso(), este: true }],
+      cortes: [], observacao: '', criado_em: isoEm(diasAtras(30), '08:00:00'), ultimo_acesso: new Date(Date.now() - 5 * 3600e3).toISOString(),
+    },
+    mickael2254: {
+      id: 'cadm', nome: 'Administração', usuario: 'mickael2254', senha: 'mickael2254', super_admin: true,
+      status: 'ativa', pago_ate: null, perfis: [perfil('Administrador', 200)], historico: [],
+      aparelhos: [{ id: 'ap9', nome: 'MICKAEL-DESKTOP', ultimo_acesso: agoraIso(), este: true }],
+      cortes: [], observacao: '', criado_em: isoEm(diasAtras(200), '08:00:00'), ultimo_acesso: agoraIso(),
+    },
   };
-  const perfis = {
-    'ana.silva': { nome: 'Ana Silva', usuario: 'ana.silva', senha: '123456', conta_id: 'c1', dono: true, super_admin: false },
-    carlos: { nome: 'Carlos Souza', usuario: 'carlos', senha: '123456', conta_id: 'c1', dono: false, super_admin: false },
-    mickael2254: { nome: 'Mickael', usuario: 'mickael2254', senha: 'mickael2254', conta_id: 'cadm', dono: true, super_admin: true },
-  };
-  let perfisLocais = [];
-  if (cenario === 'padrao') perfisLocais = [
-    { usuario: 'ana.silva', nome: 'Ana Silva', manterConectado: false },
-    { usuario: 'carlos', nome: 'Carlos Souza', manterConectado: true },
-  ];
-  if (cenario === 'pagar') perfisLocais = [{ usuario: 'ana.silva', nome: 'Ana Silva', manterConectado: false }];
-  if (cenario === 'admin') perfisLocais = [
-    { usuario: 'mickael2254', nome: 'Mickael', manterConectado: false },
-    { usuario: 'ana.silva', nome: 'Ana Silva', manterConectado: false },
-  ];
+  let salvas = [];
+  if (cenario === 'padrao' || cenario === 'vencendo' || cenario === 'pagar') salvas = ['boaesperanca', 'silva'];
+  if (cenario === 'admin') salvas = ['mickael2254', 'boaesperanca', 'silva'];
 
-  const aparelhos = {
-    c1: [
-      { id: 'ap1', nome: 'ESCRITORIO-PC', ultimo_acesso: agoraIso(), atual: true },
-      { id: 'ap2', nome: 'NOTEBOOK-ANA', ultimo_acesso: new Date(Date.now() - 3 * 86400000).toISOString(), atual: false },
-    ],
-    cadm: [{ id: 'ap9', nome: 'MICKAEL-DESKTOP', ultimo_acesso: agoraIso(), atual: true }],
-  };
-
-  const CLIENTES = ['Confecções Bela Vista', 'Malharia São Jorge', 'Atelier Dona Rosa', 'Jeans & Cia', 'Moda Fitness Lima', 'Ateliê Primavera', 'Estilo Kids Ltda'];
-  const cortes = { c1: [], cadm: [] };
-  (function gerarCortes() {
-    const refs = ['CAM-1024', 'BL-332', 'CALÇA 7781', 'VEST-210', 'SAIA-88', 'JAQ-4410', 'BERM-19', 'CROP-501', 'MOL-7', 'POLO-260', 'LEG-930', 'BODY-12'];
-    let semente = 7;
-    const rnd = () => { semente = (semente * 9301 + 49297) % 233280; return semente / 233280; };
-    for (let i = 0; i < 26; i++) {
-      const entrada = Math.floor(rnd() * 95);
-      const saiu = i % 3 !== 0 && entrada > 4;
-      const saida = saiu ? Math.max(0, entrada - 2 - Math.floor(rnd() * Math.min(entrada - 2, 30))) : null;
-      const quem = rnd() > 0.5 ? 'Ana Silva' : 'Carlos Souza';
-      cortes.c1.push({
-        id: uuid(),
-        cliente: CLIENTES[Math.floor(rnd() * CLIENTES.length)],
-        referencia: refs[Math.floor(rnd() * refs.length)] + (i > 11 ? '-' + (i % 5 + 1) : ''),
-        total_pecas: 20 + Math.floor(rnd() * 46) * 10,
-        valor_peca_centavos: [250, 380, 450, 520, 600, 750, 890, 1200][Math.floor(rnd() * 8)],
-        data_entrada: diasAtras(entrada),
-        data_saida: saiu ? diasAtras(saida) : null,
-        observacao: i % 4 === 0 ? 'Conferir aviamentos antes de devolver.' : '',
-        entrada_por: quem,
-        saida_por: saiu ? (rnd() > 0.5 ? 'Ana Silva' : 'Carlos Souza') : null,
-        criado_em: agoraIso(), alterado_em: agoraIso(), excluido: 0, rev: i + 1,
+  // ---------------- Cortes de exemplo ----------------
+  const CLIENTES = ['Hotel Mirante', 'Pousada Sol Nascente', 'Restaurante Dona Rosa', 'Academia Fit Lima', 'Clínica Bem Viver', 'Salão Primavera', 'Escola Estrela Kids'];
+  (function gerar() {
+    const refs = ['LENÇOL-120', 'TOALHA-88', 'UNIF-332', 'COLCHA-7', 'FRONHA-410', 'JALECO-19', 'AVENTAL-5', 'TAPETE-26', 'CORTINA-3', 'ROUPÃO-12'];
+    const quem = ['Moacir', 'Mikael', 'Kátia'];
+    let s = 11;
+    const rnd = () => { s = (s * 9301 + 49297) % 233280; return s / 233280; };
+    for (let i = 0; i < 25; i++) {
+      const entrada = Math.floor(rnd() * 70);
+      const saiu = i % 3 !== 0 && entrada > 2;
+      const saida = saiu ? Math.max(0, entrada - 1 - Math.floor(rnd() * Math.min(entrada - 1, 20))) : null;
+      const de = diasAtras(entrada), ds = saiu ? diasAtras(saida) : null;
+      const hE = `${String(8 + Math.floor(rnd() * 9)).padStart(2, '0')}:${String(Math.floor(rnd() * 60)).padStart(2, '0')}:00`;
+      const hS = `${String(8 + Math.floor(rnd() * 9)).padStart(2, '0')}:${String(Math.floor(rnd() * 60)).padStart(2, '0')}:00`;
+      const pe = quem[Math.floor(rnd() * 3)], ps = saiu ? quem[Math.floor(rnd() * 3)] : null;
+      contas.boaesperanca.cortes.push({
+        id: uuid(), cliente: CLIENTES[Math.floor(rnd() * CLIENTES.length)],
+        referencia: refs[Math.floor(rnd() * refs.length)] + (i > 9 ? '-' + (i % 4 + 1) : ''),
+        total_pecas: 10 + Math.floor(rnd() * 40) * 5,
+        valor_peca_centavos: [150, 220, 300, 350, 480, 600, 890][Math.floor(rnd() * 7)],
+        data_entrada: de, data_saida: ds,
+        observacao: i % 4 === 0 ? 'Conferir manchas antes de devolver.' : '',
+        entrada_por: pe, saida_por: ps, alterado_por: ps || pe,
+        criado_em: isoEm(de, hE), alterado_em: ds ? isoEm(ds, hS) : isoEm(de, hE), excluido: 0, rev: i + 1,
+      });
+    }
+    for (let i = 0; i < 5; i++) {
+      const de = diasAtras(i * 4 + 1), ds = i % 2 ? diasAtras(i * 2) : null;
+      contas.silva.cortes.push({
+        id: uuid(), cliente: ['Loja Bella', 'Jeans & Cia', 'Moda Kids'][i % 3], referencia: 'CAM-' + (1020 + i),
+        total_pecas: 40 + i * 15, valor_peca_centavos: 450, data_entrada: de, data_saida: ds, observacao: '',
+        entrada_por: 'Ronaldo', saida_por: ds ? 'Ronaldo' : null, alterado_por: 'Ronaldo',
+        criado_em: isoEm(de, '09:00:00'), alterado_em: isoEm(ds || de, '15:00:00'), excluido: 0, rev: i + 1,
       });
     }
   })();
 
-  const contasAdmin = [
-    { conta_id: 'c1', dono: 'Ana Silva', usuarios: ['ana.silva', 'carlos'], status: contas.c1.status, pago_ate: contas.c1.pago_ate, aparelhos: 2, cortes: 26, ultimo_acesso: agoraIso(), observacao: '' },
-    { conta_id: 'c2', dono: 'Roberto Lima', usuarios: ['roberto'], status: 'ativa', pago_ate: diasFrente(9), aparelhos: 1, cortes: 412, ultimo_acesso: new Date(Date.now() - 2 * 3600e3).toISOString(), observacao: '' },
-    { conta_id: 'c3', dono: 'Júlia Martins', usuarios: ['julia.m', 'pedro.m'], status: 'atrasada', pago_ate: diasAtras(2), aparelhos: 3, cortes: 1287, ultimo_acesso: new Date(Date.now() - 26 * 3600e3).toISOString(), observacao: 'Pediu para pagar dia 25.' },
-    { conta_id: 'c4', dono: 'Fernanda Rocha', usuarios: ['fer.rocha'], status: 'pendente', pago_ate: null, aparelhos: 1, cortes: 0, ultimo_acesso: new Date(Date.now() - 5 * 86400e3).toISOString(), observacao: '' },
-    { conta_id: 'c5', dono: 'Marcos Tavares', usuarios: ['marcos', 'lu.tavares'], status: 'ativa', pago_ate: diasFrente(24), aparelhos: 2, cortes: 733, ultimo_acesso: new Date(Date.now() - 40 * 60e3).toISOString(), observacao: '' },
-    { conta_id: 'c6', dono: 'Patrícia Gomes', usuarios: ['patricia'], status: 'cancelada', pago_ate: diasAtras(41), aparelhos: 0, cortes: 95, ultimo_acesso: new Date(Date.now() - 45 * 86400e3).toISOString(), observacao: 'Cancelou em outubro.' },
+  // Contas só de exemplo na lista do admin (não dá para entrar nelas).
+  const contasFicticias = [
+    { conta_id: 'c3', nome: 'Tinturaria Avenida', usuario: 'avenida', perfis: ['Júlia', 'Pedro'], status: 'atrasada', pago_ate: diasAtras(2), aparelhos: 3, cortes: 1287, ultimo_pagamento: isoEm(diasAtras(33), '10:00:00'), criado_em: isoEm(diasAtras(300), '10:00:00'), ultimo_acesso: new Date(Date.now() - 26 * 3600e3).toISOString(), observacao: 'Pediu para pagar dia 25.' },
+    { conta_id: 'c4', nome: 'Ateliê Fernanda', usuario: 'fer.rocha', perfis: [], status: 'pendente', pago_ate: null, aparelhos: 1, cortes: 0, ultimo_pagamento: null, criado_em: isoEm(diasAtras(5), '10:00:00'), ultimo_acesso: new Date(Date.now() - 5 * 86400e3).toISOString(), observacao: '' },
+    { conta_id: 'c5', nome: 'Lavanderia Tavares', usuario: 'tavares', perfis: ['Marcos', 'Lu', 'Beto'], status: 'ativa', pago_ate: diasFrente(24), aparelhos: 2, cortes: 733, ultimo_pagamento: isoEm(diasAtras(6), '14:30:00'), criado_em: isoEm(diasAtras(160), '10:00:00'), ultimo_acesso: new Date(Date.now() - 40 * 60e3).toISOString(), observacao: '' },
+    { conta_id: 'c6', nome: 'Costura Patrícia', usuario: 'patricia', perfis: ['Patrícia'], status: 'cancelada', pago_ate: diasAtras(41), aparelhos: 0, cortes: 95, ultimo_pagamento: isoEm(diasAtras(71), '08:10:00'), criado_em: isoEm(diasAtras(400), '10:00:00'), ultimo_acesso: new Date(Date.now() - 45 * 86400e3).toISOString(), observacao: 'Cancelou em outubro.' },
   ];
 
-  // ---------------- Sessão / sincronização ----------------
-  let sessao = null; // { usuario }
-  let cobranca = null;
+  // ---------------- Sessão, licença e eventos ----------------
+  let sessao = null; // { usuario, perfilId }
+  const ultimoPerfil = {}; // usuario → id do último perfil escolhido neste computador
+  const tentativasAdmin = []; // horários das senhas erradas do admin (5 em 15 min → MUITAS_TENTATIVAS)
+  let cobranca = null; // { ..., usuario }
+  let timerVencer = null, timerAprovar = null, jaVenceu = false;
   let ultimoBackup = new Date(Date.now() - 12 * 60e3).toISOString();
-  const sync = { online, pendentes: online ? 0 : 2, ultimaSync: new Date(Date.now() - 4 * 60e3).toISOString() };
-  const ouvintes = { sync: [] };
+  const sync = { online, pendentes: online ? 0 : 2, ultimaSync: new Date(Date.now() - 4 * 60e3).toISOString(), sincronizando: false, erro: null, recebidos: 0 };
+  const ouvintes = {};
   function emitir(nome, dados) { (ouvintes[nome] || []).forEach((fn) => { try { fn(copia(dados)); } catch (e) { console.error(e); } }); }
-  function mudou() {
-    ultimoBackup = agoraIso();
-    sync.pendentes += 1;
-    emitir('sync', sync);
-    if (sync.online) setTimeout(() => { sync.pendentes = 0; sync.ultimaSync = agoraIso(); emitir('sync', sync); }, 900);
+  const ativa = (c) => c.super_admin || (c.status === 'ativa' && !!c.pago_ate && c.pago_ate >= hoje());
+  // Como o back-end: nunca negativo (0 = vence hoje); null sem pago_ate e para o super admin.
+  const diasRestantes = (c) => (c.super_admin || !c.pago_ate ? null : Math.max(0, diasEntre(hoje(), c.pago_ate)));
+  // Status efetivo: conta ativa com pago_ate < hoje aparece "atrasada".
+  const statusEfetivo = (c) => (c.status === 'ativa' && !c.super_admin && (!c.pago_ate || c.pago_ate < hoje()) ? 'atrasada' : c.status);
+  function estadoSync() {
+    const c = sessao && contas[sessao.usuario];
+    const p = c ? c.perfis.find((x) => x.id === sessao.perfilId) : null;
+    return { ...sync, licencaValida: c ? ativa(c) : false, precisaPagar: c ? !ativa(c) : false, perfilAtual: p ? { id: p.id, nome: p.nome } : null };
   }
+  function emitirSync() { if (sessao) emitir('sync', estadoSync()); }
 
-  function perfilAtual() { if (!sessao) throw falha('Faça login novamente.', 'SESSAO_EXPIRADA'); return perfis[sessao.usuario]; }
-  function contaAtual() { return contas[perfilAtual().conta_id]; }
-  function cortesConta() { return cortes[perfilAtual().conta_id]; }
+  function contaAtual() { if (!sessao) throw falha('Abra a conta novamente.', 'NAO_AUTENTICADO'); return contas[sessao.usuario]; }
+  function perfilAtual() { const c = contaAtual(); return c.perfis.find((p) => p.id === sessao.perfilId) || null; }
+  function exigirLicenca() { if (!ativa(contaAtual())) throw falha('Sua assinatura venceu. Faça o pagamento para continuar.', 'ASSINATURA_INATIVA'); }
+  function exigirPerfil() { exigirLicenca(); const p = perfilAtual(); if (!p) throw falha('Escolha um perfil para continuar.', 'PERFIL_NAO_ESCOLHIDO'); return p; }
+  function contaPublica(c) {
+    return { id: c.id, nome: c.nome, usuario: c.usuario, status: statusEfetivo(c), pago_ate: c.pago_ate, dias_restantes: diasRestantes(c), licenca_ativa: ativa(c), super_admin: c.super_admin };
+  }
   function estadoLogin() {
-    const p = perfilAtual(); const c = contas[p.conta_id];
-    const ativa = p.super_admin || (c.status === 'ativa' || c.status === 'atrasada') && c.pago_ate && c.pago_ate >= diasAtras(3);
+    const c = contaAtual(); const p = perfilAtual();
     return {
-      perfil: { nome: p.nome, usuario: p.usuario, dono: p.dono, super_admin: p.super_admin },
-      conta: { status: c.status, pago_ate: c.pago_ate },
-      licencaValida: !!ativa, precisaPagar: !ativa, offline: !sync.online,
+      conta: contaPublica(c),
+      perfis: c.perfis.map((x) => ({ id: x.id, nome: x.nome })),
+      perfilAtual: p ? { id: p.id, nome: p.nome } : null,
+      ultimoPerfilId: ultimoPerfil[c.usuario] || null,
+      licencaValida: ativa(c), precisaPagar: !ativa(c), offline: !sync.online,
     };
   }
-  function lembrarLocal(p, manter) {
-    const i = perfisLocais.findIndex((x) => x.usuario === p.usuario);
-    const item = { usuario: p.usuario, nome: p.nome, manterConectado: !!manter };
-    if (i >= 0) perfisLocais[i] = item; else perfisLocais.push(item);
+  function lembrar(usuario) { if (!salvas.includes(usuario)) salvas.push(usuario); }
+  function aoAbrirConta() {
+    clearTimeout(timerVencer);
+    const c = contaAtual();
+    if (cenario === 'vencendo' && !jaVenceu && !c.super_admin && ativa(c)) {
+      timerVencer = setTimeout(() => {
+        if (!sessao || sessao.usuario !== c.usuario) return;
+        jaVenceu = true; c.pago_ate = diasAtras(1);
+        console.info('[mock-cc] licença venceu agora (cenário vencendo)');
+        emitirSync();
+      }, VENCER_EM_MS);
+    }
   }
-  function exigirLicenca() { if (estadoLogin().precisaPagar) throw falha('Assinatura inativa. Regularize o pagamento.', 'ASSINATURA_INATIVA'); }
+  function aprovarPagamento(usuario) {
+    const c = contas[usuario]; if (!c || !cobranca || cobranca.usuario !== usuario) return null;
+    const base = c.pago_ate && c.pago_ate > hoje() ? c.pago_ate : hoje();
+    c.pago_ate = somarMes(base); c.status = 'ativa';
+    c.historico.unshift({ pago_em: agoraIso(), valor_centavos: cobranca.valor_centavos, forma: cobranca.forma, referencia: 'Mensalidade' });
+    cobranca = null; clearTimeout(timerAprovar);
+    // Como o app real: a rodada de verificação (5 s) percebe e emite sync com precisaPagar:false.
+    setTimeout(() => { if (sessao && sessao.usuario === usuario) emitirSync(); }, 700);
+    return c.pago_ate;
+  }
+
+  function mudou() {
+    ultimoBackup = agoraIso();
+    sync.pendentes += 1; emitirSync();
+    if (sync.online) setTimeout(() => { sync.pendentes = 0; sync.ultimaSync = agoraIso(); emitirSync(); }, 900);
+  }
+
+  // ---------------- Cortes ----------------
   function validarCorte(d, parcial) {
     const o = {};
     if (!parcial || 'cliente' in d) { o.cliente = String(d.cliente || '').trim(); if (!o.cliente) throw falha('Informe o cliente.', 'DADOS_INVALIDOS'); }
@@ -139,108 +203,158 @@
     return o;
   }
   const comTotal = (c) => ({ ...copia(c), valor_total_centavos: c.total_pecas * c.valor_peca_centavos });
-  const vivos = () => cortesConta().filter((c) => !c.excluido);
+  const vivos = () => contaAtual().cortes.filter((c) => !c.excluido);
   function achar(id) { const c = vivos().find((x) => x.id === id); if (!c) throw falha('Corte não encontrado.', 'NAO_ENCONTRADO'); return c; }
+  // Ordenação do contrato v3 (sempre do mais recente para o mais antigo).
+  const desc = (a, b) => (a < b ? 1 : a > b ? -1 : 0);
+  const ultimoMov = (c) => (c.data_saida && c.data_saida > c.data_entrada ? c.data_saida : c.data_entrada);
+  const ORDENS = {
+    saiu: (a, b) => desc(a.data_saida || '', b.data_saida || '') || desc(a.alterado_em, b.alterado_em),
+    estoque: (a, b) => desc(a.data_entrada, b.data_entrada) || desc(a.criado_em, b.criado_em),
+    todos: (a, b) => desc(ultimoMov(a), ultimoMov(b)) || desc(a.alterado_em, b.alterado_em),
+  };
+  function validarNomePerfil(nome) {
+    nome = String(nome || '').trim();
+    if (!nome) throw falha('Informe o nome do perfil.', 'DADOS_INVALIDOS');
+    if (nome.length > 40) throw falha('O nome do perfil pode ter no máximo 40 caracteres.', 'DADOS_INVALIDOS');
+    return nome;
+  }
 
   const cc = {
     _mock: true,
-    // ---- tela inicial ----
-    async perfisSalvos() { await latencia(); return copia(perfisLocais); },
-    async registrar({ nome, usuario, senha }) {
-      await espera(500);
+    // ---------- Antes de abrir a conta ----------
+    async contasSalvas() { await latencia(); return salvas.filter((u) => contas[u]).map((u) => ({ usuario: u, nome: contas[u].nome })); },
+    async registrar({ nome, usuario, senha } = {}) {
+      await espera(450);
       if (!sync.online) throw falha('Sem internet. Para criar a conta é preciso estar conectado.', 'SEM_INTERNET');
       nome = String(nome || '').trim(); usuario = String(usuario || '').trim();
-      if (!nome) throw falha('Informe seu nome.', 'DADOS_INVALIDOS');
+      if (!nome) throw falha('Informe o nome da conta.', 'DADOS_INVALIDOS');
+      if (nome.length > 80) throw falha('O nome da conta pode ter no máximo 80 caracteres.', 'DADOS_INVALIDOS');
       if (!/^[A-Za-z0-9._-]{3,40}$/.test(usuario)) throw falha('Usuário deve ter 3 a 40 caracteres: letras, números, ponto, hífen ou _.', 'DADOS_INVALIDOS');
       if (String(senha || '').length < 6) throw falha('A senha deve ter pelo menos 6 caracteres.', 'DADOS_INVALIDOS');
-      if (perfis[usuario.toLowerCase()] || perfis[usuario]) throw falha('Esse usuário já existe. Escolha outro.', 'USUARIO_EXISTE');
-      const conta_id = 'c' + uuid().slice(0, 6);
-      contas[conta_id] = { id: conta_id, status: 'pendente', pago_ate: null };
-      cortes[conta_id] = [];
-      aparelhos[conta_id] = [{ id: uuid(), nome: 'ESTE-COMPUTADOR', ultimo_acesso: agoraIso(), atual: true }];
-      perfis[usuario] = { nome, usuario, senha, conta_id, dono: true, super_admin: false };
-      sessao = { usuario }; cobranca = null;
-      lembrarLocal(perfis[usuario], false);
+      if (Object.keys(contas).some((u) => u.toLowerCase() === usuario.toLowerCase())) throw falha('Esse usuário já existe. Escolha outro.', 'USUARIO_EXISTE');
+      contas[usuario] = {
+        id: 'c' + uuid().slice(0, 6), nome, usuario, senha, super_admin: false, status: 'pendente', pago_ate: null,
+        perfis: [], historico: [], cortes: [], observacao: '', criado_em: agoraIso(), ultimo_acesso: agoraIso(),
+        aparelhos: [{ id: uuid(), nome: 'ESTE-COMPUTADOR', ultimo_acesso: agoraIso(), este: true }],
+      };
+      sessao = { usuario, perfilId: null }; lembrar(usuario); aoAbrirConta();
       return estadoLogin();
     },
-    async entrar({ usuario, senha, manterConectado }) {
-      await espera(350);
-      const p = perfis[String(usuario || '').trim()];
-      if (!p || p.senha !== senha) throw falha('Usuário ou senha incorretos.', 'SENHA_INCORRETA');
-      sessao = { usuario: p.usuario };
-      lembrarLocal(p, manterConectado);
+    async entrar({ usuario, senha } = {}) {
+      await espera(320);
+      usuario = String(usuario || '').trim();
+      const chave = Object.keys(contas).find((u) => u.toLowerCase() === usuario.toLowerCase());
+      if (!sync.online && !salvas.includes(chave)) throw falha('Sem internet. Esta conta nunca foi aberta neste computador.', 'SEM_INTERNET');
+      const c = chave && contas[chave];
+      if (!c || c.senha !== senha) throw falha('Usuário ou senha incorretos.', 'SENHA_INCORRETA');
+      sessao = { usuario: chave, perfilId: null }; lembrar(chave); c.ultimo_acesso = agoraIso(); aoAbrirConta();
       return estadoLogin();
     },
-    async entrarAutomatico(usuario) {
+    async removerContaDoComputador({ usuario, senha } = {}) {
       await latencia();
-      const l = perfisLocais.find((x) => x.usuario === usuario);
-      if (!l || !l.manterConectado) throw falha('Digite a senha para entrar.', 'PRECISA_SENHA');
-      sessao = { usuario };
-      return estadoLogin();
+      const c = contas[usuario];
+      if (!c || c.senha !== senha) throw falha('Senha incorreta.', 'SENHA_INCORRETA');
+      salvas = salvas.filter((u) => u !== usuario);
+      if (sessao && sessao.usuario === usuario) sessao = null;
+      return { ok: true };
     },
-    async removerPerfilDoComputador({ usuario, senha }) {
-      await latencia();
-      const p = perfis[usuario];
-      if (!p || p.senha !== senha) throw falha('Senha incorreta.', 'SENHA_INCORRETA');
-      perfisLocais = perfisLocais.filter((x) => x.usuario !== usuario);
-      return true;
-    },
-    async definirManterConectado({ usuario, valor }) {
-      await latencia();
-      const l = perfisLocais.find((x) => x.usuario === usuario); if (l) l.manterConectado = !!valor;
-      return true;
-    },
-    // Extra (pedido ao back-end): estado atual da sessão, renovando licença se possível.
-    async estadoLogin() { await latencia(); return estadoLogin(); },
 
-    // ---- depois do login ----
-    async sair() { await latencia(); sessao = null; return true; },
+    // ---------- Depois de abrir a conta ----------
+    async estadoLogin() { await latencia(); return estadoLogin(); },
+    async sairDaConta() { await latencia(); sessao = null; clearTimeout(timerVencer); return { ok: true }; },
+    perfis: {
+      async listar() { await latencia(); return copia(contaAtual().perfis); },
+      async criar(nome) {
+        await latencia(); exigirLicenca();
+        const c = contaAtual(); nome = validarNomePerfil(nome);
+        if (c.perfis.length >= LIMITE_PERFIS) throw falha('Sua conta já tem 3 perfis, que é o limite.', 'LIMITE_PERFIS');
+        if (c.perfis.some((p) => norm(p.nome) === norm(nome))) throw falha('Já existe um perfil com esse nome.', 'PERFIL_EXISTE');
+        const p = { id: uuid(), nome, criado_em: agoraIso() }; c.perfis.push(p); return { id: p.id, nome: p.nome };
+      },
+      async renomear(id, nome) {
+        await latencia(); exigirLicenca();
+        const c = contaAtual(); nome = validarNomePerfil(nome);
+        const p = c.perfis.find((x) => x.id === id); if (!p) throw falha('Perfil não encontrado.', 'NAO_ENCONTRADO');
+        if (c.perfis.some((x) => x !== p && norm(x.nome) === norm(nome))) throw falha('Já existe um perfil com esse nome.', 'PERFIL_EXISTE');
+        p.nome = nome; return { id: p.id, nome: p.nome };
+      },
+      async excluir(id) {
+        await latencia(); exigirLicenca();
+        const c = contaAtual();
+        if (!c.perfis.some((x) => x.id === id)) throw falha('Perfil não encontrado.', 'NAO_ENCONTRADO');
+        c.perfis = c.perfis.filter((x) => x.id !== id);
+        if (sessao.perfilId === id) sessao.perfilId = null;
+        return { ok: true };
+      },
+      async escolher(id) {
+        await latencia(); exigirLicenca();
+        const p = contaAtual().perfis.find((x) => x.id === id); if (!p) throw falha('Perfil não encontrado.', 'NAO_ENCONTRADO');
+        sessao.perfilId = p.id; ultimoPerfil[contaAtual().usuario] = p.id; return estadoLogin();
+      },
+      async atual() { await latencia(); const p = perfilAtual(); return p ? { id: p.id, nome: p.nome } : null; },
+    },
+    conta: {
+      async mudarNome(nome) {
+        await latencia(); nome = String(nome || '').trim();
+        if (!nome) throw falha('Informe o nome da conta.', 'DADOS_INVALIDOS');
+        if (nome.length > 80) throw falha('O nome da conta pode ter no máximo 80 caracteres.', 'DADOS_INVALIDOS');
+        contaAtual().nome = nome; return { nome };
+      },
+      async mudarSenha({ atual, nova } = {}) {
+        await espera(280);
+        const c = contaAtual();
+        if (c.senha !== atual) throw falha('A senha atual está incorreta.', 'SENHA_INCORRETA');
+        if (String(nova || '').length < 6) throw falha('A nova senha deve ter pelo menos 6 caracteres.', 'DADOS_INVALIDOS');
+        c.senha = nova; return { ok: true };
+      },
+    },
     cortes: {
       async criar(d) {
-        await latencia(); exigirLicenca();
-        const p = perfilAtual();
-        const c = { id: uuid(), ...validarCorte(d, false), data_saida: null, entrada_por: p.nome, saida_por: null, criado_em: agoraIso(), alterado_em: agoraIso(), excluido: 0, rev: 0 };
-        cortesConta().push(c); mudou(); return comTotal(c);
+        await latencia(); const p = exigirPerfil();
+        const c = { id: uuid(), ...validarCorte(d, false), data_saida: null, entrada_por: p.nome, saida_por: null, alterado_por: p.nome, criado_em: agoraIso(), alterado_em: agoraIso(), excluido: 0, rev: 0 };
+        contaAtual().cortes.push(c); mudou(); return comTotal(c);
       },
       async editar(id, campos) {
-        await latencia(); exigirLicenca();
-        const c = achar(id); Object.assign(c, validarCorte(campos, true), { alterado_em: agoraIso() }); mudou(); return comTotal(c);
+        await latencia(); const p = exigirPerfil();
+        const c = achar(id); Object.assign(c, validarCorte(campos, true), { alterado_em: agoraIso(), alterado_por: p.nome }); mudou(); return comTotal(c);
       },
       async darBaixa(id, data_saida) {
-        await latencia(); exigirLicenca();
+        await latencia(); const p = exigirPerfil();
         const c = achar(id);
         if (c.data_saida) throw falha('Esse corte já saiu.', 'JA_SAIU');
-        if (!data_saida || data_saida < c.data_entrada) throw falha('A data de saída não pode ser antes da entrada.', 'DADOS_INVALIDOS');
-        c.data_saida = data_saida; c.saida_por = perfilAtual().nome; c.alterado_em = agoraIso(); mudou(); return comTotal(c);
+        data_saida = data_saida || hoje();
+        if (data_saida < c.data_entrada) throw falha('A data de saída não pode ser antes da entrada.', 'DADOS_INVALIDOS');
+        Object.assign(c, { data_saida, saida_por: p.nome, alterado_por: p.nome, alterado_em: agoraIso() }); mudou(); return comTotal(c);
       },
       async desfazerBaixa(id) {
-        await latencia(); exigirLicenca();
-        const c = achar(id); c.data_saida = null; c.saida_por = null; c.alterado_em = agoraIso(); mudou(); return comTotal(c);
+        await latencia(); const p = exigirPerfil();
+        const c = achar(id); Object.assign(c, { data_saida: null, saida_por: null, alterado_por: p.nome, alterado_em: agoraIso() }); mudou(); return comTotal(c);
       },
-      async excluir(id) { await latencia(); exigirLicenca(); const c = achar(id); c.excluido = 1; mudou(); return true; },
+      async excluir(id) { await latencia(); exigirPerfil(); const c = achar(id); c.excluido = 1; mudou(); return { ok: true }; },
       async pesquisar({ cliente, referencia, status = 'todos', limite = 200 } = {}) {
-        await latencia();
+        await latencia(); exigirPerfil();
         const nc = norm(cliente), nr = norm(referencia);
         return vivos()
           .filter((c) => (!nc || norm(c.cliente).includes(nc)) && (!nr || norm(c.referencia).includes(nr)))
           .filter((c) => status === 'todos' || (status === 'estoque' ? !c.data_saida : !!c.data_saida))
-          .sort((a, b) => (b.data_entrada.localeCompare(a.data_entrada)) || b.criado_em.localeCompare(a.criado_em))
+          .sort(ORDENS[status] || ORDENS.todos)
           .slice(0, limite).map(comTotal);
       },
       async ultimosMovimentos({ limite = 8 } = {}) {
-        await latencia();
+        await latencia(); exigirPerfil();
         const m = [];
         vivos().forEach((c) => {
           m.push({ tipo: 'entrada', data: c.data_entrada, quando: c.criado_em, corte: comTotal(c) });
           if (c.data_saida) m.push({ tipo: 'saida', data: c.data_saida, quando: c.alterado_em, corte: comTotal(c) });
         });
-        m.sort((a, b) => b.data.localeCompare(a.data) || b.quando.localeCompare(a.quando) || (a.tipo === 'saida' ? -1 : 1));
+        m.sort((a, b) => desc(a.data, b.data) || desc(a.quando, b.quando));
         return m.slice(0, limite).map(({ quando, ...r }) => r);
       },
     },
     estoque: {
       async resumo() {
-        await latencia();
+        await latencia(); exigirPerfil();
         const est = vivos().filter((c) => !c.data_saida);
         const por = {};
         est.forEach((c) => {
@@ -248,126 +362,138 @@
           por[k].cortes++; por[k].pecas += c.total_pecas; por[k].valor_centavos += c.total_pecas * c.valor_peca_centavos;
         });
         return {
-          cortes: est.length,
-          pecas: est.reduce((s, c) => s + c.total_pecas, 0),
+          cortes: est.length, pecas: est.reduce((s, c) => s + c.total_pecas, 0),
           valor_centavos: est.reduce((s, c) => s + c.total_pecas * c.valor_peca_centavos, 0),
           porCliente: Object.values(por).sort((a, b) => b.valor_centavos - a.valor_centavos),
         };
       },
       async listar({ cliente } = {}) {
-        await latencia();
-        return vivos().filter((c) => !c.data_saida && (!cliente || c.cliente === cliente))
-          .sort((a, b) => a.data_entrada.localeCompare(b.data_entrada)).map(comTotal);
+        await latencia(); exigirPerfil();
+        return vivos().filter((c) => !c.data_saida && (!cliente || c.cliente === cliente)).sort(ORDENS.estoque).map(comTotal);
       },
     },
-    async clientes() {
-      await latencia();
-      const s = new Set(vivos().map((c) => c.cliente));
-      return [...s].sort((a, b) => a.localeCompare(b, 'pt-BR'));
-    },
-    perfil: {
-      async mudarNome(nome) {
-        await latencia(); nome = String(nome || '').trim();
-        if (!nome) throw falha('Informe o nome.', 'DADOS_INVALIDOS');
-        const p = perfilAtual(); p.nome = nome; lembrarLocal(p, (perfisLocais.find((x) => x.usuario === p.usuario) || {}).manterConectado);
-        return { nome };
-      },
-      async mudarSenha({ atual, nova }) {
-        await espera(300);
-        const p = perfilAtual();
-        if (p.senha !== atual) throw falha('A senha atual está incorreta.', 'SENHA_INCORRETA');
-        if (String(nova || '').length < 6) throw falha('A nova senha deve ter pelo menos 6 caracteres.', 'DADOS_INVALIDOS');
-        p.senha = nova; return true;
-      },
-      async criarSegundo({ nome, usuario, senha }) {
-        await espera(300);
-        const p = perfilAtual();
-        if (!p.dono) throw falha('Somente o dono da conta pode criar outro perfil.', 'SEM_PERMISSAO');
-        if (Object.values(perfis).filter((x) => x.conta_id === p.conta_id).length >= 2) throw falha('Sua conta já tem 2 perfis (limite).', 'LIMITE_PERFIS');
-        if (!/^[A-Za-z0-9._-]{3,40}$/.test(usuario || '')) throw falha('Usuário deve ter 3 a 40 caracteres: letras, números, ponto, hífen ou _.', 'DADOS_INVALIDOS');
-        if (perfis[usuario]) throw falha('Esse usuário já existe. Escolha outro.', 'USUARIO_EXISTE');
-        perfis[usuario] = { nome, usuario, senha, conta_id: p.conta_id, dono: false, super_admin: false };
-        return { nome, usuario, dono: false };
-      },
-      // Extra (pedido ao back-end): perfis da conta.
-      async listar() {
-        await latencia();
-        const p = perfilAtual();
-        return Object.values(perfis).filter((x) => x.conta_id === p.conta_id).map((x) => ({ nome: x.nome, usuario: x.usuario, dono: x.dono }));
-      },
-    },
+    async clientes() { await latencia(); return [...new Set(vivos().map((c) => c.cliente))].sort((a, b) => a.localeCompare(b, 'pt-BR')); },
     backup: {
-      async info() { await latencia(); const u = perfilAtual().usuario; return { pasta: `C:\\Users\\Usuario\\Documents\\ControleCortes\\${u}`, arquivo: 'backup-controle-cortes.json', ultimoSalvo: ultimoBackup }; },
-      async baixar() { await espera(400); return { salvoEm: 'C:\\Users\\Usuario\\Desktop\\backup-controle-cortes.json' }; },
-      async carregar() { await espera(600); mudou(); return { cortes: vivos().length }; },
-      async abrirPasta() { await latencia(); return true; },
+      async info() { await latencia(); return { pasta: `C:\\Users\\Usuario\\Documents\\ControleCortes\\${contaAtual().usuario}`, arquivo: 'backup-controle-cortes.json', ultimoSalvo: ultimoBackup }; },
+      async baixar() { await espera(350); return { arquivo: 'C:\\Users\\Usuario\\Desktop\\backup-controle-cortes.json' }; },
+      async carregar() { await espera(500); exigirPerfil(); mudou(); return { importados: 3, ignorados: vivos().length, invalidos: 0 }; },
+      async abrirPasta() { await latencia(); return { ok: true }; },
     },
     sync: {
-      async estado() { await espera(40); return copia(sync); },
+      async estado() { await espera(30); return estadoSync(); },
       async agora() {
-        await espera(700);
+        await espera(600);
         if (!sync.online) throw falha('Sem internet no momento. As alterações ficam guardadas e sobem depois.', 'SEM_INTERNET');
-        sync.pendentes = 0; sync.ultimaSync = agoraIso(); emitir('sync', sync); return copia(sync);
+        sync.pendentes = 0; sync.ultimaSync = agoraIso(); emitirSync(); return estadoSync();
       },
     },
     on(evento, fn) {
       (ouvintes[evento] = ouvintes[evento] || []).push(fn);
-      return () => { ouvintes[evento] = ouvintes[evento].filter((f) => f !== fn); };
+      return () => { ouvintes[evento] = (ouvintes[evento] || []).filter((f) => f !== fn); };
     },
+    // Só no mock (para testes): simula outro computador excluindo o perfil em uso.
+    _teste: {
+      excluirPerfilAtualEmOutroPC() {
+        const c = contaAtual(); const id = sessao.perfilId; if (!id) return false;
+        c.perfis = c.perfis.filter((x) => x.id !== id); sessao.perfilId = null; emitirSync(); return true;
+      },
+    },
+    async abrirExterno(url) { await latencia(); console.info('[mock-cc] abrir', url); return { ok: true }; },
     pagamento: {
       async estado() {
         await latencia();
         const c = contaAtual();
-        // Simulação: depois de gerar a cobrança, ao verificar ela já aparece como paga.
-        if (cobranca && !cobranca.paga) {
-          cobranca.paga = true; c.status = 'ativa';
-          const base = c.pago_ate && c.pago_ate > diasAtras(0) ? new Date(c.pago_ate + 'T12:00:00') : new Date();
-          base.setMonth(base.getMonth() + 1); c.pago_ate = dataLocal(base);
-        }
-        return { status: c.status, pago_ate: c.pago_ate, valor_centavos: 4990, cobranca_atual: cobranca && !cobranca.paga ? copia(cobranca) : null };
+        const cob = cobranca && cobranca.usuario === c.usuario ? cobranca : null;
+        return {
+          status: statusEfetivo(c), pago_ate: c.pago_ate, dias_restantes: diasRestantes(c), licenca_ativa: ativa(c),
+          valor_centavos: MENSALIDADE, modo_teste: true, historico: copia(c.historico),
+          cobranca_atual: cob ? (({ usuario, ...r }) => copia(r))(cob) : null,
+        };
       },
-      async gerar({ forma, cpf_cnpj, nome }) {
-        await espera(700);
+      async gerar({ forma, cpf_cnpj, nome } = {}) {
+        await espera(600);
         if (!sync.online) throw falha('Sem internet. Conecte-se para gerar a cobrança.', 'SEM_INTERNET');
+        const c = contaAtual();
+        if (c.super_admin) throw falha('A conta de administrador não paga mensalidade.', 'NAO_PRECISA_PAGAR');
         const dig = String(cpf_cnpj || '').replace(/\D/g, '');
         if (dig.length !== 11 && dig.length !== 14) throw falha('CPF ou CNPJ inválido.', 'DADOS_INVALIDOS');
         if (!String(nome || '').trim()) throw falha('Informe o nome do pagador.', 'DADOS_INVALIDOS');
-        const base = { cobranca_id: 'pay_' + uuid().slice(0, 8), forma, valor_centavos: 4990, vencimento: diasFrente(3), modo_teste: true, paga: false };
+        const base = { cobranca_id: 'pay_' + uuid().slice(0, 8), forma, valor_centavos: MENSALIDADE, vencimento: forma === 'PIX' ? diasFrente(1) : diasFrente(3), modo_teste: true, usuario: c.usuario };
         cobranca = forma === 'PIX'
-          ? { ...base, pix_copia_cola: '00020126580014br.gov.bcb.pix0136a1b2c3d4-0000-4000-8000-teste0000000005204000053039865405' + '49.905802BR5913CONTROLE CORTE6009SAO PAULO62070503***6304ABCD', pix_qrcode_base64: QR_TESTE }
-          : { ...base, boleto_url: 'https://sandbox.asaas.com/b/pdf/teste', linha_digitavel: '23793.38128 60082.677139 66000.063307 9 98760000004990' };
-        const { paga, ...r } = cobranca; return copia(r);
+          ? { ...base, pix_copia_cola: '00020126580014br.gov.bcb.pix0136a1b2c3d4-0000-4000-8000-teste00000000520400005303986540599.905802BR5915CONTROLE CORTES6009SAO PAULO62070503***6304ABCD', pix_qrcode_base64: QR_TESTE }
+          : { ...base, boleto_url: 'https://sandbox.asaas.com/b/pdf/teste', linha_digitavel: '23793.38128 60082.677139 66000.063307 9 98760000009990' };
+        clearTimeout(timerAprovar);
+        const u = c.usuario;
+        timerAprovar = setTimeout(() => { if (cobranca && cobranca.usuario === u) { console.info('[mock-cc] pagamento aprovado sozinho'); aprovarPagamento(u); } }, AUTO_APROVAR_MS);
+        const { usuario, ...r } = cobranca; return copia(r);
+      },
+      async simular() {
+        await espera(300);
+        const c = contaAtual();
+        if (c.super_admin) throw falha('A conta de administrador não paga mensalidade.', 'NAO_PRECISA_PAGAR');
+        // Como o back-end: sem cobrança atual, cria uma cobrança Pix de teste antes.
+        if (!cobranca || cobranca.usuario !== c.usuario) cobranca = { cobranca_id: 'pay_' + uuid().slice(0, 8), forma: 'PIX', valor_centavos: MENSALIDADE, vencimento: diasFrente(1), modo_teste: true, usuario: c.usuario };
+        return { ok: true, pago_ate: aprovarPagamento(c.usuario) };
       },
     },
     aparelhos: {
-      async listar() { await latencia(); return copia(aparelhos[perfilAtual().conta_id] || []); },
+      async listar() { await latencia(); return copia(contaAtual().aparelhos); },
       async remover(id) {
         await latencia();
-        const l = aparelhos[perfilAtual().conta_id];
-        const a = l.find((x) => x.id === id);
-        if (a && a.atual) throw falha('Este é o computador que você está usando.', 'APARELHO_ATUAL');
-        aparelhos[perfilAtual().conta_id] = l.filter((x) => x.id !== id); return true;
+        const c = contaAtual(); const a = c.aparelhos.find((x) => x.id === id);
+        if (!a) throw falha('Computador não encontrado.', 'NAO_ENCONTRADO');
+        if (a.este) throw falha('Este é o computador que você está usando.', 'APARELHO_ATUAL');
+        c.aparelhos = c.aparelhos.filter((x) => x.id !== id); return { ok: true };
       },
     },
     admin: {
       async clientes() {
-        await espera(250);
-        if (!perfilAtual().super_admin) throw falha('Acesso restrito.', 'SEM_PERMISSAO');
-        return copia(contasAdmin);
+        await espera(200);
+        if (!contaAtual().super_admin) throw falha('Acesso restrito.', 'PROIBIDO');
+        return [...Object.values(contas).filter((c) => !c.super_admin).map(clienteAdmin), ...contasFicticias.map(clienteAdmin)];
       },
-      async atualizarCliente(conta_id, campos) {
-        await latencia();
-        if (!perfilAtual().super_admin) throw falha('Acesso restrito.', 'SEM_PERMISSAO');
-        const c = contasAdmin.find((x) => x.conta_id === conta_id);
-        if (!c) throw falha('Conta não encontrada.', 'NAO_ENCONTRADO');
-        Object.assign(c, campos);
-        if (contas[conta_id]) Object.assign(contas[conta_id], { status: c.status, pago_ate: c.pago_ate });
-        return copia(c);
+      async acao(conta_id, { acao, senha, pago_ate, observacao } = {}) {
+        await espera(300);
+        const adm = contaAtual();
+        if (!adm.super_admin) throw falha('Acesso restrito.', 'PROIBIDO');
+        const agora = Date.now();
+        while (tentativasAdmin.length && agora - tentativasAdmin[0] > 15 * 60e3) tentativasAdmin.shift();
+        if (tentativasAdmin.length >= 5) throw falha('Muitas tentativas com senha errada. Aguarde alguns minutos e tente de novo.', 'MUITAS_TENTATIVAS');
+        if (senha !== adm.senha) { tentativasAdmin.push(agora); throw falha('Senha incorreta.', 'SENHA_INCORRETA'); }
+        const real = Object.values(contas).find((c) => c.id === conta_id && !c.super_admin);
+        const x = real || contasFicticias.find((c) => c.conta_id === conta_id);
+        if (!x) throw falha('Conta não encontrada.', 'NAO_ENCONTRADO');
+        const h = hoje();
+        const statusPelaData = () => (x.pago_ate && x.pago_ate >= h ? 'ativa' : x.pago_ate ? 'atrasada' : 'pendente');
+        if (acao === 'mais_um_mes') { x.pago_ate = somarMes(x.pago_ate && x.pago_ate > h ? x.pago_ate : h); x.status = 'ativa'; }
+        else if (acao === 'bloquear') x.status = 'cancelada';
+        else if (acao === 'desbloquear') x.status = statusPelaData();
+        else if (acao === 'definir_vencimento') {
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(pago_ate || '')) throw falha('Data de vencimento inválida.', 'DADOS_INVALIDOS');
+          x.pago_ate = pago_ate;
+          if (x.status !== 'cancelada') x.status = statusPelaData();
+        } else if (acao === 'observacao') x.observacao = String(observacao || '').slice(0, 300);
+        else throw falha('Ação inválida.', 'DADOS_INVALIDOS');
+        if (real && sessao && sessao.usuario === real.usuario) emitirSync();
+        return clienteAdmin(x);
       },
     },
   };
 
-  // QR de teste (imagem PNG minúscula em base64, só para ver o layout).
+  // Linha da lista do admin (mesmo formato para contas reais e fictícias).
+  function clienteAdmin(x) {
+    if (x.conta_id) {
+      const lic = x.status === 'ativa' && !!x.pago_ate && x.pago_ate >= hoje();
+      return { ...copia(x), status: x.status === 'ativa' && !lic ? 'atrasada' : x.status, dias_restantes: x.pago_ate ? Math.max(0, diasEntre(hoje(), x.pago_ate)) : null, licenca_ativa: lic };
+    }
+    return {
+      conta_id: x.id, nome: x.nome, usuario: x.usuario, perfis: x.perfis.map((p) => p.nome), status: statusEfetivo(x), pago_ate: x.pago_ate,
+      dias_restantes: diasRestantes(x), licenca_ativa: ativa(x), aparelhos: x.aparelhos.length, cortes: x.cortes.filter((c) => !c.excluido).length,
+      ultimo_pagamento: x.historico[0] ? x.historico[0].pago_em : null, criado_em: x.criado_em, ultimo_acesso: x.ultimo_acesso, observacao: x.observacao,
+    };
+  }
+
+  // QR de teste (imagem PNG gerada aqui, só para ver o layout).
   const QR_TESTE = (function () {
     const c = document.createElement('canvas'); const n = 29, k = 6; c.width = c.height = n * k;
     const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.fillStyle = '#0b1320';
@@ -382,5 +508,5 @@
   })();
 
   window.cc = cc;
-  console.info('[mock-cc] window.cc falso ativo — cenário:', cenario);
+  console.info('[mock-cc] window.cc falso (v3) ativo — cenário:', cenario);
 })();

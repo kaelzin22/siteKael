@@ -4,15 +4,19 @@
 
 - **Quem decide se o cliente pagou é o nosso servidor (a nuvem), nunca o computador do cliente.**
   O app só abre os dados de verdade quando a nuvem diz que a mensalidade está em dia.
-- **Sem internet, o app ainda funciona por poucos dias**, usando uma "licença" assinada digitalmente
-  pela nuvem. Essa licença vence no fim do período pago + 3 dias. Não dá para falsificá-la nem
-  esticar o prazo: qualquer alteração quebra a assinatura.
+- **Sem internet, o app continua funcionando até o fim do período pago**, usando uma "licença"
+  assinada digitalmente pela nuvem. Essa licença vence às 23:59:59 (Brasília) do último dia pago, sem
+  dias de tolerância — e, se o app estiver aberto nessa hora, ele trava na hora e mostra o pagamento.
+  Não dá para falsificá-la nem esticar o prazo: qualquer alteração quebra a assinatura.
 - **Os dados ficam na nuvem.** Quem não paga não sincroniza, não acessa outros computadores e não
   recebe licença nova. Mesmo que alguém "hackeie" o app no próprio computador, só consegue mexer na
   cópia local que já tinha — e por pouco tempo.
 - **Uma empresa nunca vê os dados de outra.** Toda consulta no servidor é filtrada pela conta de
   quem está logado, e o servidor confere isso em cada pedido.
+- **A senha da conta é pedida toda vez que a conta é aberta** (não existe "manter conectado").
+  Os perfis (até 3 por conta) não têm senha: são só o nome de quem está usando.
 - **Senhas não são guardadas**, só uma "impressão digital" (hash) que não pode ser revertida.
+- **Na aba Clientes, toda ação do administrador pede a senha dele de novo** (dar mais um mês, bloquear...).
 - **O backup no computador não tem senha nem token** de acesso, só os cortes.
 - **Antes de colocar no ar**: usar HTTPS, trocar a senha do admin `mickael2254`, definir as variáveis
   secretas e fazer backup do servidor (checklist no fim).
@@ -20,7 +24,7 @@
 Honestidade: nenhum programa instalado no computador de outra pessoa é 100% à prova de modificação.
 O que garantimos é que **modificar o app não dá acesso à nuvem nem a dados novos**, e que a cópia
 local para de abrir em poucos dias se a mensalidade não for paga. Para um cliente comum, burlar isso
-dá mais trabalho do que pagar R$ 49,90.
+dá mais trabalho do que pagar R$ 99,90.
 
 ---
 
@@ -30,9 +34,10 @@ dá mais trabalho do que pagar R$ 49,90.
 
 | Camada | O que faz | Onde |
 |---|---|---|
-| Nuvem decide | `status_assinatura` e `pago_ate` só mudam pelo webhook do Asaas (autenticado) ou pelo super admin. Nenhuma rota de cliente aceita esses campos. | `nuvem/server.js` |
-| Sync exige pagamento | `GET/POST /v1/sync` respondem `402 ASSINATURA_INATIVA` se a conta não está `ativa` com `pago_ate` + tolerância no futuro. Conta `pendente` nunca sincroniza. | `nuvem/server.js` |
-| Licença offline | Token Ed25519 `base64url(payload).base64url(assinatura)` com `valido_ate = pago_ate + 3 dias`, amarrado ao `device_id`. Conta pendente recebe licença já vencida. | `nuvem/lib/licenca.js`, `desktop/lib/licenca.js` |
+| Nuvem decide | `status` e `pago_ate` só mudam pelo webhook do Asaas (autenticado), pela simulação do **modo teste** (que não existe em produção: sem `ASAAS_API_KEY` e `NODE_ENV` ≠ production, senão 404) ou pelo super admin (com a senha dele em cada ação). Nenhuma rota de cliente aceita esses campos. | `nuvem/lib/pagamento.js`, `nuvem/lib/admin.js` |
+| Sync e perfis exigem pagamento | `GET/POST /v1/sync` e criar/renomear/excluir perfis respondem `402 ASSINATURA_INATIVA` se a conta não está `ativa` com hoje (Brasília) ≤ `pago_ate`. **Sem tolerância.** Conta `pendente`/`cancelada` nunca sincroniza. | `nuvem/lib/auth.js` |
+| Licença offline | Token Ed25519 `base64url(payload).base64url(assinatura)` com `valido_ate = pago_ate às 23:59:59 de Brasília`, amarrado à conta e ao `device_id`. Conta pendente/vencida recebe licença já vencida. | `nuvem/lib/licenca.js`, `desktop/lib/licenca.js` |
+| Vencimento com o app aberto | O app agenda um timer para `valido_ate`; ao vencer trava cortes/estoque/perfis (`ASSINATURA_INATIVA`) e só libera com uma licença nova assinada (consulta a nuvem a cada 5 s). | `desktop/lib/nucleo.js` |
 | Relógio | O app guarda o **maior horário já visto**; se o relógio voltar mais de 10 min (ou estiver 1 dia antes da emissão da licença) → `RELOGIO_ATRASADO`. Ao renovar online, o app pode realinhar esse valor com o horário do servidor. | `desktop/lib/licenca.js` |
 | Chave pública embutida | O app tem só a chave **pública**; ela deve vir dentro do instalador, nunca ser baixada do servidor em tempo de execução (senão um servidor falso poderia trocar a chave). | `desktop/` |
 
@@ -46,7 +51,8 @@ dá mais trabalho do que pagar R$ 49,90.
 - Fabricar ou estender uma licença (precisaria da chave privada, que só existe no servidor).
 - Mudar o próprio `pago_ate`/status (nenhuma rota aceita; o webhook exige o token secreto do Asaas).
 - Usar a licença de um computador em outro (`device_id` assinado).
-- Ter mais de 2 perfis ou 3 computadores (limite aplicado no servidor).
+- Ter mais de 3 perfis ou 3 computadores (limite aplicado no servidor).
+- Liberar a própria conta pela rota de simular pagamento (ela só existe em modo teste; em produção é 404).
 
 Defesa em profundidade: mesmo que uma camada falhe (ex.: app modificado), as outras continuam valendo.
 
@@ -58,7 +64,7 @@ Pontos que a auditoria fechou no app (não dependem de o cliente ser "hacker"):
   `CC_LICENCA_PUBLICA` e a chave de desenvolvimento só valem rodando pelo código-fonte.
 
 Riscos que continuam (conhecidos e aceitos por enquanto):
-- **Clonar a pasta do app** (`aparelho.json` + perfil) para outro PC faz os dois parecerem o mesmo
+- **Clonar a pasta do app** (`aparelho.json` + conta) para outro PC faz os dois parecerem o mesmo
   computador para a nuvem, furando o limite de 3 aparelhos (o cliente continua pagando). Melhoria
   futura: amarrar o `device_id` a um identificador da máquina (ex.: MachineGuid do Windows).
 - **Estorno**: se um Pix/boleto for devolvido depois de creditado, o mês continua valendo até o admin
@@ -68,10 +74,11 @@ Riscos que continuam (conhecidos e aceitos por enquanto):
 
 ### 2. Isolamento entre empresas
 - O `conta_id` vem **sempre do token** assinado pelo servidor, nunca do corpo da requisição.
-- Toda consulta de cortes/perfis/aparelhos filtra `WHERE conta_id = ?`.
+- Toda consulta de cortes/perfis/aparelhos filtra `WHERE conta_id = ?` (perfil de outra conta → 404).
 - Os IDs de corte são UUIDs gerados no app. No `POST /v1/sync` o servidor confere: se já existe um
   corte com aquele id **de outra conta**, a mudança é recusada (não sobrescreve dado alheio).
-- Rotas de admin exigem `super_admin = 1` no banco (não só no token).
+- Rotas de admin exigem `super_admin = 1` no banco (não só no token) **e**, em cada ação, a senha do
+  super admin conferida contra o hash do banco (senha errada não muda nada; 5 erros em 15 min → 429).
 
 ### 3. Senhas
 - `scrypt` (N=2^15, r=8, p=1, salt aleatório de 16 bytes, saída de 32 bytes), formato versionado
@@ -80,7 +87,9 @@ Riscos que continuam (conhecidos e aceitos por enquanto):
 - Senhas limitadas a 1024 caracteres (evita gastar CPU de propósito).
 - Login com limite de tentativas por IP (20/15 min) e por usuário (20/15 min, mesmo vindo de IPs
   diferentes) e mensagem genérica ("usuário ou senha incorretos"). Gerar cobrança: 10 por conta/hora.
-- No app, o hash local (para entrar offline) também é scrypt; trocar a senha revoga as outras sessões.
+- A senha é da **conta** (perfis não têm senha). Ela é exigida toda vez que a conta é aberta no app; online
+  é conferida na nuvem, offline contra o hash local (scrypt), e offline só abre conta que já foi aberta neste
+  computador com licença local válida. Trocar a senha revoga as outras sessões da conta.
 
 ### 4. Tokens
 - **Access token**: 15 minutos, HMAC-SHA256 com segredo de 32 bytes (`SEGREDO_TOKENS`), contém
@@ -89,10 +98,11 @@ Riscos que continuam (conhecidos e aceitos por enquanto):
   a cada uso. Se um refresh antigo for reapresentado (sinal de roubo), a família inteira é revogada.
 - `POST /v1/sair` revoga o refresh; trocar senha revoga as demais sessões; remover aparelho revoga as
   sessões daquele aparelho.
-- No computador, os tokens ficam cifrados com `safeStorage` do Electron (DPAPI no Windows / Keychain
-  no macOS). "Manter conectado" = guardar o refresh token cifrado. Se o sistema não oferecer
-  cofre (Linux sem chaveiro), o refresh fica em texto no arquivo do perfil, protegido só pelas
-  permissões do usuário do sistema. O access token fica só na memória.
+- No computador, o refresh token fica cifrado com `safeStorage` do Electron (DPAPI no Windows / Keychain
+  no macOS). Ele serve **só para sincronizar** depois de uma abertura offline (feita com a senha); **não existe
+  "manter conectado"** e nenhuma função abre a conta sem senha. Se o sistema não oferecer cofre (Linux sem
+  chaveiro), o refresh fica em texto no arquivo da conta, protegido só pelas permissões do usuário do sistema.
+  O access token fica só na memória.
 
 ### 5. Backup local
 - O arquivo `Documentos/ControleCortes/<usuario>/backup-controle-cortes.json` contém **só cortes**
@@ -106,7 +116,7 @@ Riscos que continuam (conhecidos e aceitos por enquanto):
 - Header `asaas-access-token` comparado em tempo constante com `ASAAS_WEBHOOK_TOKEN`. Sem a variável
   definida, o webhook fica **desligado** (responde erro), nunca "aberto".
 - Idempotência: cada `payment.id` (ou id do evento) é gravado; reenvio do mesmo evento não soma
-  outro mês.
+  outro mês. A simulação do modo teste passa pela **mesma função** (e também é idempotente).
 - Só eventos `PAYMENT_RECEIVED`/`PAYMENT_CONFIRMED` de cobranças **criadas por nós** (ligadas a uma
   conta) contam; o valor recebido deve bater com o cobrado.
 

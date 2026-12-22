@@ -15,6 +15,11 @@
     const seg = h('div', { class: 'seg', attrs: { role: 'group', 'aria-label': 'Filtrar por situação' } }, filtros);
     const bLimpar = h('button', { class: 'btn btn-fantasma', type: 'button' }, icone('x', 16), h('span', { text: 'Limpar' }));
     const info = h('p', { class: 'res-info' });
+    const ORDEM = { todos: 'pelo último movimento', estoque: 'pela data de entrada', saiu: 'pela data de saída' };
+    const ordemTxt = h('span');
+    const ordem = h('span', { class: 'ordem-rotulo', title: 'A lista vem sempre do registro mais recente para o mais antigo.' }, icone('ordenar', 15), h('span', { text: 'Mais recentes primeiro' }), ordemTxt);
+    const mostrarOrdem = () => { ordemTxt.textContent = ' · ' + ORDEM[memoria.status]; ordemTxt.className = 'ordem-det'; };
+    mostrarOrdem();
     const corpo = h('div', { class: 'tabela-corpo' }, carregando());
 
     limpar(alvo).append(
@@ -24,7 +29,7 @@
           h('div', { class: 'campo' }, h('span', { class: 'rotulo', text: 'Situação' }), seg),
           h('div', { class: 'busca-limpar' }, bLimpar))),
       h('section', { class: 'cartao tabela-cartao' },
-        h('div', { class: 'cartao-topo cartao-topo-fino' }, info),
+        h('div', { class: 'cartao-topo cartao-topo-fino' }, info, ordem),
         h('div', { class: 'tabela tab-pesquisa' },
           h('div', { class: 'tabela-cab' }, ['Situação', 'Cliente', 'Referência', 'Entrada', 'Dias', 'Peças', 'Valor total', ''].map((t) => h('span', { text: t }))),
           corpo)));
@@ -39,7 +44,7 @@
       const meu = ++seq;
       let l;
       try { l = await cc().cortes.pesquisar({ cliente: inCli.value.trim(), referencia: inRef.value.trim(), status: memoria.status, limite: LIMITE }); }
-      catch (err) { if (meu === seq) limpar(corpo).appendChild(estadoVazio({ icone: 'alerta', titulo: 'Erro na pesquisa', texto: err.message })); return; }
+      catch (err) { if (UI.app.tratarErro(err, true)) return; if (meu === seq) limpar(corpo).appendChild(estadoVazio({ icone: 'alerta', titulo: 'Erro na pesquisa', texto: err.message })); return; }
       if (meu !== seq) return;
       const est = l.filter((c) => !c.data_saida).length;
       info.textContent = l.length
@@ -69,7 +74,7 @@
     inCli.addEventListener('input', buscarDepois);
     inRef.addEventListener('input', buscarDepois);
     filtros.forEach((b) => b.addEventListener('click', () => {
-      memoria.status = b.dataset.v; filtros.forEach((x) => x.classList.toggle('ativo', x === b)); buscar();
+      memoria.status = b.dataset.v; filtros.forEach((x) => x.classList.toggle('ativo', x === b)); mostrarOrdem(); buscar();
     }));
     bLimpar.addEventListener('click', () => { inCli.value = ''; inRef.value = ''; buscar(); inCli.focus(); });
     buscar();

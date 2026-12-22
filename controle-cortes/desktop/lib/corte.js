@@ -19,6 +19,12 @@ function hojeLocal(agora = new Date()) {
   return d.toISOString().slice(0, 10);
 }
 
+const formatoBrasil = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' });
+/** 'YYYY-MM-DD' de hoje em Brasília (mesmo critério da nuvem para vencimento). */
+const hojeBrasil = (agora = new Date()) => formatoBrasil.format(agora);
+/** Dias de `de` até `ate` ('YYYY-MM-DD'); negativo se já passou. */
+const diasEntre = (de, ate) => Math.round((Date.parse(ate + 'T00:00:00Z') - Date.parse(de + 'T00:00:00Z')) / 86400_000);
+
 function somarMeses(data, meses) {
   const [a, m, d] = data.split('-').map(Number);
   const alvo = new Date(Date.UTC(a, m - 1 + meses, 1));
@@ -67,4 +73,4 @@ const novoId = () => crypto.randomUUID();
 /** Cópia "pública" do corte para a tela, com o valor total calculado. */
 const paraTela = (c) => ({ ...c, valor_total_centavos: c.total_pecas * c.valor_peca_centavos });
 
-module.exports = { REGEX_UUID, RETENCAO_MESES, normalizar, dataValida, hojeLocal, somarMeses, texto, validarCampos, novoId, paraTela };
+module.exports = { REGEX_UUID, RETENCAO_MESES, normalizar, dataValida, hojeLocal, hojeBrasil, diasEntre, somarMeses, texto, validarCampos, novoId, paraTela };

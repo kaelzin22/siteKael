@@ -1,6 +1,6 @@
 'use strict';
 // Backup automático: a cada alteração (com espera de ~1s) grava
-// Documentos/ControleCortes/<usuario>/backup-controle-cortes.json.
+// Documentos/ControleCortes/<usuario da conta>/backup-controle-cortes.json.
 // Também lê/valida um arquivo de backup para restaurar. Não depende do Electron.
 
 const fs = require('node:fs');
@@ -19,7 +19,7 @@ function montarConteudo(usuario, cortes, agora = new Date()) {
     id: c.id, cliente: c.cliente, referencia: c.referencia, total_pecas: c.total_pecas,
     valor_peca_centavos: c.valor_peca_centavos, data_entrada: c.data_entrada, data_saida: c.data_saida ?? null,
     observacao: c.observacao || '', entrada_por: c.entrada_por || '', saida_por: c.saida_por || '',
-    criado_em: c.criado_em, alterado_em: c.alterado_em,
+    alterado_por: c.alterado_por || '', criado_em: c.criado_em, alterado_em: c.alterado_em,
   }));
   return JSON.stringify({ app: 'controle-cortes', versao: VERSAO_BACKUP, usuario, gerado_em: agora.toISOString(), cortes: limpos }, null, 1);
 }
@@ -96,8 +96,10 @@ function lerArquivoBackup(caminho, agora = new Date()) {
       const criado = isoOk(c.criado_em) && Date.parse(c.criado_em) <= limiteFuturo ? new Date(c.criado_em).toISOString() : alterado;
       cortes.push({
         id, ...campos,
-        entrada_por: texto(c.entrada_por, 'entrada por', 80, false),
-        saida_por: campos.data_saida ? texto(c.saida_por, 'saída por', 80, false) : '',
+        // Nome do perfil (até 40 caracteres na v3; backups antigos com nome maior são cortados, não recusados).
+        entrada_por: texto(c.entrada_por, 'entrada por', 200, false).slice(0, 40),
+        saida_por: campos.data_saida ? texto(c.saida_por, 'saída por', 200, false).slice(0, 40) : '',
+        alterado_por: texto(c.alterado_por, 'alterado por', 200, false).slice(0, 40),
         criado_em: criado, alterado_em: alterado, excluido: 0, rev: null,
       });
       vistos.add(id);

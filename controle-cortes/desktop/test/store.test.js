@@ -10,16 +10,16 @@ const { pastaTemp, cofreFalso } = require('./ajuda');
 
 const base = { cliente: 'Ateliê São João', referencia: 'REF-10', total_pecas: 100, valor_peca_centavos: 150, data_entrada: '2026-12-01', observacao: '' };
 
-test('perfis no disco, senha local e refresh cifrado', () => {
+test('contas no disco (uma pasta por conta), senha local e refresh cifrado', () => {
   const pasta = pastaTemp();
   const store = criarStore({ pastaBase: pasta, cofre: cofreFalso });
-  assert.deepEqual(store.listarPerfis(), []);
+  assert.deepEqual(store.listarContas(), []);
   const p = store.criar('Maria.Silva');
-  p.dados.perfil.nome = 'Maria';
+  p.dados.conta.nome = 'Lavanderia Boa Esperança';
   p.definirSenha('segredo123');
   p.guardarRefresh('a'.repeat(64));
   p.salvar();
-  const arquivo = path.join(pasta, 'perfis', 'maria.silva', 'dados.json');
+  const arquivo = path.join(pasta, 'contas', 'maria.silva', 'dados.json');
   assert.ok(fs.existsSync(arquivo));
   const bruto = fs.readFileSync(arquivo, 'utf8');
   assert.ok(!bruto.includes('a'.repeat(64)), 'refresh token não pode ficar em texto puro');
@@ -30,10 +30,11 @@ test('perfis no disco, senha local e refresh cifrado', () => {
   assert.ok(p2.conferirSenha('segredo123'));
   assert.ok(!p2.conferirSenha('outra'));
   assert.equal(p2.lerRefresh(), 'a'.repeat(64));
-  assert.deepEqual(store.listarPerfis(), [{ usuario: 'Maria.Silva', nome: 'Maria', manterConectado: false }]);
+  assert.deepEqual(store.listarContas(), [{ usuario: 'Maria.Silva', nome: 'Lavanderia Boa Esperança' }]);
+  assert.ok(!('manterConectado' in p2.dados), 'v3 não tem "manter conectado"');
   assert.throws(() => store.abrir('../etc'), /Usuário inválido/);
   store.remover('maria.silva');
-  assert.deepEqual(store.listarPerfis(), []);
+  assert.deepEqual(store.listarContas(), []);
 });
 
 test('sem safeStorage o refresh fica marcado como não cifrado', () => {
@@ -49,6 +50,7 @@ test('cortes: criar, editar, baixa, desfazer, excluir, pesquisa e resumo', () =>
   const p = store.criar('ana');
   const c1 = p.criar(base, 'Ana');
   assert.equal(c1.entrada_por, 'Ana');
+  assert.equal(c1.alterado_por, 'Ana');
   assert.equal(c1.valor_total_centavos, 15000);
   assert.equal(p.dados.outbox.length, 1);
   const c2 = p.criar({ ...base, cliente: 'Loja Bela', referencia: 'X-2', total_pecas: 50, data_entrada: '2026-12-05' }, 'Ana');
@@ -61,14 +63,17 @@ test('cortes: criar, editar, baixa, desfazer, excluir, pesquisa e resumo', () =>
   assert.equal(p.pesquisar({ cliente: 'ATELIE', referencia: 'ref-1' }).length, 1);
   assert.equal(p.pesquisar({}).length, 2);
 
-  const editado = p.editar(c1.id, { total_pecas: 120, data_saida: '2026-12-31' }, 'Ana');
+  const editado = p.editar(c1.id, { total_pecas: 120, data_saida: '2026-12-31', entrada_por: 'Hacker' }, 'Kátia');
   assert.equal(editado.total_pecas, 120);
+  assert.equal(editado.entrada_por, 'Ana', 'quem lançou não muda ao editar');
+  assert.equal(editado.alterado_por, 'Kátia');
   assert.equal(editado.data_saida, null, 'editar não dá baixa');
   assert.ok(editado.alterado_em > c1.alterado_em);
 
   assert.throws(() => p.darBaixa(c2.id, '2026-12-01', 'Bia'), { codigo: 'DADOS_INVALIDOS' });
   const baixado = p.darBaixa(c2.id, '2026-12-10', 'Bia');
   assert.equal(baixado.saida_por, 'Bia');
+  assert.equal(baixado.alterado_por, 'Bia');
   assert.equal(p.pesquisar({ status: 'saiu' }).length, 1);
   assert.equal(p.pesquisar({ status: 'estoque' }).length, 1);
 
@@ -83,7 +88,9 @@ test('cortes: criar, editar, baixa, desfazer, excluir, pesquisa e resumo', () =>
   const mov = p.ultimosMovimentos({ limite: 10 });
   assert.deepEqual(mov.map((m) => [m.tipo, m.data]), [['saida', '2026-12-10'], ['entrada', '2026-12-05'], ['entrada', '2026-12-01']]);
 
-  p.desfazerBaixa(c2.id);
+  const desfeito = p.desfazerBaixa(c2.id, 'Moacir');
+  assert.equal(desfeito.saida_por, '');
+  assert.equal(desfeito.alterado_por, 'Moacir');
   assert.equal(p.resumo().cortes, 2);
   p.excluir(c2.id);
   assert.equal(p.pesquisar({}).length, 1);
@@ -141,4 +148,35 @@ test('retenção local de 12 meses', () => {
   assert.equal(p.aplicarRetencao(), 1);
   assert.equal(p.pesquisar({}).length, 2);
   assert.ok(!p.dados.outbox.includes(velho.id));
+});
+
+test('pesquisa ordenada do mais recente para o mais antigo (saiu, estoque, todos)', () => {
+  let t = Date.parse('2026-12-01T10:00:00Z');
+  const store = criarStore({ pastaBase: pastaTemp(), cofre: cofreFalso, relogio: () => new Date((t += 60_000)) });
+  const p = store.criar('ordem');
+  const novo = (ref, entrada) => p.criar({ ...base, referencia: ref, data_entrada: entrada }, 'Ana');
+  // Estoque (criados fora de ordem de data; E2 e E3 no mesmo dia → desempata pelo criado_em)
+  const e1 = novo('E1', '2026-11-10');
+  const e3 = novo('E3', '2026-11-20');
+  const e2 = novo('E2', '2026-11-20');
+  const e0 = novo('E0', '2026-10-01');
+  // Saídas (baixas dadas fora de ordem; S2 e S3 saíram no mesmo dia → a baixa mais recente primeiro)
+  const s1 = novo('S1', '2026-09-01');
+  const s2 = novo('S2', '2026-09-05');
+  const s3 = novo('S3', '2026-08-01');
+  const s4 = novo('S4', '2026-11-25');
+  p.darBaixa(s3.id, '2026-11-15', 'Bia');
+  p.darBaixa(s1.id, '2026-10-01', 'Bia');
+  p.darBaixa(s2.id, '2026-11-15', 'Bia');
+  p.darBaixa(s4.id, '2026-11-26', 'Bia');
+  const refs = (status) => p.pesquisar({ status }).map((c) => c.referencia);
+  assert.deepEqual(refs('saiu'), ['S4', 'S2', 'S3', 'S1']);
+  assert.deepEqual(refs('estoque'), ['E2', 'E3', 'E1', 'E0']);
+  // todos: último movimento = max(data_saida, data_entrada); empate → alterado_em mais recente
+  // S4 (26/11), E2/E3 (20/11; E2 criado depois), S2/S3 (15/11; S2 baixado depois), E1 (10/11), S1 (01/10), E0 (01/10 criado antes da baixa de S1)
+  assert.deepEqual(refs('todos'), ['S4', 'E2', 'E3', 'S2', 'S3', 'E1', 'S1', 'E0']);
+  assert.deepEqual(refs(undefined), refs('todos'));
+  // a lista do estoque (aba Estoque) segue a mesma ordem
+  assert.deepEqual(p.listarEstoque().map((c) => c.referencia), ['E2', 'E3', 'E1', 'E0']);
+  assert.ok(e0 && e1 && e2 && e3);
 });

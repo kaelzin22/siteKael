@@ -1,27 +1,40 @@
 'use strict';
-// Núcleo do app desktop: implementa todas as funções de window.cc (ver ARQUITETURA.md) sem
+// Núcleo do app desktop (v3): implementa todas as funções de window.cc (ver ARQUITETURA.md) sem
 // depender do Electron. O main.js só injeta caminhos, safeStorage, diálogos e repassa via IPC.
+//
+// Modelo v3: a CONTA (usuario + senha) é aberta neste computador SEMPRE com senha; dentro dela há até
+// 3 PERFIS (só nome, sem senha). Todos os perfis veem os mesmos cortes; cada alteração grava o nome
+// do perfil escolhido. A licença assinada decide se o app pode ser usado; quando ela vence (app aberto
+// ou ao abrir), tudo trava e o app passa a consultar o pagamento a cada 5 s até liberar.
 
 const path = require('node:path');
 const { ErroApp } = require('./api');
 const { criarStore } = require('./store');
 const { criarBackup, lerArquivoBackup } = require('./backup');
 const { criarSincronizador } = require('./sync');
-const { hojeLocal } = require('./corte');
+const { hojeLocal, hojeBrasil, diasEntre, texto, REGEX_UUID } = require('./corte');
 const licencaLib = require('./licenca');
 
 const REGEX_USUARIO = /^[A-Za-z0-9._-]{3,40}$/;
+/** Maior espera aceita por setTimeout (acima disso o Node dispara na hora). */
+const MAX_TIMER_MS = 2 ** 31 - 1;
+const ACOES_ADMIN = new Set(['mais_um_mes', 'bloquear', 'desbloquear', 'definir_vencimento', 'observacao']);
 
-/** Sessão com a nuvem: access token em memória, refresh token guardado (cifrado) no perfil. */
-function criarSessao({ api, perfil, deviceId, aoAtualizar, accessToken = null }) {
+const temporizadorPadrao = {
+  setTimeout: (fn, ms) => { const t = setTimeout(fn, ms); t.unref?.(); return t; },
+  clearTimeout: (t) => clearTimeout(t),
+};
+
+/** Sessão com a nuvem: access token em memória, refresh token guardado (cifrado) na conta local. */
+function criarSessao({ api, conta, deviceId, aoAtualizar, accessToken = null }) {
   let access = accessToken;
   let renovando = null;
 
   function renovar() {
     if (renovando) return renovando;
     renovando = (async () => {
-      const refresh = perfil.lerRefresh();
-      if (!refresh) throw new ErroApp('Sua sessão expirou. Saia e entre de novo com a senha.', 'SESSAO_EXPIRADA');
+      const refresh = conta.lerRefresh();
+      if (!refresh) throw new ErroApp('Sua sessão expirou. Saia da conta e entre de novo com a senha.', 'SESSAO_EXPIRADA');
       try {
         const r = await api.chamar('POST', '/v1/renovar', { corpo: { refresh_token: refresh, device_id: deviceId } });
         access = r.access_token;
@@ -29,9 +42,9 @@ function criarSessao({ api, perfil, deviceId, aoAtualizar, accessToken = null })
         return r;
       } catch (e) {
         if (e.status === 401) {
-          perfil.guardarRefresh(null);
-          perfil.salvar();
-          throw new ErroApp('Sua sessão expirou. Saia e entre de novo com a senha.', 'SESSAO_EXPIRADA');
+          conta.guardarRefresh(null);
+          conta.salvar();
+          throw new ErroApp('Sua sessão expirou. Saia da conta e entre de novo com a senha.', 'SESSAO_EXPIRADA');
         }
         throw e;
       }
@@ -64,14 +77,20 @@ function criarSessao({ api, perfil, deviceId, aoAtualizar, accessToken = null })
  * @param {string} op.deviceNome
  * @param {{salvar(sugestao): Promise<string|null>, abrir(): Promise<string|null>, abrirPasta(pasta): Promise<void>}} op.dialogos
  * @param {(evento: string, dados: object) => void} op.emitir
+ * @param {() => Date} [op.relogio]                 injetável nos testes
+ * @param {{setTimeout, clearTimeout}} [op.temporizador]  injetável nos testes (relógio falso)
+ * @param {number} [op.intervaloPagamentoMs]        consulta do pagamento enquanto precisa pagar (5 s)
  */
 function criarNucleo({
   pastaDados, pastaDocumentos, cofre = null, api, chavePublicaPem, deviceId, deviceNome = 'Computador',
   dialogos = {}, emitir = () => {}, relogio = () => new Date(), intervaloSyncMs = 30_000, esperaBackupMs = 1000,
-  verificarLicenca = licencaLib.verificarLicenca,
+  intervaloPagamentoMs = 5000, temporizador = temporizadorPadrao, verificarLicenca = licencaLib.verificarLicenca,
 }) {
   const store = criarStore({ pastaBase: pastaDados, cofre, relogio });
-  /** Perfil logado: {perfil, sessao, sync, backup, offline} */
+  /**
+   * Conta aberta: {conta (ContaLocal), sessao, sync, backup, offline, perfilAtual, timerVencimento,
+   * timerPagamento, consultandoPagamento, precisaPagarAnterior}
+   */
   let ativo = null;
 
   // ---------- utilidades ----------
@@ -79,36 +98,34 @@ function criarNucleo({
     if (typeof u !== 'string' || !REGEX_USUARIO.test(u.trim())) throw new ErroApp('Usuário inválido.', 'DADOS_INVALIDOS');
     return u.trim();
   };
+  const validarSenhaInformada = (s) => {
+    if (typeof s !== 'string' || !s) throw new ErroApp('Informe a senha.', 'DADOS_INVALIDOS');
+    if (s.length > 1024) throw new ErroApp('Senha longa demais.', 'DADOS_INVALIDOS');
+    return s;
+  };
+  const validarId = (id, oque) => {
+    if (typeof id !== 'string' || !REGEX_UUID.test(id)) throw new ErroApp(`${oque} inválido.`, 'DADOS_INVALIDOS');
+    return id.toLowerCase();
+  };
+  const nomePerfilValido = (nome) => texto(nome, 'o nome do perfil', 40, true);
   const mesmoUsuario = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
-  /** Usa a instância já aberta quando é o perfil logado (evita duas cópias do mesmo arquivo). */
-  const abrirPerfil = (usuario) => (ativo && mesmoUsuario(ativo.perfil.usuario, usuario) ? ativo.perfil : store.abrir(usuario));
+  /** Usa a instância já aberta quando é a conta aberta (evita duas cópias do mesmo arquivo). */
+  const abrirLocal = (usuario) => (ativo && mesmoUsuario(ativo.conta.usuario, usuario) ? ativo.conta : store.abrir(usuario));
 
-  function situacaoLicenca(perfil) {
-    const d = perfil.dados;
-    if (!chavePublicaPem || !d.licenca) return { valida: false, motivo: chavePublicaPem ? 'SEM_LICENCA' : 'SEM_CHAVE' };
+  // ---------- licença ----------
+  /** Verifica a licença guardada. Só ela decide se precisa pagar (nunca status/super_admin em JSON). */
+  function situacaoLicenca(conta) {
+    const d = conta.dados;
+    if (!chavePublicaPem || !d.licenca) return { valida: false, motivo: chavePublicaPem ? 'SEM_LICENCA' : 'SEM_CHAVE', validoAte: null };
     const r = verificarLicenca(d.licenca, chavePublicaPem, { agora: relogio(), maiorHorarioVisto: d.maiorHorarioVisto, deviceId });
     let valida = r.valida;
-    if (valida && (r.payload.conta_id !== d.conta.id || (r.payload.perfil_id && r.payload.perfil_id !== d.perfil.id))) valida = false;
+    if (valida && r.payload.conta_id !== d.conta.id) valida = false;
     // Guarda o maior horário visto (detecta relógio atrasado de propósito); grava no máximo 1x por minuto.
     if (Number.isFinite(r.maiorHorarioVisto) && r.maiorHorarioVisto > (d.maiorHorarioVisto || 0) + 60_000) {
       d.maiorHorarioVisto = r.maiorHorarioVisto;
-      try { perfil.salvar(); } catch { /* tenta de novo depois */ }
+      try { conta.salvar(); } catch { /* tenta de novo depois */ }
     }
-    return { valida, motivo: valida ? null : r.motivo || 'OUTRA_CONTA' };
-  }
-
-  function estadoLogin(perfil, offline) {
-    const d = perfil.dados;
-    const lic = situacaoLicenca(perfil);
-    return {
-      perfil: { nome: d.perfil.nome, usuario: d.perfil.usuario, dono: !!d.perfil.dono, super_admin: !!d.perfil.super_admin },
-      conta: { status: d.conta.status, pago_ate: d.conta.pago_ate },
-      licencaValida: lic.valida,
-      // Só a licença ASSINADA decide. Não usar d.perfil.super_admin aqui: o arquivo local é editável
-      // e um servidor falso (CC_NUVEM_URL) poderia responder super_admin: true. O admin recebe licença de 30 dias.
-      precisaPagar: !lic.valida,
-      offline: !!offline,
-    };
+    return { valida, motivo: valida ? null : r.motivo || 'OUTRA_CONTA', validoAte: valida ? Date.parse(r.payload.valido_ate) : null };
   }
 
   /** Data de emissão (ms) de uma licença com assinatura válida; null se inválida. */
@@ -127,16 +144,64 @@ function criarNucleo({
     return tAtual == null || tNova > tAtual;
   }
 
-  /** Atualiza o perfil local com a resposta da nuvem (Sessão ou /v1/eu). */
-  function aplicarRespostaNuvem(perfil, r) {
-    const d = perfil.dados;
+  function contaParaTela(conta, licencaValida) {
+    const c = conta.dados.conta;
+    const hoje = hojeBrasil(relogio());
+    const superAdmin = !!c.super_admin;
+    let status = superAdmin ? 'ativa' : c.status;
+    if (status === 'ativa' && !licencaValida && !superAdmin) status = 'atrasada';
+    return {
+      nome: c.nome,
+      usuario: c.usuario,
+      status,
+      pago_ate: superAdmin ? null : c.pago_ate || null,
+      // Contado aqui (Brasília) para o contador continuar certo sem internet.
+      dias_restantes: superAdmin || !c.pago_ate ? null : Math.max(0, diasEntre(hoje, c.pago_ate)),
+      super_admin: superAdmin,
+    };
+  }
+
+  /** EstadoLogin v3. */
+  function estadoDe(conta, a = ativo && ativo.conta === conta ? ativo : null) {
+    const lic = situacaoLicenca(conta);
+    return {
+      conta: contaParaTela(conta, lic.valida),
+      perfis: conta.dados.perfis.map((p) => ({ id: p.id, nome: p.nome })),
+      perfilAtual: a && a.perfilAtual ? { ...a.perfilAtual } : null,
+      ultimoPerfilId: conta.dados.ultimoPerfilId || null,
+      licencaValida: lic.valida,
+      // Só a licença ASSINADA decide. Não usar super_admin/status aqui: o arquivo local é editável
+      // e um servidor falso (CC_NUVEM_URL) poderia responder super_admin: true.
+      precisaPagar: !lic.valida,
+      offline: !!(a && a.offline),
+    };
+  }
+  const precisaPagar = (a) => !situacaoLicenca(a.conta).valida;
+
+  /** Atualiza a conta local com a resposta da nuvem (Sessão ou /v1/eu). */
+  function aplicarRespostaNuvem(conta, r) {
+    const d = conta.dados;
     if (r.conta && d.conta.id && r.conta.id !== d.conta.id) {
       // Mesmo usuário, outra conta (conta recriada na nuvem): descarta a cópia local antiga.
-      d.cortes = {}; d.outbox = []; d.ultimo_rev = 0; d.ultimaSync = null;
+      d.cortes = {}; d.outbox = []; d.ultimo_rev = 0; d.ultimaSync = null; d.perfis = []; d.ultimoPerfilId = null;
     }
-    // O usuário (nome da pasta local) nunca muda depois de criado.
-    if (r.perfil) Object.assign(d.perfil, { id: r.perfil.id, nome: r.perfil.nome, usuario: mesmoUsuario(r.perfil.usuario, d.perfil.usuario) ? r.perfil.usuario : d.perfil.usuario, dono: !!r.perfil.dono, super_admin: !!r.perfil.super_admin });
-    if (r.conta) d.conta = { id: r.conta.id, status: r.conta.status, pago_ate: r.conta.pago_ate || null };
+    if (r.conta) {
+      d.conta = {
+        id: String(r.conta.id),
+        nome: typeof r.conta.nome === 'string' ? r.conta.nome.slice(0, 80) : d.conta.nome,
+        // O usuário (nome da pasta local) nunca muda depois de criado.
+        usuario: mesmoUsuario(r.conta.usuario, d.conta.usuario) ? r.conta.usuario : d.conta.usuario,
+        status: typeof r.conta.status === 'string' ? r.conta.status : 'pendente',
+        pago_ate: typeof r.conta.pago_ate === 'string' ? r.conta.pago_ate : null,
+        super_admin: !!r.conta.super_admin, // só para mostrar a aba Clientes; a nuvem confere sempre
+      };
+    }
+    if (Array.isArray(r.perfis)) {
+      d.perfis = r.perfis
+        .filter((p) => p && typeof p.id === 'string' && REGEX_UUID.test(p.id) && typeof p.nome === 'string')
+        .slice(0, 10)
+        .map((p) => ({ id: p.id.toLowerCase(), nome: p.nome.slice(0, 40) }));
+    }
     if (typeof r.licenca === 'string' && licencaMaisNova(r.licenca, d.licenca)) {
       d.licenca = r.licenca;
       // Licença nova acabou de vir da nuvem: realinha o "maior horário visto" com o relógio atual
@@ -146,70 +211,155 @@ function criarNucleo({
       // servidor falso poderia reapresentar uma licença antiga (verdadeira) e zerar a proteção do relógio.
       d.maiorHorarioVisto = null;
     }
-    if (typeof r.refresh_token === 'string') perfil.guardarRefresh(r.refresh_token);
-    perfil.salvar();
+    if (typeof r.refresh_token === 'string') conta.guardarRefresh(r.refresh_token);
+    conta.salvar();
+    if (ativo && ativo.conta === conta) {
+      ajustarPerfilAtual(ativo);
+      reavaliar(ativo);
+    }
   }
 
-  function eventoSync() {
-    if (!ativo) return;
-    const st = ativo.sync.estado();
-    const lic = estadoLogin(ativo.perfil, ativo.offline);
-    if (st.online) ativo.offline = false;
-    emitir('sync', { ...st, licencaValida: lic.licencaValida, precisaPagar: lic.precisaPagar });
+  /** O perfil escolhido foi renomeado ou excluído (talvez em outro computador)? */
+  function ajustarPerfilAtual(a) {
+    if (!a.perfilAtual) return;
+    const p = a.conta.dados.perfis.find((x) => x.id === a.perfilAtual.id);
+    a.perfilAtual = p ? { id: p.id, nome: p.nome } : null;
   }
 
-  async function atualizarDaNuvem() {
-    if (!ativo) return;
-    const r = await ativo.sessao.chamar('GET', '/v1/eu');
-    aplicarRespostaNuvem(ativo.perfil, r);
+  // ---------- eventos, vencimento na hora e liberação na hora ----------
+  function eventoSync(a = ativo) {
+    if (!a || ativo !== a) return;
+    const st = a.sync.estado();
+    if (st.online) a.offline = false;
+    const lic = situacaoLicenca(a.conta);
+    a.precisaPagarAnterior = !lic.valida;
+    emitir('sync', { ...st, licencaValida: lic.valida, precisaPagar: !lic.valida, perfilAtual: a.perfilAtual ? { ...a.perfilAtual } : null });
   }
 
-  function ativar(perfil, { accessToken = null, offline = false } = {}) {
+  /**
+   * Confere a licença e ajusta tudo: agenda o timer do vencimento, liga/desliga a consulta do
+   * pagamento e avisa a tela (evento `sync`) quando "precisa pagar" muda. Retorna true se avisou.
+   */
+  function reavaliar(a) {
+    if (!a || ativo !== a) return false;
+    const lic = situacaoLicenca(a.conta);
+    agendarVencimento(a, lic);
+    if (!lic.valida) iniciarConsultaPagamento(a);
+    else pararConsultaPagamento(a);
+    if (a.precisaPagarAnterior !== !lic.valida) {
+      const liberou = a.precisaPagarAnterior === true && lic.valida;
+      eventoSync(a);
+      if (liberou) a.sync.agendar(); // pagou: sincroniza logo (sobe o que ficou na fila, baixa novidades)
+      return true;
+    }
+    return false;
+  }
+
+  /** Timer para o instante exato em que a licença vence (re-agenda em etapas se passar de ~24,8 dias). */
+  function agendarVencimento(a, lic = situacaoLicenca(a.conta)) {
+    if (a.timerVencimento) { temporizador.clearTimeout(a.timerVencimento); a.timerVencimento = null; }
+    if (!lic.valida || !Number.isFinite(lic.validoAte)) return;
+    const espera = Math.min(Math.max(lic.validoAte - relogio().getTime(), 0), MAX_TIMER_MS);
+    a.timerVencimento = temporizador.setTimeout(() => {
+      a.timerVencimento = null;
+      reavaliar(a); // se venceu: trava e avisa; se ainda não (espera longa), agenda o resto
+    }, espera);
+  }
+
+  function iniciarConsultaPagamento(a) {
+    if (a.timerPagamento || a.consultandoPagamento || ativo !== a) return;
+    a.timerPagamento = temporizador.setTimeout(() => { a.timerPagamento = null; consultarPagamento(a); }, intervaloPagamentoMs);
+  }
+  function pararConsultaPagamento(a) {
+    if (a.timerPagamento) { temporizador.clearTimeout(a.timerPagamento); a.timerPagamento = null; }
+  }
+
+  /** Enquanto precisa pagar: pergunta à nuvem se o pagamento caiu; se sim, busca a licença nova. */
+  async function consultarPagamento(a) {
+    if (ativo !== a || !precisaPagar(a)) return;
+    a.consultandoPagamento = true;
+    try {
+      const p = await a.sessao.chamar('GET', '/v1/pagamento');
+      if (p && p.licenca_ativa) await atualizarDaNuvem(a);
+    } catch (e) {
+      if (e && e.codigo === 'SEM_INTERNET') a.offline = true;
+    } finally {
+      a.consultandoPagamento = false;
+      if (ativo === a && precisaPagar(a)) iniciarConsultaPagamento(a);
+    }
+  }
+
+  async function atualizarDaNuvem(a = ativo) {
+    if (!a) return;
+    const r = await a.sessao.chamar('GET', '/v1/eu');
+    if (ativo === a) a.offline = false;
+    aplicarRespostaNuvem(a.conta, r);
+  }
+
+  // ---------- abrir / fechar a conta ----------
+  function ativar(conta, { accessToken = null, offline = false } = {}) {
     if (ativo) desativar();
-    const sessao = criarSessao({ api, perfil, deviceId, accessToken, aoAtualizar: (r) => aplicarRespostaNuvem(perfil, r) });
-    const atual = { perfil, sessao, offline, sync: null, backup: null };
-    atual.backup = criarBackup({
-      pastaDocumentos, usuario: perfil.usuario, debounceMs: esperaBackupMs,
-      obterCortes: () => perfil.todosVivos(),
+    const sessao = criarSessao({ api, conta, deviceId, accessToken, aoAtualizar: (r) => aplicarRespostaNuvem(conta, r) });
+    const a = {
+      conta, sessao, offline, sync: null, backup: null, perfilAtual: null,
+      timerVencimento: null, timerPagamento: null, consultandoPagamento: false, precisaPagarAnterior: undefined,
+    };
+    a.backup = criarBackup({
+      pastaDocumentos, usuario: conta.usuario, debounceMs: esperaBackupMs,
+      obterCortes: () => conta.todosVivos(),
       aoErro: (e) => console.error('Falha ao gravar backup:', e.message),
     });
-    atual.sync = criarSincronizador({
+    a.sync = criarSincronizador({
       chamar: sessao.chamar,
-      perfil,
+      conta,
       intervaloMs: intervaloSyncMs,
       relogio,
-      aoMudar: () => eventoSync(),
-      // Enquanto precisa pagar, pergunta à nuvem se o pagamento já caiu (licença nova).
-      antesDeSincronizar: async () => { if (estadoLogin(perfil).precisaPagar) await atualizarDaNuvem(); },
-      aoAssinaturaInativa: () => atualizarDaNuvem(),
+      aoMudar: () => {
+        const st = a.sync.estado();
+        if (!st.sincronizando && st.recebidos > 0) a.backup.agendar(); // o que veio de outro computador entra no backup
+        if (!reavaliar(a)) eventoSync(a);
+      },
+      // A cada rodada: licença/perfis atualizados (pagou em outro PC, renomearam um perfil...).
+      antesDeSincronizar: () => atualizarDaNuvem(a),
+      aoAssinaturaInativa: () => atualizarDaNuvem(a),
     });
-    ativo = atual;
-    perfil.aplicarRetencao();
-    atual.backup.agendar();
-    atual.sync.iniciar().then(() => {
-      // Os cortes baixados também entram no backup.
-      if (ativo === atual) atual.backup.agendar();
+    ativo = a;
+    a.precisaPagarAnterior = precisaPagar(a);
+    conta.aplicarRetencao();
+    a.backup.agendar();
+    reavaliar(a);
+    a.sync.iniciar().then(() => {
+      if (ativo === a) a.backup.agendar(); // os cortes baixados também entram no backup
     });
-    return estadoLogin(perfil, offline);
+    return estadoDe(conta, a);
   }
 
   function desativar() {
     if (!ativo) return;
     const a = ativo;
     ativo = null;
+    if (a.timerVencimento) temporizador.clearTimeout(a.timerVencimento);
+    pararConsultaPagamento(a);
     a.sync.parar();
     a.backup.parar();
   }
 
-  function exigirLogin() {
-    if (!ativo) throw new ErroApp('Entre com seu perfil primeiro.', 'NAO_AUTENTICADO');
+  function exigirConta() {
+    if (!ativo) throw new ErroApp('Abra uma conta primeiro.', 'NAO_AUTENTICADO');
     return ativo;
   }
   function exigirLicenca() {
-    const a = exigirLogin();
-    if (estadoLogin(a.perfil).precisaPagar) {
-      throw new ErroApp('Assinatura inativa. Regularize o pagamento para usar os cortes.', 'ASSINATURA_INATIVA');
+    const a = exigirConta();
+    if (precisaPagar(a)) {
+      reavaliar(a); // garante que a tela de pagamento apareça e a consulta do pagamento esteja ligada
+      throw new ErroApp('Assinatura vencida. Faça o pagamento para continuar usando.', 'ASSINATURA_INATIVA');
     }
+    return a;
+  }
+  /** Cortes/estoque: licença válida e um perfil escolhido. */
+  function exigirUso() {
+    const a = exigirLicenca();
+    if (!a.perfilAtual) throw new ErroApp('Escolha um perfil para continuar.', 'PERFIL_NAO_ESCOLHIDO');
     return a;
   }
   /** Depois de qualquer alteração: backup + sincronização. */
@@ -217,72 +367,54 @@ function criarNucleo({
     a.backup.agendar();
     a.sync.agendar();
   }
-  const online = (metodo, rota, corpo) => exigirLogin().sessao.chamar(metodo, rota, corpo);
+  const online = (metodo, rota, corpo) => exigirConta().sessao.chamar(metodo, rota, corpo);
 
-  // ---------- tela inicial ----------
+  // ---------- antes de abrir a conta ----------
   async function registrar({ nome, usuario, senha } = {}) {
     usuario = validarUsuario(usuario);
+    validarSenhaInformada(senha);
     const r = await api.chamar('POST', '/v1/registrar', { corpo: { nome, usuario, senha, device_id: deviceId, device_nome: deviceNome } });
-    const perfil = abrirPerfil(r.perfil.usuario) || store.criar(r.perfil.usuario);
-    aplicarRespostaNuvem(perfil, r);
-    perfil.definirSenha(senha);
-    perfil.salvar();
-    return ativar(perfil, { accessToken: r.access_token });
+    if (ativo) desativar();
+    const conta = store.abrir(r.conta.usuario) || store.criar(r.conta.usuario);
+    aplicarRespostaNuvem(conta, r);
+    conta.definirSenha(senha);
+    conta.salvar();
+    return ativar(conta, { accessToken: r.access_token });
   }
 
-  async function entrar({ usuario, senha, manterConectado } = {}) {
+  /** Abre a conta. SEMPRE com senha (não existe "manter conectado"). */
+  async function entrar({ usuario, senha } = {}) {
     usuario = validarUsuario(usuario);
-    if (typeof senha !== 'string' || !senha) throw new ErroApp('Informe a senha.', 'DADOS_INVALIDOS');
+    validarSenhaInformada(senha);
     let r;
     try {
       r = await api.chamar('POST', '/v1/entrar', { corpo: { usuario, senha, device_id: deviceId, device_nome: deviceNome } });
     } catch (e) {
       if (e.codigo !== 'SEM_INTERNET') throw e;
-      // ---- sem internet: só perfis que já entraram neste computador, com senha local e licença válida
-      const perfil = abrirPerfil(usuario);
-      if (!perfil) throw new ErroApp('Sem internet. Para entrar pela primeira vez neste computador é preciso estar conectado.', 'SEM_INTERNET');
-      if (!perfil.conferirSenha(senha)) throw new ErroApp('Usuário ou senha incorretos.', 'SENHA_INCORRETA');
-      const est = estadoLogin(perfil, true);
-      if (est.precisaPagar) {
-        throw new ErroApp('Sem internet e a licença deste computador expirou. Conecte-se à internet para continuar.', 'SEM_INTERNET');
+      // ---- sem internet: só contas já abertas neste computador, com a senha local e licença válida
+      const conta = abrirLocal(usuario);
+      if (!conta) throw new ErroApp('Sem internet. Para abrir a conta pela primeira vez neste computador é preciso estar conectado.', 'SEM_INTERNET');
+      if (!conta.conferirSenha(senha)) throw new ErroApp('Usuário ou senha incorretos.', 'SENHA_INCORRETA');
+      if (!situacaoLicenca(conta).valida) {
+        throw new ErroApp('Sem internet e a licença deste computador venceu. Conecte-se à internet para continuar.', 'SEM_INTERNET');
       }
-      if (typeof manterConectado === 'boolean') perfil.dados.manterConectado = manterConectado;
-      perfil.salvar();
-      return ativar(perfil, { offline: true });
+      if (ativo) desativar();
+      return ativar(conta, { offline: true });
     }
-    const perfil = abrirPerfil(r.perfil.usuario) || store.criar(r.perfil.usuario);
-    aplicarRespostaNuvem(perfil, r);
-    if (!perfil.conferirSenha(senha)) perfil.definirSenha(senha);
-    if (typeof manterConectado === 'boolean') perfil.dados.manterConectado = manterConectado;
-    perfil.salvar();
-    return ativar(perfil, { accessToken: r.access_token });
+    if (ativo) desativar();
+    const conta = store.abrir(r.conta.usuario) || store.criar(r.conta.usuario);
+    aplicarRespostaNuvem(conta, r);
+    if (!conta.conferirSenha(senha)) conta.definirSenha(senha);
+    conta.salvar();
+    return ativar(conta, { accessToken: r.access_token });
   }
 
-  async function entrarAutomatico(usuario) {
+  /** Apaga os dados desta conta neste computador (pede a senha; o backup em Documentos fica). */
+  async function removerContaDoComputador({ usuario, senha } = {}) {
     usuario = validarUsuario(usuario);
-    const perfil = abrirPerfil(usuario);
-    if (!perfil || !perfil.dados.manterConectado) throw new ErroApp('Digite a senha para entrar.', 'PRECISA_SENHA');
-    if (ativo && ativo.perfil === perfil) return estadoLogin(perfil, ativo.offline);
-    if (!perfil.lerRefresh()) throw new ErroApp('Digite a senha para entrar.', 'PRECISA_SENHA');
-    const sessao = criarSessao({ api, perfil, deviceId, aoAtualizar: (r) => aplicarRespostaNuvem(perfil, r) });
-    try {
-      const r = await sessao.renovar();
-      return ativar(perfil, { accessToken: r.access_token });
-    } catch (e) {
-      if (e.codigo === 'SESSAO_EXPIRADA') throw new ErroApp('Sua sessão expirou. Digite a senha para entrar.', 'PRECISA_SENHA');
-      if (e.codigo !== 'SEM_INTERNET') throw e;
-      if (estadoLogin(perfil, true).precisaPagar) {
-        throw new ErroApp('Sem internet e a licença deste computador expirou. Conecte-se à internet para continuar.', 'SEM_INTERNET');
-      }
-      return ativar(perfil, { offline: true });
-    }
-  }
-
-  async function removerPerfilDoComputador({ usuario, senha } = {}) {
-    usuario = validarUsuario(usuario);
-    const perfil = abrirPerfil(usuario);
-    if (!perfil) throw new ErroApp('Perfil não encontrado neste computador.', 'NAO_ENCONTRADO');
-    let ok = perfil.conferirSenha(senha);
+    const conta = abrirLocal(usuario);
+    if (!conta) throw new ErroApp('Conta não encontrada neste computador.', 'NAO_ENCONTRADO');
+    let ok = conta.conferirSenha(senha);
     if (!ok && typeof senha === 'string' && senha) {
       // A senha pode ter sido trocada em outro computador: confere na nuvem.
       try {
@@ -294,106 +426,139 @@ function criarNucleo({
       }
     }
     if (!ok) throw new ErroApp('Senha incorreta.', 'SENHA_INCORRETA');
-    if (ativo && ativo.perfil === perfil) {
+    if (ativo && ativo.conta === conta) {
       await ativo.sync.agora().catch(() => {}); // tenta não perder alterações pendentes
       desativar();
     }
-    const refresh = perfil.lerRefresh();
+    const refresh = conta.lerRefresh();
     if (refresh) api.chamar('POST', '/v1/sair', { corpo: { refresh_token: refresh } }).catch(() => {});
-    store.remover(usuario);
+    store.remover(conta.usuario);
     return { ok: true };
   }
 
-  function definirManterConectado({ usuario, valor } = {}) {
-    usuario = validarUsuario(usuario);
-    const perfil = abrirPerfil(usuario);
-    if (!perfil) throw new ErroApp('Perfil não encontrado neste computador.', 'NAO_ENCONTRADO');
-    perfil.dados.manterConectado = !!valor;
-    perfil.salvar();
-    return { ok: true };
+  // ---------- conta aberta ----------
+  async function estadoLogin() {
+    const a = exigirConta();
+    try { await atualizarDaNuvem(a); } catch (e) { if (e.codigo === 'SEM_INTERNET') a.offline = true; }
+    return estadoDe(a.conta, a);
   }
 
-  // ---------- depois do login ----------
-  async function sair() {
+  async function sairDaConta() {
     desativar();
     return { ok: true };
   }
 
-  async function estadoLoginAtual() {
-    const a = exigirLogin();
-    try { await atualizarDaNuvem(); a.offline = false; } catch (e) { if (e.codigo === 'SEM_INTERNET') a.offline = true; }
-    return estadoLogin(a.perfil, a.offline);
-  }
-
-  const nomePerfil = (a) => a.perfil.dados.perfil.nome;
+  const nomeDoPerfil = (a) => a.perfilAtual.nome;
 
   const cortes = {
-    async criar(campos = {}) { const a = exigirLicenca(); const c = a.perfil.criar(campos, nomePerfil(a)); alterou(a); return c; },
-    async editar(id, campos = {}) { const a = exigirLicenca(); const c = a.perfil.editar(id, campos, nomePerfil(a)); alterou(a); return c; },
+    async criar(campos = {}) { const a = exigirUso(); const c = a.conta.criar(campos, nomeDoPerfil(a)); alterou(a); return c; },
+    async editar(id, campos = {}) { const a = exigirUso(); const c = a.conta.editar(id, campos, nomeDoPerfil(a)); alterou(a); return c; },
     async darBaixa(id, dataSaida) {
-      const a = exigirLicenca();
-      const c = a.perfil.darBaixa(id, dataSaida || hojeLocal(relogio()), nomePerfil(a));
+      const a = exigirUso();
+      const c = a.conta.darBaixa(id, dataSaida || hojeLocal(relogio()), nomeDoPerfil(a));
       alterou(a);
       return c;
     },
-    async desfazerBaixa(id) { const a = exigirLicenca(); const c = a.perfil.desfazerBaixa(id); alterou(a); return c; },
-    async excluir(id) { const a = exigirLicenca(); a.perfil.excluir(id); alterou(a); return { ok: true }; },
-    async pesquisar(filtro = {}) { return exigirLicenca().perfil.pesquisar(filtro); },
-    async ultimosMovimentos(op = {}) { return exigirLicenca().perfil.ultimosMovimentos(op); },
+    async desfazerBaixa(id) { const a = exigirUso(); const c = a.conta.desfazerBaixa(id, nomeDoPerfil(a)); alterou(a); return c; },
+    async excluir(id) { const a = exigirUso(); a.conta.excluir(id); alterou(a); return { ok: true }; },
+    async pesquisar(filtro = {}) { return exigirUso().conta.pesquisar(filtro || {}); },
+    async ultimosMovimentos(op = {}) { return exigirUso().conta.ultimosMovimentos(op || {}); },
   };
 
   const estoque = {
-    async resumo() { return exigirLicenca().perfil.resumo(); },
-    async listar(filtro = {}) { return exigirLicenca().perfil.listarEstoque(filtro); },
+    async resumo() { return exigirUso().conta.resumo(); },
+    async listar(filtro = {}) { return exigirUso().conta.listarEstoque(filtro || {}); },
   };
 
-  const perfilApi = {
-    /** Perfis da conta (máx. 2): [{nome, usuario, dono}]. */
+  /** Perfis: criar/renomear/excluir exigem internet (SEM_INTERNET); a lista fica em cache para abrir offline. */
+  const perfis = {
     async listar() {
-      const l = await online('GET', '/v1/perfis');
-      return Array.isArray(l) ? l.map((x) => ({ nome: x.nome, usuario: x.usuario, dono: !!x.dono })) : [];
+      const a = exigirLicenca();
+      try {
+        const lista = await a.sessao.chamar('GET', '/v1/perfis');
+        if (Array.isArray(lista)) aplicarRespostaNuvem(a.conta, { perfis: lista });
+      } catch (e) {
+        if (e.codigo !== 'SEM_INTERNET') throw e;
+      }
+      return a.conta.dados.perfis.map((p) => ({ id: p.id, nome: p.nome }));
     },
-    async mudarNome(nome) {
-      const a = exigirLogin();
-      const r = await online('PUT', '/v1/perfil', { nome });
-      a.perfil.dados.perfil.nome = r.perfil.nome;
-      a.perfil.salvar();
-      return { nome: r.perfil.nome };
+    async criar(nome) {
+      const a = exigirLicenca();
+      const p = await a.sessao.chamar('POST', '/v1/perfis', { nome: nomePerfilValido(nome) });
+      const lista = a.conta.dados.perfis.filter((x) => x.id !== p.id).concat({ id: p.id, nome: p.nome });
+      aplicarRespostaNuvem(a.conta, { perfis: lista });
+      return { id: p.id, nome: p.nome };
     },
-    async mudarSenha({ atual, nova } = {}) {
-      const a = exigirLogin();
-      await online('POST', '/v1/perfil/senha', { atual, nova });
-      a.perfil.definirSenha(nova);
-      a.perfil.salvar();
+    async renomear(id, nome) {
+      const a = exigirLicenca();
+      id = validarId(id, 'Perfil');
+      const p = await a.sessao.chamar('PUT', '/v1/perfis/' + id, { nome: nomePerfilValido(nome) });
+      aplicarRespostaNuvem(a.conta, { perfis: a.conta.dados.perfis.map((x) => (x.id === p.id ? { id: p.id, nome: p.nome } : x)) });
+      return { id: p.id, nome: p.nome };
+    },
+    async excluir(id) {
+      const a = exigirLicenca();
+      id = validarId(id, 'Perfil');
+      await a.sessao.chamar('DELETE', '/v1/perfis/' + id);
+      if (a.conta.dados.ultimoPerfilId === id) a.conta.dados.ultimoPerfilId = null;
+      aplicarRespostaNuvem(a.conta, { perfis: a.conta.dados.perfis.filter((x) => x.id !== id) });
       return { ok: true };
     },
-    async criarSegundo({ nome, usuario, senha } = {}) {
-      const r = await online('POST', '/v1/perfis', { nome, usuario, senha });
-      return r.perfil;
+    /** Define o perfil atual (sem senha). Lembra o último escolhido neste computador só para pré-selecionar. */
+    async escolher(id) {
+      const a = exigirLicenca();
+      id = validarId(id, 'Perfil');
+      const p = a.conta.dados.perfis.find((x) => x.id === id);
+      if (!p) throw new ErroApp('Perfil não encontrado.', 'NAO_ENCONTRADO');
+      a.perfilAtual = { id: p.id, nome: p.nome };
+      a.conta.dados.ultimoPerfilId = p.id;
+      a.conta.salvar();
+      eventoSync(a);
+      return estadoDe(a.conta, a);
+    },
+    async atual() {
+      const a = exigirConta();
+      return a.perfilAtual ? { ...a.perfilAtual } : null;
+    },
+  };
+
+  const conta = {
+    async mudarNome(nome) {
+      const a = exigirConta();
+      const r = await a.sessao.chamar('PUT', '/v1/conta', { nome });
+      aplicarRespostaNuvem(a.conta, { conta: r.conta });
+      return { nome: a.conta.dados.conta.nome };
+    },
+    async mudarSenha({ atual, nova } = {}) {
+      const a = exigirConta();
+      await a.sessao.chamar('POST', '/v1/conta/senha', { atual, nova });
+      a.conta.definirSenha(nova);
+      a.conta.salvar();
+      return { ok: true };
     },
   };
 
   const backup = {
-    async info() { return exigirLogin().backup.info(); },
+    async info() { return exigirConta().backup.info(); },
     async baixar() {
-      const a = exigirLogin();
+      const a = exigirConta();
       const sugestao = path.join(a.backup.pasta, `backup-controle-cortes-${hojeLocal(relogio())}.json`);
       const destino = dialogos.salvar ? await dialogos.salvar(sugestao) : null;
       if (!destino) return { cancelado: true };
       return { arquivo: a.backup.exportarPara(destino) };
     },
     async carregar() {
-      exigirLicenca();
+      exigirUso();
       const origem = dialogos.abrir ? await dialogos.abrir() : null;
       if (!origem) return { cancelado: true };
       const lido = lerArquivoBackup(origem, relogio());
-      const a = exigirLicenca(); // o perfil pode ter saído enquanto o diálogo estava aberto
-      const r = a.perfil.importar(lido.cortes);
+      const a = exigirUso(); // a conta pode ter sido fechada enquanto o diálogo estava aberto
+      const r = a.conta.importar(lido.cortes);
       alterou(a);
       return { ...r, invalidos: lido.invalidos };
     },
     async abrirPasta() {
-      const a = exigirLogin();
+      const a = exigirConta();
       a.backup.salvarAgora();
       if (dialogos.abrirPasta) await dialogos.abrirPasta(a.backup.pasta);
       return { pasta: a.backup.pasta };
@@ -402,12 +567,12 @@ function criarNucleo({
 
   const sync = {
     async estado() {
-      const a = exigirLogin();
-      const lic = estadoLogin(a.perfil, a.offline);
-      return { ...a.sync.estado(), licencaValida: lic.licencaValida, precisaPagar: lic.precisaPagar };
+      const a = exigirConta();
+      const lic = situacaoLicenca(a.conta);
+      return { ...a.sync.estado(), licencaValida: lic.valida, precisaPagar: !lic.valida, perfilAtual: a.perfilAtual ? { ...a.perfilAtual } : null };
     },
     async agora() {
-      const a = exigirLogin();
+      const a = exigirConta();
       await a.sync.agora();
       return sync.estado();
     },
@@ -415,11 +580,19 @@ function criarNucleo({
 
   const pagamento = {
     async estado() {
-      const r = await online('GET', '/v1/pagamento');
-      atualizarDaNuvem().then(eventoSync, () => {});
+      const a = exigirConta();
+      const r = await a.sessao.chamar('GET', '/v1/pagamento');
+      if (r && r.licenca_ativa && precisaPagar(a)) atualizarDaNuvem(a).catch(() => {});
       return r;
     },
     async gerar({ forma, cpf_cnpj, nome } = {}) { return online('POST', '/v1/pagamento', { forma, cpf_cnpj, nome }); },
+    /** Só em modo teste (a nuvem responde 404 em produção). Libera na hora. */
+    async simular() {
+      const a = exigirConta();
+      const r = await a.sessao.chamar('POST', '/v1/pagamento/simular');
+      await atualizarDaNuvem(a).catch(() => {});
+      return r;
+    },
   };
 
   const aparelhos = {
@@ -428,32 +601,36 @@ function criarNucleo({
       return Array.isArray(l) ? l.map((x) => ({ ...x, atual: !!x.este })) : l;
     },
     async remover(id) {
-      if (typeof id !== 'string' || !/^[0-9a-fA-F-]{36}$/.test(id)) throw new ErroApp('Computador inválido.', 'DADOS_INVALIDOS');
-      return online('DELETE', '/v1/aparelhos/' + id);
+      return online('DELETE', '/v1/aparelhos/' + validarId(id, 'Computador'));
     },
   };
 
   const admin = {
     async clientes() { return online('GET', '/v1/admin/clientes'); },
-    async atualizarCliente(contaId, campos = {}) {
-      if (typeof contaId !== 'string' || !/^[0-9a-fA-F-]{36}$/.test(contaId)) throw new ErroApp('Cliente inválido.', 'DADOS_INVALIDOS');
-      return online('PUT', '/v1/admin/clientes/' + contaId, campos);
+    /** Ação da aba Clientes; a nuvem exige e confere a senha do admin em cada ação. */
+    async acao(contaId, { acao, senha, pago_ate, observacao } = {}) {
+      contaId = validarId(contaId, 'Cliente');
+      if (typeof acao !== 'string' || !ACOES_ADMIN.has(acao)) throw new ErroApp('Ação inválida.', 'DADOS_INVALIDOS');
+      if (typeof senha !== 'string' || !senha) throw new ErroApp('Digite a sua senha de administrador para confirmar.', 'SENHA_INCORRETA');
+      const corpo = { acao, senha };
+      if (pago_ate !== undefined) corpo.pago_ate = pago_ate;
+      if (observacao !== undefined) corpo.observacao = observacao;
+      return online('PUT', '/v1/admin/clientes/' + contaId, corpo);
     },
   };
 
   return {
-    perfisSalvos: async () => store.listarPerfis(),
+    contasSalvas: async () => store.listarContas(),
     registrar,
     entrar,
-    entrarAutomatico,
-    removerPerfilDoComputador,
-    definirManterConectado: async (op) => definirManterConectado(op),
-    estadoLogin: estadoLoginAtual,
-    sair,
+    removerContaDoComputador,
+    estadoLogin,
+    sairDaConta,
+    perfis,
+    conta,
     cortes,
     estoque,
-    clientes: async () => exigirLicenca().perfil.clientes(),
-    perfil: perfilApi,
+    clientes: async () => exigirUso().conta.clientes(),
     backup,
     sync,
     pagamento,
@@ -466,4 +643,4 @@ function criarNucleo({
   };
 }
 
-module.exports = { criarNucleo, criarSessao };
+module.exports = { criarNucleo, criarSessao, MAX_TIMER_MS };

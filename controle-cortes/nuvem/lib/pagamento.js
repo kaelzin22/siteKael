@@ -1,9 +1,14 @@
 'use strict';
-// Assinatura: estado, gerar cobrança (Pix/Boleto via Asaas) e webhook de confirmação.
+// Assinatura: estado, gerar cobrança (Pix/Boleto via Asaas), webhook de confirmação e
+// simulação de pagamento (só em modo teste). Webhook e simulação usam a MESMA função
+// (processarEventoPagamento) para confirmar o pagamento e liberar a conta na hora.
 
 const { iguaisTempoConstante } = require('./cripto');
 const { transacao } = require('./db');
 const { falha, texto, hojeBrasil, somarDias, somarMeses } = require('./util');
+const { contaPublica } = require('./auth');
+
+const MAX_HISTORICO = 24;
 
 const somenteDigitos = (s) => String(s ?? '').replace(/\D/g, '');
 
@@ -29,21 +34,39 @@ function cnpjValido(cnpj) {
   return dv(12) === Number(cnpj[12]) && dv(13) === Number(cnpj[13]);
 }
 
+const historico = (ctx, contaId, limite = MAX_HISTORICO) =>
+  ctx.db.prepare(`SELECT pago_em, valor_centavos, forma, pagamento_id AS referencia FROM pagamentos
+                  WHERE conta_id = ? ORDER BY pago_em DESC LIMIT ?`).all(contaId, limite);
+
+const cobrancaAtual = (ctx, contaId) => ctx.db.prepare(`SELECT * FROM cobrancas WHERE conta_id = ? AND pago = 0 AND vencimento >= ?
+                                                        ORDER BY criado_em DESC, rowid DESC LIMIT 1`).get(contaId, hojeBrasil(ctx.agora()));
+
+/** GET /v1/pagamento. */
 function estado(ctx, euAuth) {
   const conta = ctx.db.prepare('SELECT * FROM contas WHERE id = ?').get(euAuth.conta.id);
-  const ultima = ctx.db.prepare(`SELECT dados FROM cobrancas WHERE conta_id = ? AND pago = 0 AND vencimento >= ?
-                                 ORDER BY criado_em DESC LIMIT 1`).get(conta.id, hojeBrasil(ctx.agora()));
+  const pub = contaPublica(ctx, conta);
+  const atual = cobrancaAtual(ctx, conta.id);
   return {
-    status: conta.interna ? 'ativa' : conta.status,
-    pago_ate: conta.pago_ate || null,
+    status: pub.status,
+    pago_ate: pub.pago_ate,
+    dias_restantes: pub.dias_restantes,
+    licenca_ativa: pub.licenca_ativa,
     valor_centavos: ctx.config.mensalidadeCentavos,
-    cobranca_atual: ultima ? JSON.parse(ultima.dados) : null,
-    modo_teste: ctx.asaas.modoTeste,
+    cobranca_atual: atual ? JSON.parse(atual.dados) : null,
+    modo_teste: ctx.modoTeste,
+    historico: historico(ctx, conta.id),
   };
 }
 
+function guardarCobranca(ctx, contaId, forma, valor, vencimento, cobranca) {
+  ctx.db.prepare(`INSERT INTO cobrancas (id, conta_id, forma, valor_centavos, vencimento, dados, modo_teste, criado_em)
+                  VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(cobranca.cobranca_id, contaId, forma, valor, vencimento, JSON.stringify(cobranca), cobranca.modo_teste ? 1 : 0, ctx.agora().toISOString());
+}
+
+/** POST /v1/pagamento {forma, cpf_cnpj, nome}. */
 async function gerar(ctx, euAuth, corpo) {
-  if (euAuth.perfil.super_admin || euAuth.conta.interna) falha(400, 'A conta do administrador não precisa pagar.', 'NAO_PRECISA_PAGAR');
+  if (euAuth.conta.super_admin) falha(400, 'A conta do administrador não precisa pagar.', 'NAO_PRECISA_PAGAR');
   const forma = corpo.forma;
   if (forma !== 'PIX' && forma !== 'BOLETO') falha(400, 'Escolha Pix ou Boleto.', 'DADOS_INVALIDOS');
   const cpfCnpj = somenteDigitos(corpo.cpf_cnpj);
@@ -64,14 +87,12 @@ async function gerar(ctx, euAuth, corpo) {
   });
   transacao(ctx.db, () => {
     ctx.db.prepare('UPDATE contas SET asaas_cliente_id = ?, asaas_cpf_cnpj = ? WHERE id = ?').run(clienteId, cpfCnpj, conta.id);
-    ctx.db.prepare(`INSERT INTO cobrancas (id, conta_id, forma, valor_centavos, vencimento, dados, modo_teste, criado_em)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(cobranca.cobranca_id, conta.id, forma, valor, vencimento, JSON.stringify(cobranca), cobranca.modo_teste ? 1 : 0, ctx.agora().toISOString());
+    guardarCobranca(ctx, conta.id, forma, valor, vencimento, cobranca);
   });
   return cobranca;
 }
 
-/** Credita 1 mês na conta: a partir do maior entre hoje e o pago_ate atual. */
+/** Credita 1 mês na conta (status 'ativa'): a partir do maior entre hoje e o pago_ate atual. */
 function creditarMes(ctx, contaId) {
   const conta = ctx.db.prepare('SELECT pago_ate FROM contas WHERE id = ?').get(contaId);
   const hoje = hojeBrasil(ctx.agora());
@@ -83,12 +104,12 @@ function creditarMes(ctx, contaId) {
 
 const EVENTOS_PAGO = new Set(['PAYMENT_RECEIVED', 'PAYMENT_CONFIRMED']);
 
-function webhook(ctx, req, corpo) {
-  const esperado = ctx.config.asaasWebhookToken;
-  const recebido = req.headers['asaas-access-token'];
-  if (!esperado || typeof recebido !== 'string' || !iguaisTempoConstante(recebido, esperado)) {
-    falha(401, 'Não autorizado.', 'NAO_AUTORIZADO');
-  }
+/**
+ * Processa um evento no formato do webhook do Asaas ({id, event, payment:{id, value?, billingType?,
+ * externalReference?}}). Idempotente: o mesmo evento ou o mesmo pagamento nunca creditam duas vezes.
+ * Usada pelo webhook (depois de conferir o token) e pela simulação do modo teste.
+ */
+function processarEventoPagamento(ctx, corpo) {
   const evento = typeof corpo.event === 'string' ? corpo.event : '';
   const pagamento = corpo.payment && typeof corpo.payment === 'object' ? corpo.payment : {};
   const pagamentoId = typeof pagamento.id === 'string' ? pagamento.id.slice(0, 100) : '';
@@ -100,8 +121,8 @@ function webhook(ctx, req, corpo) {
     db.prepare('INSERT INTO eventos_asaas (id, recebido_em) VALUES (?, ?)').run(eventoId, ctx.agora().toISOString());
     if (!EVENTOS_PAGO.has(evento) || !pagamentoId) return { ok: true, ignorado: true };
     // CONFIRMED e RECEIVED chegam para o mesmo pagamento: credita uma vez só.
-    if (db.prepare('SELECT 1 FROM pagamentos_creditados WHERE pagamento_id = ?').get(pagamentoId)) return { ok: true, repetido: true };
-    const cobranca = db.prepare('SELECT conta_id, valor_centavos FROM cobrancas WHERE id = ?').get(pagamentoId);
+    if (db.prepare('SELECT 1 FROM pagamentos WHERE pagamento_id = ?').get(pagamentoId)) return { ok: true, repetido: true };
+    const cobranca = db.prepare('SELECT conta_id, valor_centavos, forma, modo_teste FROM cobrancas WHERE id = ?').get(pagamentoId);
     // Defesa extra: o valor recebido não pode ser menor que o cobrado.
     if (cobranca && typeof pagamento.value === 'number' && Math.round(pagamento.value * 100) < cobranca.valor_centavos) {
       console.warn(`[asaas] pagamento ${pagamentoId} com valor ${pagamento.value} menor que o cobrado — ignorado.`);
@@ -109,7 +130,7 @@ function webhook(ctx, req, corpo) {
     }
     let contaId = cobranca ? cobranca.conta_id : null;
     if (!contaId && typeof pagamento.externalReference === 'string') {
-      const c = db.prepare('SELECT id FROM contas WHERE id = ? AND interna = 0').get(pagamento.externalReference);
+      const c = db.prepare('SELECT id FROM contas WHERE id = ? AND super_admin = 0').get(pagamento.externalReference);
       contaId = c ? c.id : null;
     }
     if (!contaId) {
@@ -117,12 +138,55 @@ function webhook(ctx, req, corpo) {
       return { ok: true, ignorado: true };
     }
     const pagoAte = creditarMes(ctx, contaId);
-    db.prepare('INSERT INTO pagamentos_creditados (pagamento_id, conta_id, creditado_em) VALUES (?, ?, ?)')
-      .run(pagamentoId, contaId, ctx.agora().toISOString());
+    const valor = cobranca ? cobranca.valor_centavos
+      : typeof pagamento.value === 'number' && pagamento.value > 0 ? Math.round(pagamento.value * 100) : 0;
+    const forma = cobranca ? cobranca.forma : typeof pagamento.billingType === 'string' ? pagamento.billingType.slice(0, 20) : '';
+    db.prepare(`INSERT INTO pagamentos (pagamento_id, conta_id, pago_em, valor_centavos, forma, pago_ate, modo_teste)
+                VALUES (?, ?, ?, ?, ?, ?, ?)`)
+      .run(pagamentoId, contaId, ctx.agora().toISOString(), valor, forma, pagoAte, cobranca && cobranca.modo_teste ? 1 : 0);
     db.prepare('UPDATE cobrancas SET pago = 1 WHERE id = ?').run(pagamentoId);
     console.log(`[asaas] conta ${contaId} paga até ${pagoAte}.`);
-    return { ok: true };
+    return { ok: true, pago_ate: pagoAte };
   });
 }
 
-module.exports = { estado, gerar, webhook, creditarMes, cpfValido, cnpjValido };
+/** POST /v1/webhooks/asaas: confere o token secreto e processa o evento. */
+function webhook(ctx, req, corpo) {
+  const esperado = ctx.config.asaasWebhookToken;
+  const recebido = req.headers['asaas-access-token'];
+  if (!esperado || typeof recebido !== 'string' || !iguaisTempoConstante(recebido, esperado)) {
+    falha(401, 'Não autorizado.', 'NAO_AUTORIZADO');
+  }
+  const r = processarEventoPagamento(ctx, corpo);
+  return { ok: true, ...(r.repetido ? { repetido: true } : {}), ...(r.ignorado ? { ignorado: true } : {}) };
+}
+
+/**
+ * POST /v1/pagamento/simular — SÓ em modo teste (sem ASAAS_API_KEY e NODE_ENV ≠ production; fora disso
+ * a rota nem existe: 404). Marca a cobrança atual como paga pelo mesmo caminho do webhook. Sem cobrança
+ * aberta, cria uma cobrança de teste (Pix) antes.
+ */
+async function simular(ctx, euAuth) {
+  if (!ctx.modoTeste) falha(404, 'Rota não encontrada.', 'NAO_ENCONTRADO');
+  if (euAuth.conta.super_admin) falha(400, 'A conta do administrador não precisa pagar.', 'NAO_PRECISA_PAGAR');
+  const contaId = euAuth.conta.id;
+  let atual = cobrancaAtual(ctx, contaId);
+  if (!atual) {
+    const valor = ctx.config.mensalidadeCentavos;
+    const vencimento = somarDias(hojeBrasil(ctx.agora()), 1);
+    const cobranca = await ctx.asaas.criarCobranca({ clienteId: null, forma: 'PIX', valorCentavos: valor, vencimento, contaId, descricao: 'Mensalidade (teste)' });
+    guardarCobranca(ctx, contaId, 'PIX', valor, vencimento, cobranca);
+    atual = ctx.db.prepare('SELECT * FROM cobrancas WHERE id = ?').get(cobranca.cobranca_id);
+  }
+  processarEventoPagamento(ctx, {
+    id: 'simulado:' + atual.id,
+    event: 'PAYMENT_RECEIVED',
+    payment: { id: atual.id, value: atual.valor_centavos / 100, billingType: atual.forma, externalReference: contaId },
+  });
+  const conta = ctx.db.prepare('SELECT pago_ate FROM contas WHERE id = ?').get(contaId);
+  return { ok: true, pago_ate: conta.pago_ate };
+}
+
+module.exports = {
+  MAX_HISTORICO, estado, gerar, webhook, simular, processarEventoPagamento, creditarMes, historico, cpfValido, cnpjValido,
+};

@@ -17,7 +17,7 @@
     const campos = {
       cliente: campo({ rotulo: 'Cliente', nome: 'cliente', valor: v.cliente, placeholder: 'Nome do cliente', icone: 'predio', attrs: { maxlength: 120 } }),
       referencia: campo({ rotulo: 'Referência', nome: 'referencia', valor: v.referencia, placeholder: 'ex.: CAM-1024', icone: 'etiqueta', attrs: { maxlength: 60 } }),
-      total_pecas: campo({ rotulo: 'Total de peças', nome: 'total_pecas', tipo: 'text', valor: v.total_pecas, placeholder: '0', icone: 'camiseta', attrs: { inputmode: 'numeric', maxlength: 7 } }),
+      total_pecas: campo({ rotulo: 'Total de peças', nome: 'total_pecas', tipo: 'text', valor: v.total_pecas, placeholder: '0', icone: 'caixa', attrs: { inputmode: 'numeric', maxlength: 7 } }),
       valor_peca: campo({ rotulo: 'Valor por peça', nome: 'valor_peca', valor: v.valor_peca_centavos != null ? valorParaCampo(v.valor_peca_centavos) : '', placeholder: '0,00', prefixo: 'R$', attrs: { inputmode: 'decimal', maxlength: 12 } }),
       data_entrada: campoData({ rotulo: 'Data de entrada', nome: 'data_entrada', valor: v.data_entrada || hoje() }),
       observacao: campo({ rotulo: 'Observação', nome: 'observacao', tipo: 'textarea', valor: v.observacao, placeholder: 'Opcional', attrs: { maxlength: 500 } }),
@@ -82,7 +82,8 @@
         info('Data de saída', saiu ? fmtData(c.data_saida) : '—'),
         info('Lançado por', c.entrada_por || '—'),
         saiu ? info('Baixa por', c.saida_por || '—') : info('Dias em estoque', fmtNum(dias))),
-      c.observacao ? h('div', { class: 'detalhe-obs' }, h('span', { class: 'rotulo-peq', text: 'Observação' }), h('p', { text: c.observacao })) : null);
+      c.observacao ? h('div', { class: 'detalhe-obs' }, h('span', { class: 'rotulo-peq', text: 'Observação' }), h('p', { text: c.observacao })) : null,
+      c.alterado_por && c.alterado_em ? h('p', { class: 'detalhe-alterado' }, icone('lapis', 13), h('span', { text: `Última alteração por ${c.alterado_por} em ${UI.fmtDataHora(c.alterado_em)}` })) : null);
 
     let m;
     const feito = (msg) => { toast(msg); m.fechar(); aoMudar(); };

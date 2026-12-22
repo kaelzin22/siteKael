@@ -87,8 +87,11 @@ function somarDias(data, dias) {
   return d.toISOString().slice(0, 10);
 }
 
-/** Fim do dia (23:59:59.999) de uma data no horário de Brasília (UTC-3, sem horário de verão). */
-const fimDoDiaBrasil = (data) => new Date(`${data}T23:59:59.999-03:00`);
+/** Fim do dia (23:59:59) de uma data no horário de Brasília (UTC-3, sem horário de verão). */
+const fimDoDiaBrasil = (data) => new Date(`${data}T23:59:59-03:00`);
+
+/** Dias de `de` até `ate` (datas 'YYYY-MM-DD'); negativo se `ate` já passou. */
+const diasEntre = (de, ate) => Math.round((Date.parse(ate + 'T00:00:00Z') - Date.parse(de + 'T00:00:00Z')) / 86400_000);
 
 const isoValido = (s) => typeof s === 'string' && s.length <= 40
   && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,6})?)?(Z|[+-]\d{2}:\d{2})$/.test(s)
@@ -129,11 +132,16 @@ function validarDevice(deviceId, deviceNome) {
 const REGEX_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // ---------- limite de tentativas (memória) ----------
-/** Janela fixa por chave (ex.: rota+IP). Retorna função que lança 429 quando passa do limite. */
+/**
+ * Janela fixa por chave (ex.: rota+IP). Retorna função que conta e lança 429 quando passa do limite.
+ * `contar.conferir(chave)` só lança se a chave já passou do limite (sem contar) — usado para contar
+ * apenas as tentativas erradas (ex.: senha do admin nas ações da aba Clientes).
+ */
 function criarLimitador({ maximo, janelaMs }) {
   const mapa = new Map();
   let ultimaLimpeza = Date.now();
-  return function contar(chave) {
+  const excedeu = () => falha(429, 'Muitas tentativas. Aguarde alguns minutos e tente de novo.', 'MUITAS_TENTATIVAS');
+  const atual = (chave) => {
     const agora = Date.now();
     if (agora - ultimaLimpeza > janelaMs) {
       for (const [k, v] of mapa) if (agora - v.desde > janelaMs) mapa.delete(k);
@@ -141,13 +149,19 @@ function criarLimitador({ maximo, janelaMs }) {
     }
     let t = mapa.get(chave);
     if (!t || agora - t.desde > janelaMs) { t = { n: 0, desde: agora }; mapa.set(chave, t); }
-    t.n++;
-    if (t.n > maximo) falha(429, 'Muitas tentativas. Aguarde alguns minutos e tente de novo.', 'MUITAS_TENTATIVAS');
+    return t;
   };
+  function contar(chave) {
+    const t = atual(chave);
+    t.n++;
+    if (t.n > maximo) excedeu();
+  }
+  contar.conferir = (chave) => { if (atual(chave).n >= maximo) excedeu(); };
+  return contar;
 }
 
 module.exports = {
   FUSO, ErroHttp, falha, enviarJson, lerCorpo,
-  hojeBrasil, dataValida, somarMeses, somarDias, fimDoDiaBrasil, isoValido,
+  hojeBrasil, dataValida, somarMeses, somarDias, fimDoDiaBrasil, diasEntre, isoValido,
   limpar, texto, validarUsuario, validarSenha, validarDevice, REGEX_UUID, criarLimitador,
 };

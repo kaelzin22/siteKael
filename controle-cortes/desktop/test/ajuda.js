@@ -60,4 +60,35 @@ function redeControlavel() {
 
 const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
 
-module.exports = { pastaTemp, cofreFalso, subirNuvemProcesso, redeControlavel, esperar };
+/** Deixa as promessas pendentes andarem (respostas do fetch falso etc.). */
+const descarregar = async (voltas = 30) => { for (let i = 0; i < voltas; i++) await new Promise((r) => setImmediate(r)); };
+
+/**
+ * Relógio + temporizador falsos para o núcleo (relogio/temporizador injetáveis).
+ * `avancar(ms)` dispara, em ordem, os timers que vencem no intervalo, deixando as promessas andarem.
+ */
+function relogioFalso(inicioMs = Date.now()) {
+  const r = { agora: inicioMs, timers: new Map(), seq: 0, esperas: [] };
+  r.relogio = () => new Date(r.agora);
+  r.temporizador = {
+    setTimeout: (fn, ms) => { const id = ++r.seq; r.esperas.push(ms); r.timers.set(id, { quando: r.agora + ms, fn }); return id; },
+    clearTimeout: (id) => { r.timers.delete(id); },
+  };
+  r.avancar = async (ms) => {
+    const alvo = r.agora + ms;
+    for (;;) {
+      let prox = null;
+      for (const [id, t] of r.timers) if (t.quando <= alvo && (!prox || t.quando < prox[1].quando)) prox = [id, t];
+      if (!prox) break;
+      r.timers.delete(prox[0]);
+      r.agora = Math.max(r.agora, prox[1].quando);
+      prox[1].fn();
+      await descarregar();
+    }
+    r.agora = alvo;
+    await descarregar();
+  };
+  return r;
+}
+
+module.exports = { pastaTemp, cofreFalso, subirNuvemProcesso, redeControlavel, esperar, descarregar, relogioFalso };

@@ -1,65 +1,75 @@
-// CONFIGURAÇÕES: Perfil, Segundo perfil, Backup, Computadores conectados, Assinatura.
+// CONFIGURAÇÕES (v3): Conta, Perfis, Backup, Computadores conectados, Assinatura.
 'use strict';
 (function () {
   const UI = window.UI;
   const { h, icone, limpar, botao, ocupado, campo, campoSenha, caixaErro, mostrarErro, toast, confirmar, fmtData, fmtDataHora, tempoAtras, selo, estadoVazio, carregando, avatar, fmtReal } = UI;
   const cc = () => window.cc;
-  const RE_USUARIO = /^[A-Za-z0-9._-]{3,40}$/;
-  const memoria = { secao: 'perfil' };
+  const memoria = { secao: 'conta' };
 
   const SECOES = [
-    ['perfil', 'usuario', 'Perfil', 'Nome e senha'],
-    ['segundo', 'usuarioMais', 'Segundo perfil', 'Outra pessoa na conta'],
+    ['conta', 'predio', 'Conta', 'Nome da conta e senha'],
+    ['perfis', 'pessoas', 'Perfis', 'Quem usa a conta (até 3)'],
     ['backup', 'salvar', 'Backup', 'Cópia de segurança'],
     ['computadores', 'notebook', 'Computadores', 'Aparelhos conectados'],
-    ['assinatura', 'cartao', 'Assinatura', 'Mensalidade'],
+    ['assinatura', 'cartao', 'Assinatura', 'Mensalidade e pagamentos'],
   ];
 
   function render(alvo, ctx) {
+    const login = ctx.login;
     const conteudo = h('div', { class: 'config-conteudo' });
-    const menu = h('nav', { class: 'config-menu' },
-      h('div', { class: 'config-menu-perfil' }, avatar(ctx.login.perfil.nome, 'avatar-m'), h('div', null, h('strong', { text: ctx.login.perfil.nome }), h('span', { text: '@' + ctx.login.perfil.usuario }))),
+    const cabConta = h('div', { class: 'config-menu-perfil' });
+    function desenharCab() {
+      limpar(cabConta).append(avatar(login.conta.nome, 'avatar-m avatar-conta'),
+        h('div', null, h('strong', { text: login.conta.nome }), h('span', { text: '@' + login.conta.usuario })));
+    }
+    desenharCab();
+    const menu = h('nav', { class: 'config-menu' }, cabConta,
       SECOES.map(([id, ic, t, d]) => h('button', { class: ['config-item', memoria.secao === id && 'ativo'], type: 'button', data: { secao: id } },
         h('span', { class: 'config-item-ic' }, icone(ic, 18)), h('span', { class: 'config-item-txt' }, h('strong', { text: t }), h('span', { text: d })))));
     limpar(alvo).append(
-      h('div', { class: 'pagina-topo' }, h('div', null, h('h1', { text: 'Configurações' }), h('p', { class: 'sub', text: 'Seu perfil, backup, computadores e assinatura.' }))),
+      h('div', { class: 'pagina-topo' }, h('div', null, h('h1', { text: 'Configurações' }), h('p', { class: 'sub', text: 'Conta, perfis, backup, computadores e assinatura.' }))),
       h('div', { class: 'config' }, menu, conteudo));
     menu.querySelectorAll('.config-item').forEach((b) => b.addEventListener('click', () => {
       memoria.secao = b.dataset.secao;
       menu.querySelectorAll('.config-item').forEach((x) => x.classList.toggle('ativo', x === b));
       abrir();
     }));
-    function abrir() { limpar(conteudo); ({ perfil, segundo, backup, computadores, assinatura })[memoria.secao](conteudo, ctx); }
+    const ctx2 = { ...ctx, desenharCab };
+    function abrir() { limpar(conteudo); ({ conta, perfis, backup, computadores, assinatura })[memoria.secao](conteudo, ctx2); }
     abrir();
   }
 
   const cartao = (titulo, desc, ...filhos) => h('section', { class: 'cartao config-cartao' },
     h('div', { class: 'config-cartao-topo' }, h('h2', { text: titulo }), desc ? h('p', { text: desc }) : null), ...filhos);
 
-  // ---------- Perfil ----------
-  function perfil(alvo, ctx) {
-    const p = ctx.login.perfil;
+  // ---------- Conta ----------
+  function conta(alvo, ctx) {
+    const c = ctx.login.conta;
     const eNome = caixaErro();
     const bNome = botao({ texto: 'Salvar nome', icone: 'salvar', classe: 'btn-pri', tipo: 'submit' });
     const fNome = h('form', { class: 'form-config', attrs: { novalidate: true } },
       h('div', { class: 'grade-2' },
-        campo({ rotulo: 'Nome', nome: 'nome', valor: p.nome, attrs: { maxlength: 80 } }),
-        campo({ rotulo: 'Usuário', nome: 'usuario', valor: p.usuario, dica: 'O usuário não pode ser alterado.', attrs: { readonly: true, tabindex: '-1' }, classe: 'so-leitura' })),
+        campo({ rotulo: 'Nome da conta', nome: 'nome', valor: c.nome, placeholder: 'Ex.: Lavanderia Boa Esperança', attrs: { maxlength: 80 } }),
+        campo({ rotulo: 'Usuário da conta', nome: 'usuario', valor: c.usuario, dica: 'O usuário (login) não pode ser alterado.', attrs: { readonly: true, tabindex: '-1' }, classe: 'so-leitura' })),
       eNome, h('div', { class: 'acoes-dir' }, bNome));
     fNome.addEventListener('submit', async (e) => {
       e.preventDefault();
       const nome = fNome.nome.value.trim();
-      if (!nome) return mostrarErro(eNome, 'Informe o nome.');
+      if (!nome) return mostrarErro(eNome, 'Informe o nome da conta.');
+      if (nome === c.nome) return mostrarErro(eNome, 'O nome é o mesmo de antes.');
       mostrarErro(eNome, ''); ocupado(bNome, true);
-      try { await cc().perfil.mudarNome(nome); p.nome = nome; UI.app.atualizarBarra(); toast('Nome atualizado.'); }
-      catch (err) { mostrarErro(eNome, err.message); }
+      try {
+        await cc().conta.mudarNome(nome);
+        c.nome = nome; UI.app.atualizarLogin(); ctx.desenharCab();
+        toast('Nome da conta atualizado.');
+      } catch (err) { if (!UI.app.tratarErro(err, true)) mostrarErro(eNome, err.message); }
       finally { ocupado(bNome, false); }
     });
 
     const eSenha = caixaErro();
     const bSenha = botao({ texto: 'Mudar senha', icone: 'chave', classe: 'btn-pri', tipo: 'submit' });
     const fSenha = h('form', { class: 'form-config', attrs: { novalidate: true } },
-      campoSenha({ rotulo: 'Senha atual', nome: 'atual', placeholder: 'Sua senha atual' }),
+      campoSenha({ rotulo: 'Senha atual', nome: 'atual', placeholder: 'Senha atual da conta' }),
       h('div', { class: 'grade-2' },
         campoSenha({ rotulo: 'Nova senha', nome: 'nova', placeholder: 'Mínimo 6 caracteres', autocomplete: 'new-password' }),
         campoSenha({ rotulo: 'Confirmar nova senha', nome: 'nova2', placeholder: 'Repita a nova senha', autocomplete: 'new-password' })),
@@ -72,64 +82,77 @@
       if (nova !== nova2) return mostrarErro(eSenha, 'A confirmação não é igual à nova senha.');
       if (nova === atual) return mostrarErro(eSenha, 'A nova senha é igual à atual.');
       mostrarErro(eSenha, ''); ocupado(bSenha, true);
-      try { await cc().perfil.mudarSenha({ atual, nova }); fSenha.reset(); toast('Senha alterada. Outros computadores vão pedir a nova senha.'); }
-      catch (err) { mostrarErro(eSenha, err.message); }
+      try { await cc().conta.mudarSenha({ atual, nova }); fSenha.reset(); toast('Senha da conta alterada. Use a nova senha para abrir a conta.'); }
+      catch (err) { if (!UI.app.tratarErro(err, true)) mostrarErro(eSenha, err.message); }
       finally { ocupado(bSenha, false); }
     });
 
     alvo.append(
-      cartao('Seus dados', 'Como seu nome aparece no sistema e nos lançamentos.', fNome),
-      cartao('Senha', 'Ao mudar a senha, os outros computadores conectados pedirão a nova senha.', fSenha));
+      cartao('Dados da conta', 'O nome da conta aparece no círculo da tela inicial e no topo do sistema.', fNome),
+      cartao('Senha da conta', 'É pedida sempre que a conta é aberta, em qualquer computador. Ao mudar, os outros computadores pedirão a nova senha.', fSenha));
   }
 
-  // ---------- Segundo perfil ----------
-  async function segundo(alvo, ctx) {
-    const p = ctx.login.perfil;
-    if (!p.dono) {
-      alvo.append(cartao('Segundo perfil', null, h('div', { class: 'aviso-info' }, icone('info', 18), h('span', { text: 'Somente o dono da conta pode criar o segundo perfil.' }))));
-      return;
-    }
-    const lista = h('div', { class: 'perfis-conta' });
-    const area = h('div');
-    alvo.append(cartao('Perfis da conta', 'Cada conta pode ter até 2 perfis: o seu e o de mais uma pessoa. Cada um entra com o próprio usuário e senha.', lista, area));
+  // ---------- Perfis ----------
+  async function perfis(alvo, ctx) {
+    const LIM = UI.telas.perfis.LIMITE;
+    const lista = h('div', { class: 'perfis-conta' }, carregando());
+    const cont = h('span', { class: 'contador' });
+    const area = h('div', { class: 'perfis-acoes' });
+    alvo.append(cartao('Perfis da conta', `Cada pessoa que usa a conta tem um perfil (até ${LIM}). Perfis não têm senha: a senha é só da conta.`,
+      cont, lista, area,
+      h('div', { class: 'aviso-info' }, icone('info', 18), h('span', { text: 'Excluir um perfil não apaga nenhum registro: os lançamentos e baixas continuam mostrando o nome de quem fez.' }))));
 
-    let perfis = null;
-    if (cc().perfil.listar) {
-      lista.appendChild(carregando());
-      try { perfis = await cc().perfil.listar(); } catch { perfis = null; }
+    async function carregar() {
+      let l;
+      try { l = await cc().perfis.listar(); }
+      catch (err) { if (!UI.app.tratarErro(err, true)) limpar(lista).appendChild(estadoVazio({ icone: 'alerta', titulo: 'Não foi possível carregar', texto: err.message })); return; }
+      const atualId = ctx.login.perfilAtual && ctx.login.perfilAtual.id;
+      UI.app.estado.login.perfis = l.map((p) => ({ id: p.id, nome: p.nome }));
+      cont.textContent = `${l.length} de ${LIM} perfis`;
+      cont.classList.toggle('cheio', l.length >= LIM);
       limpar(lista);
-      (perfis || []).forEach((x) => lista.appendChild(h('div', { class: 'perfil-linha' }, avatar(x.nome),
-        h('div', { class: 'perfil-linha-txt' }, h('strong', { text: x.nome }), h('span', { text: '@' + x.usuario })),
-        x.dono ? selo('Dono', 'escuro') : selo('Segundo perfil', 'saiu'))));
+      if (!l.length) lista.appendChild(estadoVazio({ icone: 'usuario', titulo: 'Nenhum perfil ainda' }));
+      l.forEach((p) => {
+        const eu = p.id === atualId;
+        const bRen = botao({ texto: 'Renomear', icone: 'lapis', classe: 'btn-sec btn-peq' });
+        const bExc = botao({ texto: 'Excluir', icone: 'lixo', classe: 'btn-perigo-sec btn-peq', titulo: eu ? 'Para excluir este perfil, entre com outro perfil.' : 'Excluir perfil' });
+        if (eu) bExc.disabled = true;
+        lista.appendChild(h('div', { class: ['perfil-linha', eu && 'perfil-eu'] }, avatar(p.nome),
+          h('div', { class: 'perfil-linha-txt' }, h('strong', { text: p.nome }), h('span', { text: p.criado_em ? 'Criado em ' + fmtData(p.criado_em) : 'Perfil da conta' })),
+          eu ? selo('Você está usando', 'escuro') : null,
+          h('div', { class: 'perfil-linha-acoes' }, bRen, bExc)));
+        bRen.addEventListener('click', () => UI.telas.perfis.pedirNomePerfil({
+          titulo: 'Renomear perfil', subtitulo: 'Nome atual: ' + p.nome, valor: p.nome, textoOk: 'Salvar', icone: 'lapis',
+          acao: async (nome) => {
+            await cc().perfis.renomear(p.id, nome);
+            if (eu) { ctx.login.perfilAtual.nome = nome; UI.app.atualizarLogin(); }
+            toast('Perfil renomeado.');
+          },
+        }).then((ok) => { if (ok) carregar(); }));
+        bExc.addEventListener('click', async () => {
+          const ok = await confirmar({
+            titulo: `Excluir o perfil "${p.nome}"?`, perigo: true, textoOk: 'Excluir perfil',
+            mensagem: `O perfil sai da lista de perfis. Nenhum registro é apagado: os cortes lançados ou baixados por ${p.nome} continuam mostrando o nome.`,
+          });
+          if (!ok) return;
+          try { await cc().perfis.excluir(p.id); toast('Perfil excluído.'); carregar(); }
+          catch (err) { UI.app.tratarErro(err); }
+        });
+      });
+      limpar(area);
+      if (l.length < LIM) {
+        area.appendChild(botao({
+          texto: 'Criar perfil', icone: 'usuarioMais', classe: 'btn-pri',
+          aoClicar: () => UI.telas.perfis.pedirNomePerfil({
+            subtitulo: `${l.length + 1}º de até ${LIM} perfis`,
+            acao: async (nome) => { await cc().perfis.criar(nome); toast(`Perfil "${nome}" criado.`); },
+          }).then((ok) => { if (ok) carregar(); }),
+        }));
+      } else {
+        area.appendChild(h('span', { class: 'dica', text: `A conta já tem ${LIM} perfis, que é o limite. Para criar outro, exclua um.` }));
+      }
     }
-    if (perfis && perfis.length >= 2) {
-      area.appendChild(h('div', { class: 'aviso-info' }, icone('info', 18), h('span', { text: 'Sua conta já tem 2 perfis, que é o máximo.' })));
-      return;
-    }
-    const erro = caixaErro();
-    const bCriar = botao({ texto: 'Criar segundo perfil', icone: 'usuarioMais', classe: 'btn-pri', tipo: 'submit' });
-    const form = h('form', { class: 'form-config', attrs: { novalidate: true } },
-      h('h3', { text: 'Novo perfil' }),
-      h('div', { class: 'grade-2' },
-        campo({ rotulo: 'Nome', nome: 'nome', placeholder: 'Nome da pessoa', attrs: { maxlength: 80 } }),
-        campo({ rotulo: 'Usuário', nome: 'usuario', placeholder: 'ex.: joao.corte', attrs: { maxlength: 40 } })),
-      h('div', { class: 'grade-2' },
-        campoSenha({ rotulo: 'Senha', nome: 'senha', placeholder: 'Mínimo 6 caracteres', autocomplete: 'new-password' }),
-        campoSenha({ rotulo: 'Confirmar senha', nome: 'senha2', placeholder: 'Repita a senha', autocomplete: 'new-password' })),
-      erro, h('div', { class: 'acoes-dir' }, bCriar));
-    area.appendChild(form);
-    form.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const nome = form.nome.value.trim(), usuario = form.usuario.value.trim(), senha = form.senha.value;
-      if (!nome) return mostrarErro(erro, 'Informe o nome.');
-      if (!RE_USUARIO.test(usuario)) return mostrarErro(erro, 'Usuário inválido: 3 a 40 caracteres (letras, números, ponto, hífen ou _).');
-      if (senha.length < 6) return mostrarErro(erro, 'A senha precisa ter pelo menos 6 caracteres.');
-      if (senha !== form.senha2.value) return mostrarErro(erro, 'As senhas não são iguais.');
-      mostrarErro(erro, ''); ocupado(bCriar, true);
-      try { await cc().perfil.criarSegundo({ nome, usuario, senha }); toast(`Perfil de ${nome} criado. Ele já pode entrar com @${usuario}.`); limpar(alvo); segundo(alvo, ctx); }
-      catch (err) { mostrarErro(erro, err.message); }
-      finally { ocupado(bCriar, false); }
-    });
+    carregar();
   }
 
   // ---------- Backup ----------
@@ -158,16 +181,21 @@
     atualizarInfo();
     bBaixar.addEventListener('click', async () => {
       ocupado(bBaixar, true);
-      try { const r = await cc().backup.baixar(); if (r !== false && !(r && r.cancelado)) toast(r && r.salvoEm ? 'Backup salvo em ' + r.salvoEm : 'Backup salvo.'); }
+      try { const r = await cc().backup.baixar(); if (r && !r.cancelado) toast(r.arquivo ? 'Backup salvo em ' + r.arquivo : 'Backup salvo.'); }
       catch (err) { toast(err.message, 'erro'); }
       finally { ocupado(bBaixar, false); }
     });
     bCarregar.addEventListener('click', async () => {
-      const ok = await confirmar({ titulo: 'Carregar um backup?', mensagem: 'Os cortes do arquivo escolhido vão substituir os dados atuais deste perfil e depois serão enviados para a nuvem. Faça isso só se tiver certeza.', textoOk: 'Escolher arquivo', icone: 'carregar' });
+      const ok = await confirmar({ titulo: 'Carregar um backup?', mensagem: 'Os cortes do arquivo escolhido que não existem aqui (ou que são mais novos) serão restaurados e enviados para a nuvem. Faça isso só se tiver certeza.', textoOk: 'Escolher arquivo', icone: 'carregar' });
       if (!ok) return;
       ocupado(bCarregar, true);
-      try { const r = await cc().backup.carregar(); if (r !== false && !(r && r.cancelado)) { toast(r && r.cortes != null ? `Backup restaurado (${r.cortes} cortes).` : 'Backup restaurado.'); atualizarInfo(); } }
-      catch (err) { toast(err.message, 'erro'); }
+      try {
+        const r = await cc().backup.carregar();
+        if (r && !r.cancelado) {
+          toast(r.importados != null ? `Backup restaurado: ${r.importados} corte(s) importado(s)${r.ignorados ? `, ${r.ignorados} já estavam iguais` : ''}.` : 'Backup restaurado.');
+          atualizarInfo();
+        }
+      } catch (err) { if (!UI.app.tratarErro(err, true)) toast(err.message, 'erro'); }
       finally { ocupado(bCarregar, false); }
     });
     bPasta.addEventListener('click', async () => { try { await cc().backup.abrirPasta(); } catch (err) { toast(err.message, 'erro'); } });
@@ -177,7 +205,7 @@
   async function computadores(alvo) {
     const lista = h('div', { class: 'aparelhos' }, carregando());
     const cont = h('span', { class: 'contador' });
-    alvo.append(cartao('Computadores conectados', 'Sua conta pode ficar conectada em até 3 computadores. Remova um que você não usa mais para liberar a vaga.', cont, lista));
+    alvo.append(cartao('Computadores conectados', 'A conta pode ficar conectada em até 3 computadores. Remova um que você não usa mais para liberar a vaga.', cont, lista));
     async function carregar() {
       let l;
       try { l = await cc().aparelhos.listar(); }
@@ -187,13 +215,14 @@
       limpar(lista);
       if (!l.length) { lista.appendChild(estadoVazio({ icone: 'notebook', titulo: 'Nenhum computador' })); return; }
       l.forEach((a) => {
-        const bRem = a.atual ? null : botao({ texto: 'Remover', icone: 'lixo', classe: 'btn-perigo-sec btn-peq' });
-        lista.appendChild(h('div', { class: ['aparelho', a.atual && 'atual'] },
+        const este = !!(a.este || a.atual);
+        const bRem = este ? null : botao({ texto: 'Remover', icone: 'lixo', classe: 'btn-perigo-sec btn-peq' });
+        lista.appendChild(h('div', { class: ['aparelho', este && 'atual'] },
           h('span', { class: 'aparelho-ic' }, icone('notebook', 22)),
           h('div', { class: 'aparelho-txt' }, h('strong', { text: a.nome || 'Computador' }), h('span', { text: 'Último acesso: ' + (a.ultimo_acesso ? `${fmtDataHora(a.ultimo_acesso)}` : '—') })),
-          a.atual ? selo('Este computador', 'escuro') : bRem));
+          este ? selo('Este computador', 'escuro') : bRem));
         if (bRem) bRem.addEventListener('click', async () => {
-          const ok = await confirmar({ titulo: 'Desconectar computador?', mensagem: `"${a.nome}" vai sair da sua conta e precisará de usuário e senha para entrar de novo.`, textoOk: 'Desconectar', perigo: true });
+          const ok = await confirmar({ titulo: 'Desconectar computador?', mensagem: `"${a.nome}" vai sair da conta e precisará do usuário e da senha da conta para entrar de novo.`, textoOk: 'Desconectar', perigo: true });
           if (!ok) return;
           try { await cc().aparelhos.remover(a.id); toast('Computador desconectado.'); carregar(); }
           catch (err) { toast(err.message, 'erro'); }
@@ -205,24 +234,54 @@
 
   // ---------- Assinatura ----------
   async function assinatura(alvo, ctx) {
-    if (ctx.login.perfil.super_admin) {
-      alvo.append(cartao('Assinatura', null, h('div', { class: 'aviso-info' }, icone('coroa', 18), h('span', { text: 'Você é o administrador do sistema. Não há mensalidade para este perfil.' }))));
+    if (ctx.login.conta.super_admin) {
+      alvo.append(cartao('Assinatura', null, h('div', { class: 'aviso-info' }, icone('coroa', 18), h('span', { text: 'Esta é a conta de administrador do sistema. Não há mensalidade.' }))));
       return;
     }
     const corpo = h('div', { class: 'form-config' }, carregando());
-    alvo.append(cartao('Assinatura', 'Situação da mensalidade da sua conta.', corpo));
+    const hist = h('div', { class: 'historico' }, carregando());
+    alvo.append(
+      cartao('Assinatura', 'Situação da mensalidade. O pagamento é liberado automaticamente assim que cai.', corpo),
+      cartao('Histórico de pagamentos', null, hist));
     let e;
     try { e = await cc().pagamento.estado(); }
-    catch (err) { e = { status: ctx.login.conta.status, pago_ate: ctx.login.conta.pago_ate }; }
-    const NOMES = { pendente: 'Aguardando pagamento', ativa: 'Ativa', atrasada: 'Atrasada', cancelada: 'Cancelada' };
-    const TIPOS = { pendente: 'aviso', ativa: 'estoque', atrasada: 'perigo', cancelada: 'saiu' };
+    catch (err) { e = { status: ctx.login.conta.status, pago_ate: ctx.login.conta.pago_ate, dias_restantes: ctx.login.conta.dias_restantes, historico: [] }; toast(err.message, 'erro'); }
+    const P = UI.telas.pagamento;
+    const [nomeSit, tipoSit] = P.situacao(e);
+    const vencida = P.estaVencida(e);
+    const d = P.diasAte(e);
+    const barra = h('span', { class: 'contagem-cheia' });
+    const pct = typeof d === 'number' ? Math.max(0, Math.min(100, Math.round((d / 31) * 100))) : 0;
+    barra.style.width = pct + '%';
+    const nivel = typeof d !== 'number' || d < 0 || vencida ? 'perigo' : d <= 3 ? 'perigo' : d <= 7 ? 'aviso' : 'ok';
     limpar(corpo).append(
-      h('div', { class: 'assin-grade' },
-        h('div', { class: 'info' }, h('span', { class: 'rotulo-peq', text: 'Situação' }), selo(NOMES[e.status] || e.status || '—', TIPOS[e.status] || 'saiu')),
-        h('div', { class: 'info' }, h('span', { class: 'rotulo-peq', text: 'Pago até' }), h('strong', { text: e.pago_ate ? fmtData(e.pago_ate) : '—' })),
-        h('div', { class: 'info' }, h('span', { class: 'rotulo-peq', text: 'Mensalidade' }), h('strong', { text: e.valor_centavos ? fmtReal(e.valor_centavos) : '—' }))),
-      h('p', { class: 'dica', text: 'Sem internet, o sistema continua funcionando até 3 dias depois da data "pago até".' }),
-      h('div', { class: 'acoes-esq' }, botao({ texto: 'Ir para pagamento', icone: 'cartao', classe: 'btn-pri', aoClicar: () => UI.app.mostrarPagamento({ podeVoltar: true }) })));
+      h('div', { class: 'assin-topo' },
+        h('div', { class: ['contagem', 'contagem-' + nivel] },
+          h('span', { class: 'contagem-num', text: typeof d === 'number' ? String(Math.max(0, d)) : '—' }),
+          h('div', { class: 'contagem-txt' },
+            h('strong', { text: typeof d === 'number' ? (vencida || d < 0 ? 'Vencida' : d === 0 ? 'Vence hoje' : d === 1 ? 'Falta 1 dia' : `Faltam ${d} dias`) : 'Sem pagamento ainda' }),
+            h('span', { text: e.pago_ate ? `Pago até ${fmtData(e.pago_ate)}` : 'Faça o primeiro pagamento para liberar.' }),
+            h('span', { class: 'contagem-barra' }, barra))),
+        h('div', { class: 'assin-grade' },
+          h('div', { class: 'info' }, h('span', { class: 'rotulo-peq', text: 'Situação' }), selo(nomeSit, tipoSit)),
+          h('div', { class: 'info' }, h('span', { class: 'rotulo-peq', text: 'Pago até' }), h('strong', { text: e.pago_ate ? fmtData(e.pago_ate) : '—' })),
+          h('div', { class: 'info' }, h('span', { class: 'rotulo-peq', text: 'Mensalidade' }), h('strong', { text: fmtReal(e.valor_centavos || 9990) })))),
+      h('ul', { class: 'assin-inclui' }, P.BENEFICIOS.map((t) => h('li', null, icone('check', 14), h('span', { text: t })))),
+      h('div', { class: 'acoes-esq' },
+        botao({ texto: 'Pagar agora', icone: 'cartao', classe: 'btn-pri', aoClicar: () => UI.app.mostrarPagamento({ podeVoltar: true }) }),
+        h('span', { class: 'dica dica-meio', text: 'Pagando antes, o novo mês é somado ao fim do período atual. Você não perde nenhum dia.' })));
+
+    const l = Array.isArray(e.historico) ? e.historico : [];
+    limpar(hist);
+    if (!l.length) { hist.appendChild(estadoVazio({ icone: 'documento', titulo: 'Nenhum pagamento ainda', texto: 'Os pagamentos confirmados aparecem aqui.' })); return; }
+    const FORMAS = { PIX: 'Pix', BOLETO: 'Boleto', MANUAL: 'Liberação manual', ADMIN: 'Liberação manual' };
+    hist.append(
+      h('div', { class: 'hist-cab' }, ['Data', 'Forma', 'Referência', 'Valor'].map((t) => h('span', { text: t }))),
+      ...l.map((p) => h('div', { class: 'hist-linha' },
+        h('span', { text: fmtDataHora(p.pago_em) }),
+        h('span', { text: FORMAS[p.forma] || p.forma || '—' }),
+        h('span', { text: p.referencia || 'Mensalidade' }),
+        h('span', { class: 'num forte', text: p.valor_centavos != null ? fmtReal(p.valor_centavos) : '—' }))));
   }
 
   UI.telas.configuracoes = { render };

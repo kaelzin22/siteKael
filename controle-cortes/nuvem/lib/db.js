@@ -1,26 +1,27 @@
 'use strict';
 // Banco da nuvem (SQLite embutido do Node 22). Um arquivo: DATA_DIR/nuvem.db.
+// Esquema v3: conta = login (usuario + senha); perfis só com nome (máx. 3), sem senha.
 
 const fs = require('node:fs');
 const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 
-function abrirBanco(dataDir) {
-  fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-  const db = new DatabaseSync(path.join(dataDir, 'nuvem.db'));
-  db.exec(`
+const ESQUEMA = `
     PRAGMA journal_mode = WAL;
     PRAGMA synchronous = NORMAL;
     PRAGMA foreign_keys = ON;
     PRAGMA busy_timeout = 5000;
 
-    -- Conta = empresa cliente (quem paga). interna = conta própria do super admin.
+    -- Conta = empresa cliente (quem paga e quem faz login). super_admin = conta do dono do software.
     CREATE TABLE IF NOT EXISTS contas (
       id TEXT PRIMARY KEY,
+      nome TEXT NOT NULL,
+      usuario TEXT NOT NULL UNIQUE COLLATE NOCASE,
+      senha_hash TEXT NOT NULL,
       status TEXT NOT NULL DEFAULT 'pendente' CHECK (status IN ('pendente','ativa','atrasada','cancelada')),
       pago_ate TEXT,
       observacao TEXT NOT NULL DEFAULT '',
-      interna INTEGER NOT NULL DEFAULT 0,
+      super_admin INTEGER NOT NULL DEFAULT 0,
       asaas_cliente_id TEXT,
       asaas_cpf_cnpj TEXT,
       rev_atual INTEGER NOT NULL DEFAULT 0,
@@ -29,16 +30,14 @@ function abrirBanco(dataDir) {
       ultimo_acesso TEXT
     );
 
+    -- Perfil = pessoa que usa a conta (só o nome; sem senha). Máximo 3 por conta (regra no código).
     CREATE TABLE IF NOT EXISTS perfis (
       id TEXT PRIMARY KEY,
       conta_id TEXT NOT NULL REFERENCES contas(id) ON DELETE CASCADE,
       nome TEXT NOT NULL,
-      usuario TEXT NOT NULL UNIQUE COLLATE NOCASE,
-      senha_hash TEXT NOT NULL,
-      dono INTEGER NOT NULL DEFAULT 0,
-      super_admin INTEGER NOT NULL DEFAULT 0,
+      nome_chave TEXT NOT NULL,          -- nome em minúsculas, para impedir nomes repetidos na conta
       criado_em TEXT NOT NULL,
-      ultimo_acesso TEXT
+      UNIQUE (conta_id, nome_chave)
     );
     CREATE INDEX IF NOT EXISTS idx_perfis_conta ON perfis(conta_id);
 
@@ -57,7 +56,7 @@ function abrirBanco(dataDir) {
     CREATE TABLE IF NOT EXISTS sessoes (
       token_hash TEXT PRIMARY KEY,
       familia TEXT NOT NULL,
-      perfil_id TEXT NOT NULL REFERENCES perfis(id) ON DELETE CASCADE,
+      conta_id TEXT NOT NULL REFERENCES contas(id) ON DELETE CASCADE,
       aparelho_id TEXT NOT NULL REFERENCES aparelhos(id) ON DELETE CASCADE,
       criado_em TEXT NOT NULL,
       expira_em INTEGER NOT NULL,
@@ -65,7 +64,7 @@ function abrirBanco(dataDir) {
       revogado INTEGER NOT NULL DEFAULT 0
     );
     CREATE INDEX IF NOT EXISTS idx_sessoes_familia ON sessoes(familia);
-    CREATE INDEX IF NOT EXISTS idx_sessoes_perfil ON sessoes(perfil_id);
+    CREATE INDEX IF NOT EXISTS idx_sessoes_conta ON sessoes(conta_id);
 
     CREATE TABLE IF NOT EXISTS cortes (
       conta_id TEXT NOT NULL REFERENCES contas(id) ON DELETE CASCADE,
@@ -79,6 +78,7 @@ function abrirBanco(dataDir) {
       observacao TEXT NOT NULL DEFAULT '',
       entrada_por TEXT NOT NULL DEFAULT '',
       saida_por TEXT NOT NULL DEFAULT '',
+      alterado_por TEXT NOT NULL DEFAULT '',
       criado_em TEXT NOT NULL,
       alterado_em TEXT NOT NULL,
       excluido INTEGER NOT NULL DEFAULT 0,
@@ -101,17 +101,52 @@ function abrirBanco(dataDir) {
     );
     CREATE INDEX IF NOT EXISTS idx_cobrancas_conta ON cobrancas(conta_id, criado_em);
 
-    -- Idempotência do webhook: eventos já vistos e pagamentos já creditados.
+    -- Idempotência do webhook: eventos já vistos.
     CREATE TABLE IF NOT EXISTS eventos_asaas (
       id TEXT PRIMARY KEY,
       recebido_em TEXT NOT NULL
     );
-    CREATE TABLE IF NOT EXISTS pagamentos_creditados (
+    -- Pagamentos recebidos (cada pagamento_id credita 1 mês uma única vez). É o histórico da assinatura.
+    CREATE TABLE IF NOT EXISTS pagamentos (
       pagamento_id TEXT PRIMARY KEY,
-      conta_id TEXT NOT NULL,
-      creditado_em TEXT NOT NULL
+      conta_id TEXT NOT NULL REFERENCES contas(id) ON DELETE CASCADE,
+      pago_em TEXT NOT NULL,
+      valor_centavos INTEGER NOT NULL,
+      forma TEXT NOT NULL DEFAULT '',
+      pago_ate TEXT NOT NULL,
+      modo_teste INTEGER NOT NULL DEFAULT 0
     );
-  `);
+    CREATE INDEX IF NOT EXISTS idx_pagamentos_conta ON pagamentos(conta_id, pago_em);
+`;
+
+/**
+ * Banco antigo (v2: login no perfil, sem contas.usuario)? Não há clientes em produção com ele, então
+ * o arquivo é guardado ao lado (nuvem-v2-<data>.db.bak) e um banco v3 novo é criado.
+ */
+function guardarBancoAntigo(arquivo) {
+  if (!fs.existsSync(arquivo)) return false;
+  const db = new DatabaseSync(arquivo);
+  let antigo = false;
+  try {
+    const colunas = db.prepare("SELECT name FROM pragma_table_info('contas')").all().map((c) => c.name);
+    antigo = colunas.length > 0 && !colunas.includes('usuario');
+  } finally {
+    db.close();
+  }
+  if (!antigo) return false;
+  const carimbo = new Date().toISOString().replace(/[:.]/g, '-');
+  for (const sufixo of ['', '-wal', '-shm']) {
+    if (fs.existsSync(arquivo + sufixo)) fs.renameSync(arquivo + sufixo, arquivo.replace(/\.db$/, `-v2-${carimbo}.db${sufixo}.bak`));
+  }
+  return true;
+}
+
+function abrirBanco(dataDir) {
+  fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  const arquivo = path.join(dataDir, 'nuvem.db');
+  if (guardarBancoAntigo(arquivo)) console.warn('AVISO: banco da versão 2 encontrado; foi guardado como nuvem-v2-*.db.bak e um banco v3 novo foi criado.');
+  const db = new DatabaseSync(arquivo);
+  db.exec(ESQUEMA);
   return db;
 }
 

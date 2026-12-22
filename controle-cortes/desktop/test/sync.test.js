@@ -35,7 +35,7 @@ test('envia a fila, baixa novidades, trata offline e assinatura inativa', async 
   const n = nuvemFalsa();
   const eventos = [];
   let chamouInativa = 0;
-  const s = criarSincronizador({ chamar: n.chamar, perfil: p, aoMudar: (e) => eventos.push(e), aoAssinaturaInativa: async () => { chamouInativa++; } });
+  const s = criarSincronizador({ chamar: n.chamar, conta: p, aoMudar: (e) => eventos.push(e), aoAssinaturaInativa: async () => { chamouInativa++; } });
 
   p.criar(base, 'Ana');
   p.criar({ ...base, referencia: 'R2' }, 'Ana');
@@ -75,7 +75,7 @@ test('paginação e reset vindos da nuvem', async () => {
     n.cortes.set(id, { ...base, id, referencia: 'N' + i, entrada_por: 'X', saida_por: '', data_saida: null, observacao: '', criado_em: new Date().toISOString(), alterado_em: new Date().toISOString(), excluido: 0, rev: n.rev });
   }
   const p = criarStore({ pastaBase: pastaTemp(), cofre: cofreFalso }).criar('bia');
-  const s = criarSincronizador({ chamar: n.chamar, perfil: p });
+  const s = criarSincronizador({ chamar: n.chamar, conta: p });
   await s.agora();
   assert.equal(p.pesquisar({}).length, 5);
   assert.equal(p.dados.ultimo_rev, 5);
@@ -90,7 +90,7 @@ test('paginação e reset vindos da nuvem', async () => {
 test('várias chamadas simultâneas não sobrepõem rodadas', async () => {
   const n = nuvemFalsa();
   const p = criarStore({ pastaBase: pastaTemp(), cofre: cofreFalso }).criar('caio');
-  const s = criarSincronizador({ chamar: n.chamar, perfil: p });
+  const s = criarSincronizador({ chamar: n.chamar, conta: p });
   p.criar(base, 'Caio');
   await Promise.all([s.agora(), s.agora(), s.agora()]);
   assert.equal(n.cortes.size, 1);

@@ -1,72 +1,99 @@
 'use strict';
-// Painel do super admin: lista todas as contas clientes e libera/bloqueia manualmente.
+// Painel do super admin (aba Clientes): lista as contas clientes e aplica ações manuais.
+// Toda ação exige a SENHA do super admin no corpo (conferida no banco a cada pedido).
 // O admin vê dados de cadastro e totais, nunca os cortes em si.
 
-const { falha, texto, dataValida, hojeBrasil, somarMeses } = require('./util');
-const { licencaAtiva } = require('./auth');
+const cripto = require('./cripto');
+const { transacao } = require('./db');
+const { falha, texto, dataValida, hojeBrasil } = require('./util');
+const { licencaAtiva, statusEfetivo, diasRestantes } = require('./auth');
+const { creditarMes } = require('./pagamento');
 
-const STATUS = new Set(['pendente', 'ativa', 'atrasada', 'cancelada']);
+const ACOES = new Set(['mais_um_mes', 'bloquear', 'desbloquear', 'definir_vencimento', 'observacao']);
 
+/** Rotas de admin exigem super_admin = 1 lido do banco (não do token). */
 function exigirAdmin(euAuth) {
-  if (!euAuth.perfil.super_admin) falha(403, 'Apenas o administrador do sistema.', 'PROIBIDO');
+  if (!euAuth.conta.super_admin) falha(403, 'Apenas o administrador do sistema.', 'PROIBIDO');
 }
+
+function montarCliente(ctx, c, hoje) {
+  const perfis = ctx.db.prepare('SELECT nome FROM perfis WHERE conta_id = ? ORDER BY criado_em, nome').all(c.id).map((p) => p.nome);
+  return {
+    conta_id: c.id,
+    nome: c.nome,
+    usuario: c.usuario,
+    perfis,
+    status: statusEfetivo(c, hoje),
+    pago_ate: c.pago_ate || null,
+    dias_restantes: diasRestantes(c, hoje),
+    licenca_ativa: licencaAtiva(c, hoje),
+    aparelhos: c.aparelhos,
+    cortes: c.cortes,
+    ultimo_pagamento: c.ultimo_pagamento || null,
+    criado_em: c.criado_em,
+    ultimo_acesso: c.ultimo_acesso,
+    observacao: c.observacao,
+  };
+}
+
+const SQL_CLIENTES = `
+  SELECT c.*,
+    (SELECT COUNT(*) FROM aparelhos a WHERE a.conta_id = c.id) AS aparelhos,
+    (SELECT COUNT(*) FROM cortes k WHERE k.conta_id = c.id AND k.excluido = 0) AS cortes,
+    (SELECT MAX(p.pago_em) FROM pagamentos p WHERE p.conta_id = c.id) AS ultimo_pagamento
+  FROM contas c WHERE c.super_admin = 0`;
 
 function listar(ctx, euAuth) {
   exigirAdmin(euAuth);
-  const db = ctx.db;
   const hoje = hojeBrasil(ctx.agora());
-  const contas = db.prepare(`
-    SELECT c.*,
-      (SELECT COUNT(*) FROM aparelhos a WHERE a.conta_id = c.id) AS aparelhos,
-      (SELECT COUNT(*) FROM cortes k WHERE k.conta_id = c.id AND k.excluido = 0) AS cortes
-    FROM contas c WHERE c.interna = 0 ORDER BY c.criado_em`).all();
-  const perfisDe = db.prepare('SELECT nome, usuario, dono, ultimo_acesso FROM perfis WHERE conta_id = ? ORDER BY dono DESC, criado_em');
-  return contas.map((c) => {
-    const perfis = perfisDe.all(c.id);
-    const dono = perfis.find((p) => p.dono) || perfis[0] || { nome: '', usuario: '' };
-    return {
-      conta_id: c.id,
-      nome: dono.nome,
-      usuario_dono: dono.usuario,
-      usuarios: perfis.map((p) => ({ nome: p.nome, usuario: p.usuario, dono: !!p.dono })),
-      status: c.status,
-      pago_ate: c.pago_ate,
-      licenca_ativa: licencaAtiva(c, hoje),
-      observacao: c.observacao,
-      aparelhos: c.aparelhos,
-      cortes: c.cortes,
-      criado_em: c.criado_em,
-      ultimo_acesso: c.ultimo_acesso,
-    };
-  });
+  return ctx.db.prepare(SQL_CLIENTES + ' ORDER BY c.criado_em').all().map((c) => montarCliente(ctx, c, hoje));
 }
 
 /**
- * {status?, pago_ate?, observacao?}. Se liberar ('ativa') sem pago_ate futuro, libera por 1 mês a partir de hoje.
- * 'cancelada' bloqueia na hora, mesmo com pago_ate no futuro.
+ * PUT /v1/admin/clientes/:id {acao, senha, pago_ate?, observacao?}.
+ * - mais_um_mes: +1 mês a partir de max(hoje, pago_ate), status 'ativa' (mesma regra do pagamento).
+ * - bloquear: status 'cancelada' (bloqueia na hora, mesmo com pago_ate no futuro).
+ * - desbloquear: 'ativa' se pago_ate ≥ hoje; senão continua bloqueado até pagar ('atrasada' ou 'pendente').
+ * - definir_vencimento: pago_ate = YYYY-MM-DD (conta bloqueada continua bloqueada; senão o status segue a data).
+ * - observacao: texto livre (≤500).
+ * `antesDeConferir`/`aoErrarSenha` vêm do app.js para limitar as tentativas de senha errada.
  */
-function atualizar(ctx, euAuth, contaId, corpo) {
+function acao(ctx, euAuth, contaId, corpo, { antesDeConferir = () => {}, aoErrarSenha = () => {} } = {}) {
   exigirAdmin(euAuth);
+  const tipo = corpo.acao;
+  if (typeof tipo !== 'string' || !ACOES.has(tipo)) falha(400, 'Ação inválida.', 'DADOS_INVALIDOS');
+  antesDeConferir();
+  const senha = typeof corpo.senha === 'string' ? corpo.senha : '';
+  if (!senha || !cripto.conferirSenha(senha, euAuth.conta.senha_hash)) {
+    aoErrarSenha();
+    falha(400, 'Senha do administrador incorreta.', 'SENHA_INCORRETA');
+  }
   const db = ctx.db;
-  const conta = db.prepare('SELECT * FROM contas WHERE id = ? AND interna = 0').get(String(contaId));
+  const conta = db.prepare('SELECT * FROM contas WHERE id = ? AND super_admin = 0').get(String(contaId));
   if (!conta) falha(404, 'Cliente não encontrado.', 'NAO_ENCONTRADO');
-  const novo = { status: conta.status, pago_ate: conta.pago_ate, observacao: conta.observacao };
-  if (corpo.status !== undefined) {
-    if (!STATUS.has(corpo.status)) falha(400, 'Status inválido.', 'DADOS_INVALIDOS');
-    novo.status = corpo.status;
-  }
-  if (corpo.pago_ate !== undefined) {
-    if (corpo.pago_ate !== null && !dataValida(corpo.pago_ate)) falha(400, 'Data "pago até" inválida.', 'DADOS_INVALIDOS');
-    novo.pago_ate = corpo.pago_ate;
-  }
-  if (corpo.observacao !== undefined) novo.observacao = texto(corpo.observacao, 'a observação', { max: 500 });
   const hoje = hojeBrasil(ctx.agora());
-  if (novo.status === 'ativa' && (!novo.pago_ate || novo.pago_ate < hoje) && corpo.pago_ate === undefined) {
-    novo.pago_ate = somarMeses(hoje, 1);
-  }
-  db.prepare('UPDATE contas SET status = ?, pago_ate = ?, observacao = ? WHERE id = ?')
-    .run(novo.status, novo.pago_ate, novo.observacao, conta.id);
-  return listar(ctx, euAuth).find((c) => c.conta_id === conta.id);
+
+  transacao(db, () => {
+    if (tipo === 'mais_um_mes') {
+      creditarMes(ctx, conta.id);
+    } else if (tipo === 'bloquear') {
+      db.prepare(`UPDATE contas SET status = 'cancelada' WHERE id = ?`).run(conta.id);
+    } else if (tipo === 'desbloquear') {
+      const status = conta.pago_ate && conta.pago_ate >= hoje ? 'ativa' : conta.pago_ate ? 'atrasada' : 'pendente';
+      db.prepare('UPDATE contas SET status = ? WHERE id = ?').run(status, conta.id);
+    } else if (tipo === 'definir_vencimento') {
+      if (!dataValida(corpo.pago_ate)) falha(400, 'Data de vencimento inválida (use AAAA-MM-DD).', 'DADOS_INVALIDOS');
+      let status = conta.status;
+      if (status !== 'cancelada') {
+        if (corpo.pago_ate >= hoje) status = 'ativa';
+        else status = status === 'pendente' ? 'pendente' : 'atrasada';
+      }
+      db.prepare('UPDATE contas SET pago_ate = ?, status = ? WHERE id = ?').run(corpo.pago_ate, status, conta.id);
+    } else if (tipo === 'observacao') {
+      db.prepare('UPDATE contas SET observacao = ? WHERE id = ?').run(texto(corpo.observacao, 'a observação', { max: 500 }), conta.id);
+    }
+  });
+  return montarCliente(ctx, db.prepare(SQL_CLIENTES + ' AND c.id = ?').get(conta.id), hoje);
 }
 
-module.exports = { listar, atualizar };
+module.exports = { ACOES, listar, acao };

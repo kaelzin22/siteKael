@@ -24,7 +24,7 @@ function lerConfig(sobrescrever = {}) {
   return {
     porta: Number(env.PORT) || 3000,
     dataDir: env.DATA_DIR || path.join(__dirname, '..', 'dados'),
-    mensalidadeCentavos: Number.parseInt(env.MENSALIDADE_CENTAVOS, 10) > 0 ? Number.parseInt(env.MENSALIDADE_CENTAVOS, 10) : 4990,
+    mensalidadeCentavos: Number.parseInt(env.MENSALIDADE_CENTAVOS, 10) > 0 ? Number.parseInt(env.MENSALIDADE_CENTAVOS, 10) : 9990,
     asaasApiKey: env.ASAAS_API_KEY || '',
     asaasBaseUrl: env.ASAAS_BASE_URL || BASE_PADRAO,
     asaasWebhookToken: env.ASAAS_WEBHOOK_TOKEN || '',
@@ -36,6 +36,7 @@ function lerConfig(sobrescrever = {}) {
     limiteRenovar: 120,    // por IP a cada 15 min
     limiteEntrarUsuario: 20, // por usuário a cada 15 min (ataque distribuído contra uma senha)
     limitePagamento: 10,   // cobranças geradas por conta a cada hora
+    limiteSenhaAdmin: 5,   // senhas erradas nas ações da aba Clientes, por conta admin, a cada 15 min
     // Atrás de proxy reverso (Caddy/Nginx) o IP real vem no X-Forwarded-For. Só ligue se o Node
     // NÃO estiver exposto direto na internet (senão o cliente forja o cabeçalho).
     confiarProxy: env.CONFIAR_PROXY === '1',
@@ -57,6 +58,8 @@ function criarNuvem(sobrescrever = {}) {
     agora: agora || (() => new Date()),
     asaas: criarAsaas({ apiKey: config.asaasApiKey, baseUrl: config.asaasBaseUrl, fetch }),
   };
+  // Modo teste: sem ASAAS_API_KEY e fora de produção. Só nele existe POST /v1/pagamento/simular.
+  ctx.modoTeste = ctx.asaas.modoTeste && process.env.NODE_ENV !== 'production';
 
   if (auth.criarSuperAdmin(ctx, config.adminUsuario, config.adminSenha)) {
     console.log(`Super admin "${config.adminUsuario}" criado.`);
@@ -64,7 +67,8 @@ function criarNuvem(sobrescrever = {}) {
   if (config.adminPadrao) {
     console.warn('AVISO: usando usuário/senha padrão do super admin. Defina ADMIN_USUARIO e ADMIN_SENHA em produção.');
   }
-  if (ctx.asaas.modoTeste) console.warn('AVISO: ASAAS_API_KEY não definida — pagamentos em MODO TESTE.');
+  if (ctx.modoTeste) console.warn('AVISO: ASAAS_API_KEY não definida — pagamentos em MODO TESTE (rota de simular pagamento ligada).');
+  else if (ctx.asaas.modoTeste) console.warn('AVISO: produção sem ASAAS_API_KEY — as cobranças geradas são falsas e só o admin consegue liberar contas.');
   if (!config.asaasWebhookToken) console.warn('AVISO: ASAAS_WEBHOOK_TOKEN não definido — webhook do Asaas recusará tudo.');
 
   const limites = {
@@ -73,6 +77,7 @@ function criarNuvem(sobrescrever = {}) {
     renovar: criarLimitador({ maximo: config.limiteRenovar, janelaMs: 15 * 60_000 }),
     entrarUsuario: criarLimitador({ maximo: config.limiteEntrarUsuario, janelaMs: 15 * 60_000 }),
     pagamento: criarLimitador({ maximo: config.limitePagamento, janelaMs: 60 * 60_000 }),
+    senhaAdmin: criarLimitador({ maximo: config.limiteSenhaAdmin, janelaMs: 15 * 60_000 }),
   };
 
   // Cada rota: [método, regex, handler(req, params, url) -> dados, opções]
@@ -100,10 +105,12 @@ function criarNuvem(sobrescrever = {}) {
     ['POST', /^\/v1\/renovar$/, async (req) => { limites.renovar('n:' + ip(req)); return auth.renovar(ctx, await corpo(req)); }],
     ['POST', /^\/v1\/sair$/, async (req) => auth.sair(ctx, req, await corpo(req))],
     ['GET', /^\/v1\/eu$/, async (req) => contas.eu(ctx, logado(req))],
-    ['PUT', /^\/v1\/perfil$/, async (req) => { const eu = logado(req); return contas.mudarPerfil(ctx, eu, await corpo(req)); }],
-    ['POST', /^\/v1\/perfil\/senha$/, async (req) => { const eu = logado(req); return contas.mudarSenha(ctx, eu, await corpo(req)); }],
+    ['PUT', /^\/v1\/conta$/, async (req) => { const eu = logado(req); return contas.mudarConta(ctx, eu, await corpo(req)); }],
+    ['POST', /^\/v1\/conta\/senha$/, async (req) => { const eu = logado(req); return contas.mudarSenha(ctx, eu, await corpo(req)); }],
     ['GET', /^\/v1\/perfis$/, async (req) => contas.listarPerfis(ctx, logado(req))],
     ['POST', /^\/v1\/perfis$/, async (req) => { const eu = logado(req); return contas.criarPerfil(ctx, eu, await corpo(req)); }],
+    ['PUT', /^\/v1\/perfis\/([0-9a-fA-F-]{36})$/, async (req, p) => { const eu = logado(req); return contas.renomearPerfil(ctx, eu, p[1], await corpo(req)); }],
+    ['DELETE', /^\/v1\/perfis\/([0-9a-fA-F-]{36})$/, async (req, p) => contas.excluirPerfil(ctx, logado(req), p[1])],
     ['GET', /^\/v1\/aparelhos$/, async (req) => contas.listarAparelhos(ctx, logado(req))],
     ['DELETE', /^\/v1\/aparelhos\/([0-9a-fA-F-]{36})$/, async (req, p) => contas.removerAparelho(ctx, logado(req), p[1])],
     ['GET', /^\/v1\/sync$/, async (req, p, url) => sync.baixar(ctx, comLicenca(req), url.searchParams)],
@@ -114,16 +121,30 @@ function criarNuvem(sobrescrever = {}) {
       limites.pagamento('p:' + eu.conta.id); // cada chamada cria cobrança no Asaas
       return pagamento.gerar(ctx, eu, await corpo(req));
     }],
+    // Só existe em modo teste; em produção (ou com ASAAS_API_KEY) responde 404 como rota inexistente.
+    ...(ctx.modoTeste ? [['POST', /^\/v1\/pagamento\/simular$/, async (req) => {
+      const eu = logado(req);
+      limites.pagamento('p:' + eu.conta.id);
+      return pagamento.simular(ctx, eu);
+    }]] : []),
     ['POST', /^\/v1\/webhooks\/asaas$/, async (req) => pagamento.webhook(ctx, req, await corpo(req))],
     ['GET', /^\/v1\/admin\/clientes$/, async (req) => admin.listar(ctx, logado(req))],
-    ['PUT', /^\/v1\/admin\/clientes\/([0-9a-fA-F-]{36})$/, async (req, p) => { const eu = logado(req); return admin.atualizar(ctx, eu, p[1], await corpo(req)); }],
+    ['PUT', /^\/v1\/admin\/clientes\/([0-9a-fA-F-]{36})$/, async (req, p) => {
+      const eu = logado(req);
+      const c = await corpo(req);
+      const chave = 'adm:' + eu.conta.id;
+      return admin.acao(ctx, eu, p[1], c, {
+        antesDeConferir: () => limites.senhaAdmin.conferir(chave),
+        aoErrarSenha: () => limites.senhaAdmin(chave),
+      });
+    }],
   ];
 
   async function tratar(req, res) {
     try {
       const url = new URL(req.url, 'http://localhost');
       const caminho = url.pathname.replace(/\/+$/, '') || '/';
-      if (caminho === '/' || caminho === '/v1') return enviarJson(res, 200, { app: 'controle-cortes-nuvem', versao: 2, ok: true });
+      if (caminho === '/' || caminho === '/v1') return enviarJson(res, 200, { app: 'controle-cortes-nuvem', versao: 3, ok: true });
       let achouCaminho = false;
       for (const [metodo, regex, fn] of rotas) {
         const m = caminho.match(regex);

@@ -18,7 +18,7 @@
     const filtroEl = h('div', { class: 'filtro-ativo', hidden: true });
     const corpo = h('div', { class: 'tabela-corpo' }, carregando());
     const tituloLista = h('h2', { text: 'Cortes em estoque' });
-    const subLista = h('p', { text: 'Do mais antigo para o mais recente.' });
+    const subLista = h('p', { text: 'Mais recentes primeiro.' });
 
     limpar(alvo).append(
       h('div', { class: 'pagina-topo' }, h('div', null, h('h1', { text: 'Estoque' }), h('p', { class: 'sub', text: 'O que está com você agora.' }))),
@@ -52,7 +52,7 @@
       const nCli = r.porCliente.length;
       limpar(cards).append(
         stat('camadas', 'Cortes em estoque', fmtNum(r.cortes), nCli ? `de ${fmtNum(nCli)} cliente(s)` : 'nenhum cliente com corte'),
-        stat('camiseta', 'Peças em estoque', fmtNum(r.pecas), r.cortes ? `média de ${fmtNum(Math.round(r.pecas / r.cortes))} por corte` : '—'),
+        stat('caixa', 'Peças em estoque', fmtNum(r.pecas), r.cortes ? `média de ${fmtNum(Math.round(r.pecas / r.cortes))} por corte` : '—'),
         stat('dinheiro', 'Valor em estoque', fmtReal(r.valor_centavos), r.pecas ? `média de ${fmtReal(Math.round(r.valor_centavos / r.pecas))} por peça` : '—'));
     }
 
@@ -92,9 +92,11 @@
       desenharFiltro();
       let l;
       try { l = await cc().estoque.listar(memoria.cliente ? { cliente: memoria.cliente } : {}); }
-      catch (err) { limpar(corpo).appendChild(estadoVazio({ icone: 'alerta', titulo: 'Não foi possível carregar', texto: err.message })); return; }
+      catch (err) { if (UI.app.tratarErro(err, true)) return; limpar(corpo).appendChild(estadoVazio({ icone: 'alerta', titulo: 'Não foi possível carregar', texto: err.message })); return; }
+      // Sempre do último registro para o mais antigo (data de entrada, depois hora do lançamento).
+      l = l.slice().sort((a, b) => (b.data_entrada || '').localeCompare(a.data_entrada || '') || String(b.criado_em || '').localeCompare(String(a.criado_em || '')));
       limpar(corpo);
-      subLista.textContent = l.length ? `${fmtNum(l.length)} corte(s), do mais antigo para o mais recente.` : 'Do mais antigo para o mais recente.';
+      subLista.textContent = l.length ? `${fmtNum(l.length)} corte(s) · mais recentes primeiro.` : 'Mais recentes primeiro.';
       if (!l.length) { corpo.appendChild(estadoVazio({ icone: 'caixa', titulo: 'Estoque vazio', texto: 'Nenhum corte em estoque no momento. Registre entradas na Home.' })); return; }
       l.forEach((c) => {
         const dias = diasEmEstoque(c);
@@ -114,7 +116,7 @@
 
     async function atualizar() {
       try { resumo = await cc().estoque.resumo(); }
-      catch (err) { UI.app.tratarErro(err); return; }
+      catch (err) { if (!UI.app.tratarErro(err, true)) limpar(corpo).appendChild(estadoVazio({ icone: 'alerta', titulo: 'Não foi possível carregar', texto: err.message })); return; }
       if (memoria.cliente && !resumo.porCliente.some((x) => x.cliente === memoria.cliente)) memoria.cliente = null;
       desenharCards(); desenharPorCliente(); await carregarLista();
     }

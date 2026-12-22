@@ -1,4 +1,7 @@
-// Controle de Cortes — casca do app: login → pagamento → app (barra superior + abas).
+// Controle de Cortes — casca do app (v3):
+// tela inicial (contas) → senha da conta → [pagamento] → escolher perfil → app (barra superior + abas).
+// A qualquer momento, se a licença vencer (evento sync com precisaPagar ou erro ASSINATURA_INATIVA),
+// tudo é fechado e a tela de pagamento aparece na hora.
 'use strict';
 (function () {
   const UI = window.UI;
@@ -6,7 +9,8 @@
   const cc = () => window.cc;
   const raiz = document.getElementById('raiz');
 
-  const estado = { login: null, aba: 'home', tela: null, sync: null, desligarSync: null };
+  // fase: 'inicial' | 'pagamento' | 'perfis' | 'app'
+  const estado = { login: null, aba: 'home', tela: null, sync: null, fase: 'inicial', telaCheia: null };
 
   const ABAS = [
     { id: 'home', icone: 'casa', nome: 'Home' },
@@ -14,65 +18,134 @@
     { id: 'estoque', icone: 'caixa', nome: 'Estoque' },
     { id: 'clientes', icone: 'pessoas', nome: 'Clientes', admin: true },
   ];
+  const ehAdmin = () => !!(estado.login && estado.login.conta && estado.login.conta.super_admin);
+
+  // Troca de tela cheia: desmonta a anterior (timers, ouvintes).
+  function trocarFase(fase, controle) {
+    if (estado.telaCheia && estado.telaCheia.desmontar) { try { estado.telaCheia.desmontar(); } catch (e) { console.error(e); } }
+    estado.telaCheia = controle || null;
+    estado.fase = fase;
+    fecharMenu();
+    fecharTodosModais();
+  }
 
   // ---------- Fluxo ----------
   function mostrarInicial() {
-    estado.login = null; estado.tela = null;
-    if (estado.desligarSync) { estado.desligarSync(); estado.desligarSync = null; }
-    fecharTodosModais();
+    estado.login = null; estado.tela = null; estado.aba = 'home';
+    trocarFase('inicial');
     document.body.className = 'fora';
     UI.telas.inicial.mostrar(raiz);
   }
 
-  function aposLogin(est, opcoes = {}) {
+  // Depois de digitar a senha da conta (entrar) ou de criar a conta.
+  function aposAbrirConta(est, opcoes = {}) {
     estado.login = est;
-    fecharTodosModais();
-    if (est.precisaPagar && !est.perfil.super_admin) return mostrarPagamento({ novaConta: !!opcoes.novaConta });
+    estado.aba = 'home';
+    if (est.precisaPagar && !ehAdmin()) return mostrarPagamento({ novaConta: !!opcoes.novaConta });
+    mostrarEscolherPerfil();
+  }
+
+  function mostrarEscolherPerfil() {
+    trocarFase('perfis');
+    document.body.className = 'fora';
+    UI.telas.perfis.mostrar(raiz, { login: estado.login });
+  }
+
+  // Perfil escolhido → app.
+  function entrarComPerfil(est) {
+    estado.login = est;
     estado.aba = 'home';
     mostrarApp();
   }
 
-  function mostrarPagamento({ podeVoltar = false, novaConta = false } = {}) {
+  // mostrarPagamento({podeVoltar, novaConta, venceu})
+  function mostrarPagamento(opcoes = {}) {
+    trocarFase('pagamento');
     document.body.className = 'fora';
-    UI.telas.pagamento.mostrar(raiz, { login: estado.login, podeVoltar, novaConta });
+    const ctrl = UI.telas.pagamento.mostrar(raiz, { login: estado.login, ...opcoes });
+    estado.telaCheia = ctrl || null;
   }
 
-  async function sair() {
-    fecharTodosModais();
-    try { await cc().sair(); } catch (err) { /* mesmo sem internet a sessão local é encerrada */ }
+  // Chamado pela tela de pagamento quando o pagamento caiu.
+  function aposPagamento(est) {
+    if (est) estado.login = est;
+    estado.login.precisaPagar = false;
+    if (estado.login.perfilAtual) mostrarApp();
+    else mostrarEscolherPerfil();
+  }
+
+  // Licença venceu agora: trava tudo e vai para o pagamento.
+  function venceu() {
+    if (!estado.login || ehAdmin() || estado.fase === 'pagamento' || estado.fase === 'inicial') return;
+    estado.login.precisaPagar = true;
+    mostrarPagamento({ venceu: true });
+  }
+
+  async function sairDaConta() {
+    try { await cc().sairDaConta(); } catch (err) { /* mesmo sem internet a conta é fechada neste computador */ }
     mostrarInicial();
   }
+
+  function trocarPerfil() { mostrarEscolherPerfil(); }
 
   // Erros: códigos especiais mudam de tela; outros viram toast (a menos que "silencioso").
   function tratarErro(err, silencioso) {
     const c = err && err.codigo;
-    if (c === 'ASSINATURA_INATIVA') {
-      toast('Sua assinatura não está ativa. Regularize o pagamento para continuar.', 'erro');
-      if (estado.login) { estado.login.precisaPagar = true; mostrarPagamento(); }
-      return;
+    if (c === 'ASSINATURA_INATIVA') { venceu(); return true; }
+    if (c === 'PERFIL_NAO_ESCOLHIDO') {
+      if (estado.fase === 'app') { toast('Escolha um perfil para continuar.', 'info'); mostrarEscolherPerfil(); }
+      return true;
     }
-    if (c === 'SESSAO_EXPIRADA' || c === 'NAO_AUTENTICADO' || c === 'APARELHO_REMOVIDO') {
-      toast(err.message || 'Faça login novamente.', 'erro');
-      mostrarInicial(); return;
+    if (c === 'SESSAO_EXPIRADA' || c === 'NAO_AUTENTICADO' || c === 'APARELHO_REMOVIDO' || c === 'SESSAO_REVOGADA') {
+      if (estado.fase !== 'inicial') { toast(err.message || 'Abra a conta novamente.', 'erro'); mostrarInicial(); }
+      return true;
     }
     if (!silencioso) toast((err && err.message) || 'Algo deu errado.', 'erro');
+    return false;
+  }
+
+  // ---------- Evento de sincronização (um só ouvinte, para o app inteiro) ----------
+  function aoSync(s) {
+    if (!s || !estado.login) return;
+    const antes = estado.sync;
+    estado.sync = s;
+    if (estado.fase === 'pagamento') {
+      const t = estado.telaCheia;
+      // Estava pagando adiantado (sistema liberado) e a licença venceu agora: vira a tela de pagamento obrigatória.
+      if (s.precisaPagar === true && t && t.obrigatorio === false && !ehAdmin()) { estado.login.precisaPagar = true; mostrarPagamento({ venceu: true }); return; }
+      if (t && t.aoSync) t.aoSync(s);
+      return;
+    }
+    if (s.precisaPagar === true && (estado.fase === 'app' || estado.fase === 'perfis')) { venceu(); return; }
+    if (estado.fase !== 'app') return;
+    // Perfil renomeado ou excluído em outro computador.
+    if ('perfilAtual' in s) {
+      const atual = estado.login.perfilAtual;
+      if (s.perfilAtual == null && atual) {
+        estado.login.perfilAtual = null;
+        toast(`O perfil "${atual.nome}" foi excluído em outro computador. Escolha um perfil.`, 'info');
+        mostrarEscolherPerfil(); return;
+      }
+      if (s.perfilAtual && atual && s.perfilAtual.id === atual.id && s.perfilAtual.nome !== atual.nome) { atual.nome = s.perfilAtual.nome; atualizarBarra(); }
+    }
+    desenharSync();
+    if ((s.recebidos > 0 || s.recebidas > 0) && estado.tela && estado.tela.atualizar && !document.querySelector('.modal-fundo')) estado.tela.atualizar();
+    if (antes && typeof antes.online === 'boolean' && typeof s.online === 'boolean' && antes.online !== s.online) {
+      toast(s.online ? 'Conexão restabelecida. Sincronizando...' : 'Sem internet. Você pode continuar usando; as alterações sobem depois.', s.online ? 'ok' : 'info');
+    }
   }
 
   // ---------- App ----------
   const els = {};
   function mostrarApp() {
+    trocarFase('app');
     document.body.className = 'dentro';
-    fecharTodosModais();
-    const login = estado.login;
-    const admin = !!login.perfil.super_admin;
+    const admin = ehAdmin();
 
-    // Perfil (esquerda) + menu
     els.perfilBtn = h('button', { class: 'barra-perfil', type: 'button', attrs: { 'aria-haspopup': 'menu', 'aria-expanded': 'false' } });
     els.menu = h('div', { class: 'menu-perfil', hidden: true, attrs: { role: 'menu' } });
-    // Abas
     els.abas = ABAS.filter((a) => !a.admin || admin).map((a) =>
       h('button', { class: 'aba', type: 'button', data: { aba: a.id }, on: { click: () => irPara(a.id) } }, icone(a.icone, 18), h('span', { text: a.nome })));
-    // Direita
     els.sync = h('button', { class: 'sync', type: 'button', title: 'Sincronizar agora' });
     els.config = h('button', { class: 'aba aba-config', type: 'button', data: { aba: 'configuracoes' }, title: 'Configurações', on: { click: () => irPara('configuracoes') } }, icone('engrenagem', 18), h('span', { text: 'Configurações' }));
     els.faixa = h('div', { class: 'faixa', hidden: true });
@@ -88,59 +161,61 @@
 
     atualizarBarra();
     els.perfilBtn.addEventListener('click', (e) => { e.stopPropagation(); alternarMenu(); });
-    document.addEventListener('click', fecharMenuFora);
     els.sync.addEventListener('click', sincronizarAgora);
-
-    // Faixa de aviso (assinatura atrasada / offline sem licença longa)
     desenharFaixa();
-
-    // Sincronização
-    if (estado.desligarSync) estado.desligarSync();
-    estado.desligarSync = null;
-    if (cc().on) {
-      const off = cc().on('sync', (s) => {
-        const antes = estado.sync;
-        estado.sync = s; desenharSync();
-        if (s && (s.recebidos > 0 || s.recebidas > 0) && estado.tela && estado.tela.atualizar && !document.querySelector('.modal-fundo')) estado.tela.atualizar();
-        if (s && s.precisaPagar && estado.login && !estado.login.perfil.super_admin && document.body.className === 'dentro') {
-          estado.login.precisaPagar = true; toast('Sua assinatura não está ativa. Regularize o pagamento para continuar.', 'erro'); mostrarPagamento(); return;
-        }
-        if (antes && typeof antes.online === 'boolean' && typeof s.online === 'boolean' && antes.online !== s.online) toast(s.online ? 'Conexão restabelecida. Sincronizando...' : 'Sem internet. Você pode continuar usando; as alterações sobem depois.', s.online ? 'ok' : 'info');
-      });
-      if (typeof off === 'function') estado.desligarSync = off;
-    }
-    cc().sync.estado().then((s) => { estado.sync = s; desenharSync(); }).catch(() => {});
+    if (estado.sync) desenharSync();
+    cc().sync.estado().then((s) => {
+      estado.sync = s;
+      if (s && s.precisaPagar === true) return venceu();
+      if (estado.fase === 'app') desenharSync();
+    }).catch(() => {});
 
     irPara(estado.aba || 'home');
   }
 
   function atualizarBarra() {
-    const p = estado.login.perfil;
-    limpar(els.perfilBtn).append(avatar(p.nome, 'avatar-barra'), h('span', { class: 'barra-perfil-nome', text: p.nome }), icone('baixo', 15, 'barra-perfil-seta'));
-    const papel = p.super_admin ? 'Administrador do sistema' : p.dono ? 'Dono da conta' : 'Perfil da conta';
+    if (!els.perfilBtn || !estado.login) return;
+    const l = estado.login;
+    const p = l.perfilAtual || { nome: '—' };
+    const conta = l.conta || {};
+    limpar(els.perfilBtn).append(
+      avatar(p.nome, 'avatar-barra'),
+      h('span', { class: 'barra-perfil-txt' }, h('span', { class: 'barra-perfil-nome', text: p.nome }), h('span', { class: 'barra-perfil-conta', text: conta.nome || '' })),
+      icone('baixo', 15, 'barra-perfil-seta'));
+    els.perfilBtn.title = `${p.nome} · ${conta.nome || ''}`;
+    const item = (ic, t, fn, cls) => h('button', { class: ['menu-item', cls], type: 'button', attrs: { role: 'menuitem' }, on: { click: () => { fecharMenu(); fn(); } } }, icone(ic, 17), h('span', { text: t }));
     limpar(els.menu).append(
-      h('div', { class: 'menu-cab' }, avatar(p.nome, 'avatar-m'), h('div', null, h('strong', { text: p.nome }), h('span', { text: '@' + p.usuario }), h('span', { class: 'menu-papel', text: papel }))),
-      h('button', { class: 'menu-item', type: 'button', attrs: { role: 'menuitem' }, on: { click: () => { fecharMenu(); irPara('configuracoes'); } } }, icone('engrenagem', 17), h('span', { text: 'Configurações' })),
-      h('button', { class: 'menu-item menu-sair', type: 'button', attrs: { role: 'menuitem' }, on: { click: () => { fecharMenu(); sair(); } } }, icone('sair', 17), h('span', { text: 'Sair' })));
+      h('div', { class: 'menu-cab' }, avatar(p.nome, 'avatar-m'),
+        h('div', null,
+          h('strong', { text: p.nome }),
+          h('span', { class: 'menu-conta' }, icone('predio', 13), h('span', { text: conta.nome || '' })),
+          conta.super_admin ? h('span', { class: 'menu-papel', text: 'Administrador do sistema' }) : null)),
+      item('trocar', 'Trocar perfil', trocarPerfil),
+      item('engrenagem', 'Configurações', () => irPara('configuracoes')),
+      h('div', { class: 'menu-sep' }),
+      item('sair', 'Sair da conta', sairDaConta, 'menu-sair'));
   }
   function alternarMenu() { const abrir = els.menu.hidden; els.menu.hidden = !abrir; els.perfilBtn.setAttribute('aria-expanded', String(abrir)); els.perfilBtn.classList.toggle('aberto', abrir); }
-  function fecharMenu() { if (!els.menu) return; els.menu.hidden = true; els.perfilBtn.setAttribute('aria-expanded', 'false'); els.perfilBtn.classList.remove('aberto'); }
-  function fecharMenuFora(e) { if (els.menu && !els.menu.hidden && !els.menu.contains(e.target)) fecharMenu(); }
+  function fecharMenu() { if (!els.menu) return; els.menu.hidden = true; if (els.perfilBtn) { els.perfilBtn.setAttribute('aria-expanded', 'false'); els.perfilBtn.classList.remove('aberto'); } }
+  document.addEventListener('click', (e) => { if (els.menu && !els.menu.hidden && !els.menu.contains(e.target)) fecharMenu(); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') fecharMenu(); });
 
+  // Faixa de aviso quando faltam poucos dias para vencer.
   function desenharFaixa() {
     const l = estado.login; const f = els.faixa;
+    if (!f) return;
     limpar(f); f.hidden = true; f.className = 'faixa';
-    if (l.perfil.super_admin) return;
-    if (l.conta && l.conta.status === 'atrasada') {
-      f.hidden = false; f.classList.add('faixa-perigo');
-      f.append(icone('alerta', 17), h('span', { text: `Sua mensalidade está atrasada${l.conta.pago_ate ? ' (pago até ' + fmtData(l.conta.pago_ate) + ')' : ''}. Regularize para não perder o acesso.` }),
-        botao({ texto: 'Pagar agora', icone: 'cartao', classe: 'btn-claro btn-peq', aoClicar: () => mostrarPagamento({ podeVoltar: true }) }));
-    }
+    if (!l || ehAdmin() || !l.conta) return;
+    const d = l.conta.dias_restantes;
+    if (typeof d !== 'number' || d > 5 || d < 0) return;
+    f.hidden = false; f.classList.add(d <= 1 ? 'faixa-perigo' : 'faixa-aviso');
+    const quando = d === 0 ? 'vence hoje' : d === 1 ? 'vence amanhã' : `vence em ${d} dias`;
+    f.append(icone('alerta', 17), h('span', { text: `Sua assinatura ${quando} (pago até ${fmtData(l.conta.pago_ate)}). Pague agora para não travar o sistema.` }),
+      botao({ texto: 'Pagar agora', icone: 'cartao', classe: 'btn-claro btn-peq', aoClicar: () => mostrarPagamento({ podeVoltar: true }) }));
   }
 
   function desenharSync() {
-    const s = estado.sync; const b = els.sync; if (!b || !s) return;
+    const s = estado.sync; const b = els.sync; if (!b || !s || !b.isConnected) return;
     let ic, txt, cls;
     if (s.online == null) { ic = 'nuvem'; cls = 'enviando'; txt = 'Conectando...'; }
     else if (s.sincronizando) { ic = 'atualizar'; cls = 'enviando'; txt = 'Sincronizando...'; }
@@ -157,16 +232,16 @@
     els.sync.classList.add('girando');
     try {
       const s = await cc().sync.agora();
-      if (s) { estado.sync = s; desenharSync(); }
+      if (s) { estado.sync = s; if (s.precisaPagar === true) return venceu(); desenharSync(); }
       toast('Sincronizado com a nuvem.');
       if (estado.tela && estado.tela.atualizar) estado.tela.atualizar();
     } catch (err) { tratarErro(err); }
-    finally { els.sync.classList.remove('girando'); }
+    finally { if (els.sync) els.sync.classList.remove('girando'); }
   }
 
   function irPara(aba) {
-    const admin = !!(estado.login && estado.login.perfil.super_admin);
-    if (aba === 'clientes' && !admin) aba = 'home';
+    if (estado.fase !== 'app') return;
+    if (aba === 'clientes' && !ehAdmin()) aba = 'home';
     estado.aba = aba;
     fecharMenu();
     [...els.abas, els.config].forEach((b) => { const sim = b.dataset.aba === aba; b.classList.toggle('ativa', sim); if (sim) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
@@ -179,17 +254,28 @@
 
   // Atalhos de teclado: Ctrl+1..4 trocam de aba.
   document.addEventListener('keydown', (e) => {
-    if (!estado.login || document.body.className !== 'dentro' || !e.ctrlKey || e.altKey) return;
+    if (estado.fase !== 'app' || !e.ctrlKey || e.altKey) return;
     const n = Number(e.key);
-    const visiveis = ABAS.filter((a) => !a.admin || estado.login.perfil.super_admin);
+    const visiveis = ABAS.filter((a) => !a.admin || ehAdmin());
     if (n >= 1 && n <= visiveis.length) { e.preventDefault(); fecharTodosModais(); irPara(visiveis[n - 1].id); }
   });
 
-  UI.app = { aposLogin, mostrarApp, mostrarPagamento, mostrarInicial, sair, tratarErro, atualizarBarra, irPara, estado };
+  // Atualiza o EstadoLogin guardado (ex.: depois de mudar o nome da conta ou dos perfis).
+  function atualizarLogin(parcial) {
+    if (!estado.login) return;
+    Object.assign(estado.login, parcial || {});
+    atualizarBarra(); desenharFaixa();
+  }
+
+  UI.app = {
+    aposAbrirConta, mostrarEscolherPerfil, entrarComPerfil, mostrarApp, mostrarPagamento, aposPagamento, mostrarInicial,
+    sairDaConta, trocarPerfil, tratarErro, atualizarBarra, atualizarLogin, irPara, venceu, estado,
+  };
 
   if (!window.cc) {
     limpar(raiz).appendChild(h('div', { class: 'tela-cheia centro' }, UI.estadoVazio({ icone: 'alerta', titulo: 'Erro ao iniciar', texto: 'A ponte do sistema (window.cc) não foi encontrada.' })));
     return;
   }
+  if (cc().on) cc().on('sync', aoSync);
   mostrarInicial();
 })();

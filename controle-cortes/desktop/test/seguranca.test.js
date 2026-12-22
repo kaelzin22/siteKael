@@ -32,8 +32,8 @@ function fetchServidorFalso({ deviceId, chaveLicenca, licencaFixa }) {
       status = 200;
       corpo = {
         access_token: 'falso', refresh_token: 'a'.repeat(64),
-        perfil: { id: 'p1', nome: 'Hacker', usuario: 'hacker', dono: true, super_admin: true },
-        conta: { id: 'c1', status: 'ativa', pago_ate: '2099-12-31' },
+        conta: { id: 'c1', nome: 'Hacker', usuario: 'hacker', status: 'ativa', pago_ate: '2099-12-31', dias_restantes: 9999, licenca_ativa: true, super_admin: true },
+        perfis: [{ id: PERFIL_ID, nome: 'Hacker' }],
         licenca: licencaFixa || assinar({
           conta_id: 'c1', perfil_id: 'p1', device_id: deviceId, status: 'ativa',
           emitido_em: new Date().toISOString(), valido_ate: '2099-12-31T00:00:00.000Z',
@@ -54,17 +54,20 @@ function nucleoCom(fetch, deviceId, extra = {}) {
 }
 
 const corteOk = { cliente: 'X', referencia: 'Y', total_pecas: 1, data_entrada: '2026-12-01' };
+const PERFIL_ID = '11111111-2222-4333-8444-555555555555';
 
 test('servidor falso dizendo super_admin/ativa com licença de outra chave NÃO libera o app', async () => {
   const deviceId = crypto.randomUUID();
   const outra = crypto.generateKeyPairSync('ed25519').privateKey;
   const nucleo = nucleoCom(fetchServidorFalso({ deviceId, chaveLicenca: outra }), deviceId);
   try {
-    const est = await nucleo.entrar({ usuario: 'hacker', senha: 'qualquer1', manterConectado: false });
+    const est = await nucleo.entrar({ usuario: 'hacker', senha: 'qualquer1' });
     assert.equal(est.licencaValida, false);
     assert.equal(est.precisaPagar, true, 'super_admin vindo do servidor não pode dispensar a licença');
+    await assert.rejects(nucleo.perfis.escolher(PERFIL_ID), (e) => e.codigo === 'ASSINATURA_INATIVA');
     await assert.rejects(nucleo.cortes.criar(corteOk), (e) => e.codigo === 'ASSINATURA_INATIVA');
     await assert.rejects(nucleo.cortes.pesquisar({}), (e) => e.codigo === 'ASSINATURA_INATIVA');
+    await assert.rejects(nucleo.estoque.resumo(), (e) => e.codigo === 'ASSINATURA_INATIVA');
   } finally {
     nucleo.encerrar();
   }
@@ -76,11 +79,11 @@ test('editar o arquivo local (super_admin, conta ativa) não libera o app', asyn
   const pastaDados = pastaTemp();
   const fetchFalso = fetchServidorFalso({ deviceId, chaveLicenca: outra });
   const n1 = nucleoCom(fetchFalso, deviceId, { pastaDados });
-  await n1.entrar({ usuario: 'hacker', senha: 'qualquer1', manterConectado: true });
+  await n1.entrar({ usuario: 'hacker', senha: 'qualquer1' });
   n1.encerrar();
-  const arquivo = path.join(pastaDados, 'perfis', 'hacker', 'dados.json');
+  const arquivo = path.join(pastaDados, 'contas', 'hacker', 'dados.json');
   const d = JSON.parse(fs.readFileSync(arquivo, 'utf8'));
-  d.perfil.super_admin = true;
+  d.conta.super_admin = true;
   d.conta.status = 'ativa';
   d.conta.pago_ate = '2099-12-31';
   fs.writeFileSync(arquivo, JSON.stringify(d));
@@ -89,8 +92,25 @@ test('editar o arquivo local (super_admin, conta ativa) não libera o app', asyn
   const n2 = nucleoCom(semRede, deviceId, { pastaDados });
   try {
     await assert.rejects(n2.entrar({ usuario: 'hacker', senha: 'qualquer1' }), (e) => e.codigo === 'SEM_INTERNET');
+    // e sem a senha não abre de jeito nenhum (não existe "manter conectado")
+    await assert.rejects(n2.entrar({ usuario: 'hacker' }), (e) => e.codigo === 'DADOS_INVALIDOS');
+    await assert.rejects(n2.entrar({ usuario: 'hacker', senha: 'errada' }), (e) => e.codigo === 'SENHA_INCORRETA');
   } finally {
     n2.encerrar();
+  }
+});
+
+test('servidor falso não consegue fazer o app abrir a conta sem senha', async () => {
+  const deviceId = crypto.randomUUID();
+  const nucleo = nucleoCom(fetchServidorFalso({ deviceId, chaveLicenca: chavesReais.privateKey }), deviceId);
+  try {
+    for (const senha of [undefined, null, '', 123, {}]) {
+      await assert.rejects(nucleo.entrar({ usuario: 'hacker', senha }), (e) => e.codigo === 'DADOS_INVALIDOS');
+    }
+    await assert.rejects(nucleo.registrar({ nome: 'X', usuario: 'hacker' }), (e) => e.codigo === 'DADOS_INVALIDOS');
+    await assert.rejects(nucleo.estadoLogin(), (e) => e.codigo === 'NAO_AUTENTICADO');
+  } finally {
+    nucleo.encerrar();
   }
 });
 
@@ -156,6 +176,7 @@ test('servidor falso reapresentando licença antiga (verdadeira) não zera a pro
   try {
     let est = await nucleo.entrar({ usuario: 'hacker', senha: 'qualquer1' });
     assert.equal(est.licencaValida, true);
+    await nucleo.perfis.escolher(PERFIL_ID);
     // O app é usado em março (licença já vencida)...
     relogio.agora = new Date('2030-03-01T12:00:00Z');
     assert.equal((await nucleo.sync.estado()).licencaValida, false);
@@ -164,6 +185,7 @@ test('servidor falso reapresentando licença antiga (verdadeira) não zera a pro
     est = await nucleo.estadoLogin();
     assert.equal(est.licencaValida, false);
     assert.equal(est.precisaPagar, true);
+    await assert.rejects(nucleo.cortes.pesquisar({}), (e) => e.codigo === 'ASSINATURA_INATIVA');
   } finally {
     nucleo.encerrar();
   }

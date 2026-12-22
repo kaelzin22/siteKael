@@ -35,15 +35,21 @@ test('isolamento entre contas e bypass de pagamento', async (t) => {
 
   await t.test('cliente não consegue mudar o próprio status/pago_ate', async () => {
     const s = await n.registrar();
-    let r = await n.chamar('PUT', '/v1/perfil', { token: s.access_token, corpo: { nome: 'X', status: 'ativa', pago_ate: '2099-01-01', super_admin: 1 } });
+    let r = await n.chamar('PUT', '/v1/conta', { token: s.access_token, corpo: { nome: 'X', status: 'ativa', pago_ate: '2099-01-01', super_admin: 1 } });
     assert.equal(r.status, 200);
     r = await n.chamar('PUT', '/v1/admin/clientes/' + s.conta.id, { token: s.access_token, corpo: { status: 'ativa', pago_ate: '2099-01-01' } });
     assert.equal(r.status, 403);
+    r = await n.chamar('PUT', '/v1/admin/clientes/' + s.conta.id, { token: s.access_token, corpo: { acao: 'mais_um_mes', senha: 'segredo123' } });
+    assert.equal(r.status, 403);
+    // criar perfil com campos de admin não vira admin
+    r = await n.chamar('POST', '/v1/perfis', { token: s.access_token, corpo: { nome: 'X', super_admin: 1 } });
+    assert.equal(r.status, 402);
     r = await n.chamar('GET', '/v1/admin/clientes', { token: s.access_token });
     assert.equal(r.status, 403);
     r = await n.chamar('GET', '/v1/eu', { token: s.access_token });
     assert.equal(r.dados.conta.status, 'pendente');
-    assert.equal(r.dados.perfil.super_admin, false);
+    assert.equal(r.dados.conta.super_admin, false);
+    assert.equal(r.dados.conta.pago_ate, null);
     r = await n.chamar('GET', '/v1/sync?desde=0', { token: s.access_token });
     assert.equal(r.status, 402);
   });
@@ -51,7 +57,9 @@ test('isolamento entre contas e bypass de pagamento', async (t) => {
   await t.test('sem token / token de sessão encerrada não acessa nada', async () => {
     const s = await n.registrar();
     await n.liberar(s.conta.id);
-    for (const [m, rota] of [['GET', '/v1/sync?desde=0'], ['GET', '/v1/eu'], ['GET', '/v1/aparelhos'], ['GET', '/v1/pagamento']]) {
+    for (const [m, rota] of [['GET', '/v1/sync?desde=0'], ['GET', '/v1/eu'], ['GET', '/v1/aparelhos'], ['GET', '/v1/pagamento'],
+      ['GET', '/v1/perfis'], ['POST', '/v1/perfis'], ['PUT', '/v1/conta'], ['POST', '/v1/conta/senha'], ['POST', '/v1/pagamento/simular'],
+      ['GET', '/v1/admin/clientes']]) {
       const r = await n.chamar(m, rota);
       assert.equal(r.status, 401, rota);
     }
@@ -88,7 +96,7 @@ test('isolamento entre contas e bypass de pagamento', async (t) => {
     assert.equal(r.status, 401);
     r = await n.chamar('POST', '/v1/webhooks/asaas', {
       headers: { 'asaas-access-token': 'token-webhook-teste' },
-      corpo: { id: 'evt_certo', event: 'PAYMENT_RECEIVED', payment: { id: pid, value: 49.9 } },
+      corpo: { id: 'evt_certo', event: 'PAYMENT_RECEIVED', payment: { id: pid, value: 99.9 } },
     });
     assert.equal((await n.chamar('GET', '/v1/eu', { token: s.access_token })).dados.conta.status, 'ativa');
   });
@@ -109,7 +117,7 @@ test('limites de tentativas: por usuário, por conta (cobranças) e IP atrás de
   const n = await subirNuvem({ limiteEntrarUsuario: 3, limitePagamento: 2, limiteEntrar: 4, confiarProxy: true });
   t.after(() => n.fechar());
   const s = await n.registrar();
-  const usuario = (await n.chamar('GET', '/v1/eu', { token: s.access_token })).dados.perfil.usuario;
+  const usuario = (await n.chamar('GET', '/v1/eu', { token: s.access_token })).dados.conta.usuario;
 
   await t.test('mesmo usuário vindo de IPs diferentes é limitado', async () => {
     let ultimo;

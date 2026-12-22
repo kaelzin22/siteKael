@@ -3,6 +3,107 @@
 Este documento é o **contrato** entre as partes do sistema. Quem mudar uma interface aqui descrita
 deve atualizar este arquivo.
 
+> **ATENÇÃO — versão 3.** A seção "v3" logo abaixo é o modelo atual e **substitui** qualquer coisa que
+> conflite com ela no resto do documento (o resto continua valendo onde não conflita).
+
+## v3 — Modelo atual (contas com senha, perfis sem senha)
+
+### Plano
+- Mensalidade **R$ 99,90** (`MENSALIDADE_CENTAVOS=9990`). Inclui: lançamentos e retiradas ilimitados,
+  até **3 usuários (perfis)**, até **3 computadores**, nuvem, backup automático, funciona sem internet.
+
+### Conceitos
+- **Conta** = a empresa (ex.: "Lavanderia Boa Esperança"). Tem `nome` (nome da conta, ≤80), `usuario`
+  (login, único global, 3–40, `[A-Za-z0-9._-]`) e **senha** (scrypt). A senha é pedida **toda vez** que a
+  conta é aberta no app. **Não existe "manter conectado".**
+- **Perfil** = pessoa que usa a conta (ex.: Moacir, Mikael, Kátia). **Máximo 3 por conta.** Só tem `id`
+  (UUID) e `nome` (1–40). **Sem senha.** Todos os perfis da conta veem **os mesmos registros**; cada
+  alteração grava o **nome do perfil** que fez (`entrada_por`, `saida_por`, `alterado_por`).
+  Excluir um perfil não apaga nada dos registros (o nome continua gravado neles).
+- **Aparelho**: máximo 3 por conta (como antes).
+- **Super admin**: é uma conta especial (`ADMIN_USUARIO`/`ADMIN_SENHA`, dev `mickael2254`/`mickael2254`)
+  que entra igual às outras, nunca paga, tem dados próprios isolados e vê a aba **Clientes**.
+
+### Vencimento e liberação
+- Licença ativa (servidor) ⇔ conta `ativa` **e** hoje (America/Sao_Paulo) ≤ `pago_ate`. **Sem tolerância.**
+  Admin: sempre ativa.
+- Licença assinada (offline): `valido_ate` = `pago_ate` às 23:59:59 de Brasília (admin: agora + 30 dias).
+- **No instante** em que a licença vence (app aberto ou ao abrir), o app **trava tudo** e mostra a tela de
+  pagamento (o núcleo agenda um timer para `valido_ate` e emite o evento `sync` com `precisaPagar: true`;
+  todas as funções de cortes/estoque/perfis rejeitam `ASSINATURA_INATIVA`).
+- **Liberação automática**: webhook do Asaas (`PAYMENT_RECEIVED`/`PAYMENT_CONFIRMED`) ativa e estende
+  `pago_ate` +1 mês a partir de max(hoje, pago_ate). Enquanto `precisaPagar`, o app consulta
+  `GET /v1/pagamento` a cada **5 s**; quando a conta fica ativa, renova a licença e emite `sync` com
+  `precisaPagar: false` → a tela libera sozinha, na hora.
+- **Modo teste** (sem `ASAAS_API_KEY` e `NODE_ENV` ≠ production): `POST /v1/pagamento/simular` marca a
+  cobrança atual como paga **pelo mesmo caminho do webhook**. Em produção essa rota responde 404.
+
+### API da nuvem (mudanças)
+| Rota | v3 |
+|---|---|
+| `POST /v1/registrar` | `{nome, usuario, senha, device_id, device_nome}` → cria conta `pendente` (sem perfis) + aparelho → **Sessão** |
+| `POST /v1/entrar` | `{usuario, senha, device_id, device_nome}` → **Sessão** |
+| **Sessão** | `{access_token, refresh_token, access_expira_em, conta:{id,nome,usuario,status,pago_ate,dias_restantes,licenca_ativa,super_admin}, perfis:[{id,nome}], licenca}` |
+| `GET /v1/eu` | `{conta, perfis, licenca}` |
+| `PUT /v1/conta` | `{nome}` (nome da conta) |
+| `POST /v1/conta/senha` | `{atual, nova}` (revoga as outras sessões) |
+| `GET /v1/perfis` | `[{id, nome, criado_em}]` |
+| `POST /v1/perfis` | `{nome}` → perfil. Máx 3 (`LIMITE_PERFIS`). Nome repetido na conta → `PERFIL_EXISTE`. Exige licença ativa |
+| `PUT /v1/perfis/:id` | `{nome}` renomear. Exige licença ativa |
+| `DELETE /v1/perfis/:id` | excluir (registros mantêm o nome). Exige licença ativa |
+| `GET /v1/pagamento` | `{status, pago_ate, dias_restantes, licenca_ativa, valor_centavos, cobranca_atual, modo_teste, historico:[{pago_em, valor_centavos, forma, referencia}]}` |
+| `POST /v1/pagamento/simular` | só modo teste → `{ok, pago_ate}` |
+| `PUT /v1/admin/clientes/:conta_id` | `{acao, senha, pago_ate?, observacao?}` — **`senha` do admin obrigatória** (`SENHA_INCORRETA`). `acao`: `mais_um_mes` (+1 mês a partir de max(hoje,pago_ate), status ativa), `bloquear` (status `cancelada`), `desbloquear` (status ativa se pago_ate ≥ hoje, senão continua bloqueado até pagar), `definir_vencimento` (`pago_ate` YYYY-MM-DD), `observacao` |
+| `GET /v1/admin/clientes` | `[{conta_id, nome, usuario, perfis:[nome], status, pago_ate, dias_restantes, licenca_ativa, aparelhos, cortes, ultimo_pagamento, criado_em, ultimo_acesso, observacao}]` |
+
+Cortes: campos `entrada_por`, `saida_por`, `alterado_por` (texto, nome do perfil, ≤40) enviados pelo app.
+
+### Ponte `window.cc` (v3 — substitui a lista antiga onde conflita)
+Antes de abrir a conta:
+- `cc.contasSalvas()` → `[{usuario, nome}]` contas já abertas neste computador (círculos da tela inicial).
+- `cc.registrar({nome, usuario, senha})` → `EstadoLogin` (vai para pagamento).
+- `cc.entrar({usuario, senha})` → `EstadoLogin`. **Sempre com senha.** Offline só se a conta já foi aberta
+  neste computador e a licença local ainda vale.
+- `cc.removerContaDoComputador({usuario, senha})`.
+
+Depois de abrir a conta:
+- `cc.estadoLogin()` → `EstadoLogin` = `{conta:{nome,usuario,status,pago_ate,dias_restantes,super_admin}, perfis:[{id,nome}], perfilAtual:{id,nome}|null, licencaValida, precisaPagar, offline}`
+- `cc.sairDaConta()` → volta à tela inicial.
+- `cc.perfis.listar()`, `cc.perfis.criar(nome)`, `cc.perfis.renomear(id, nome)`, `cc.perfis.excluir(id)`,
+  `cc.perfis.escolher(id)` → `EstadoLogin` (define o perfil atual; cortes exigem perfil escolhido →
+  `PERFIL_NAO_ESCOLHIDO`), `cc.perfis.atual()`.
+- `cc.conta.mudarNome(nome)`, `cc.conta.mudarSenha({atual, nova})`.
+- `cc.pagamento.estado()`, `cc.pagamento.gerar({forma, cpf_cnpj, nome})`, `cc.pagamento.simular()` (modo teste).
+- `cc.admin.clientes()`, `cc.admin.acao(conta_id, {acao, senha, pago_ate?, observacao?})`.
+- Continuam iguais: `cc.cortes.*`, `cc.estoque.*`, `cc.clientes()`, `cc.backup.*`, `cc.sync.*`,
+  `cc.aparelhos.*`, `cc.abrirExterno(url)`, `cc.on('sync', fn)`.
+- **Removidos**: `perfisSalvos`, `entrarAutomatico`, `definirManterConectado`, `removerPerfilDoComputador`,
+  `sair`, `perfil.*`, `admin.atualizarCliente`.
+
+Ordenação de `cc.cortes.pesquisar`: `saiu` → `data_saida` desc (depois `alterado_em` desc);
+`estoque` → `data_entrada` desc (depois `criado_em` desc); `todos` → último movimento desc
+(max(data_saida, data_entrada), depois `alterado_em` desc). Sempre do mais recente para o mais antigo.
+
+Dados locais: `userData/contas/<usuario>/dados.json`; backup em `Documentos/ControleCortes/<usuario>/`.
+
+### Fluxo de telas (v3)
+1. **Inicial**: sem contas salvas → escolher **Criar conta** ou **Entrar**. Com contas → **círculos com o nome
+   da conta** + círculo **"+"** (entrar em outra conta ou criar nova). Engrenagem → gerenciar contas deste
+   computador (remover, pede senha).
+2. Clicar no círculo → **sempre pede a senha** (sem "manter conectado").
+3. Se `precisaPagar` → **Pagamento**: plano R$ 99,90 com a lista do que inclui, situação/vencimento/dias
+   restantes, Pix ou boleto; detecta o pagamento sozinho (sem botão obrigatório); em modo teste, botão
+   "Simular pagamento (teste)".
+4. **Escolher perfil**: círculos dos perfis (até 3) + "+" para criar (se < 3); sem senha. Link "Sair da conta".
+5. **App**: canto superior esquerdo = círculo + **nome do perfil** (menu: Trocar perfil, Sair da conta).
+   Abas Home / Pesquisa / Estoque / Clientes (admin). Configurações: **Conta** (nome da conta, senha),
+   **Perfis** (criar/renomear/excluir, máx 3), Backup, Computadores, **Assinatura** (situação, pago até,
+   dias restantes com contador, histórico de pagamentos, pagar agora).
+6. **Clientes (admin)**: toda ação (mais um mês, bloquear, desbloquear, vencimento, observação) abre um modal
+   que **pede a senha do admin**.
+7. Visual: ícone de **peças = caixa** (nada de camiseta); na Home, ícone de **saída** com fundo **vermelho claro**
+   e seta vermelha (entrada continua como está).
+
 ## Visão geral
 
 ```
@@ -20,7 +121,7 @@ deve atualizar este arquivo.
 
 - **Nuvem é a fonte da verdade.** O app guarda uma cópia local para funcionar offline e sincroniza.
 - **Offline**: o app abre e funciona com a cópia local, desde que exista uma **licença válida** guardada
-  (assinada pela nuvem, válida até o fim do período pago + 3 dias de tolerância). Alterações feitas
+  (assinada pela nuvem, válida até o fim do dia `pago_ate`, sem tolerância — v3). Alterações feitas
   offline ficam numa fila ("outbox") e sobem quando a internet voltar.
 - **Backup**: a cada alteração o app grava `Documentos/ControleCortes/<usuario>/backup-controle-cortes.json`.
   Nas configurações: "Baixar backup" (salvar cópia onde quiser) e "Carregar backup" (restaurar).
@@ -106,7 +207,7 @@ Erros: `{ "erro": "mensagem em português", "codigo": "CODIGO" }`.
 
 **Licença** = token `base64url(payload).base64url(assinatura Ed25519)`, payload
 `{conta_id, perfil_id, device_id, status, valido_ate (ISO), emitido_em (ISO)}`.
-`valido_ate = pago_ate + 3 dias` (super admin: +30 dias a partir de agora; conta pendente: já expirada).
+`valido_ate = pago_ate às 23:59:59 de Brasília` (v3, sem tolerância; super admin: +30 dias a partir de agora; conta pendente/vencida: já expirada).
 O app tem a **chave pública** embutida e verifica a licença offline; também guarda o maior horário já
 visto para detectar relógio atrasado de propósito. Chave privada só na nuvem (`LICENCA_CHAVE_PRIVADA`,
 PEM; em desenvolvimento é gerada em `nuvem/dados/licenca-*.pem`).
@@ -179,72 +280,105 @@ simples** (nada de emoji), sempre com o nome escrito ao lado.
    - **Configurações** (engrenagem): Perfil (mudar nome, mudar senha com senha atual), 2º perfil,
      Backup (pasta, último salvo, baixar, carregar), Computadores conectados, Assinatura.
 
-## Detalhes de implementação (back-end) — complementos ao contrato
+## Detalhes de implementação (back-end) — complementos ao contrato (v3)
 
-Tudo acima continua valendo; abaixo, o que a implementação **acrescentou** (campos extras não quebram quem
-os ignora) e decisões que não estavam escritas.
+O contrato é a seção **v3** do topo; abaixo, o que a implementação **acrescentou** (campos extras não quebram
+quem os ignora) e decisões que não estavam escritas. Onde o resto do documento (v2) conflitar, vale isto.
 
 ### Nuvem
-- Código: `nuvem/server.js` → `nuvem/lib/app.js` (rotas) + `auth.js`, `contas.js`, `sync.js`, `pagamento.js`,
-  `pagamento/asaas.js`, `admin.js`, `db.js` (SQLite em `DATA_DIR/nuvem.db`), `util.js`.
-- **Sessão** traz também `access_expira_em` (ISO) e `conta.licenca_ativa` (bool, decisão do servidor).
-- `GET /v1/perfis` → lista os perfis da conta (`[{id,nome,usuario,dono,super_admin}]`).
-- `GET /v1/aparelhos` → `[{id, nome, criado_em, ultimo_acesso, este}]` (`este` = o computador que chamou).
-  O `id` é o id interno do aparelho (UUID), usado no `DELETE`. Desconectar apaga as sessões dele na hora.
-- `GET /v1/sync?desde=N` → também `mais: boolean`. Páginas de até 2000 cortes ordenados por `rev`; com
-  `mais: true` o `rev_atual` é o último rev entregue e o app pede de novo. Resposta com `reset: true` vem
-  sempre completa (sem paginação). `reset = desde < rev_minimo` da conta.
-- `POST /v1/sync` → `{aplicadas:[{id, rev, ignorada?, atual?}], rejeitadas:[{id, erro, codigo}], rev_atual}`.
-  `ignorada: true` = a nuvem já tinha versão mais nova (ou o corte foi excluído); `atual` traz a versão que
-  vale, para o app corrigir a cópia local. Itens inválidos vão para `rejeitadas` (o resto do lote é aplicado).
-  **Exclusão sempre vence** e é definitiva (lápide), mesmo com `alterado_em` mais antigo. `alterado_em` no
-  futuro (> 5 min) é trocado pelo horário do servidor. Ids de corte são isolados por conta (chave
-  `(conta_id, id)`): o mesmo UUID em outra conta é outro registro, nunca sobrescreve.
-- `GET /v1/pagamento` → também `modo_teste`. Cobrança: Pix vence amanhã, boleto em 3 dias.
-  CPF/CNPJ validados (dígitos verificadores). Super admin recebe `400 NAO_PRECISA_PAGAR`.
-- Licença ativa no servidor = conta interna (admin) **ou** status `ativa`/`atrasada` com
-  `hoje (Brasil) <= pago_ate + 3 dias`. `cancelada`/`pendente` bloqueiam na hora.
-- `PUT /v1/admin/clientes/:id` com `status: 'ativa'` e sem `pago_ate` futuro → libera por 1 mês a partir de hoje.
-  `GET /v1/admin/clientes` → `[{conta_id, nome, usuario_dono, usuarios:[{nome,usuario,dono}], status, pago_ate,
-  licenca_ativa, observacao, aparelhos, cortes, criado_em, ultimo_acesso}]` (sem a conta interna do admin).
-- Rotina a cada 6 h (e ao iniciar): retenção de cortes/lápides, conta `ativa` vencida → `atrasada`, limpa
-  sessões expiradas.
-- Refresh token reapresentado até 30 s depois de rotacionado é aceito (resposta perdida na rede);
-  depois disso revoga a família (`SESSAO_REVOGADA`). Refresh usado de outro `device_id` também revoga.
-- Códigos de erro: `DADOS_INVALIDOS`, `JSON_INVALIDO`, `CORPO_GRANDE` (413), `USUARIO_EXISTE` (409),
-  `SENHA_INCORRETA`, `NAO_AUTENTICADO`, `SESSAO_INVALIDA`, `SESSAO_REVOGADA` (401), `ASSINATURA_INATIVA` (402),
-  `LIMITE_APARELHOS`, `LIMITE_PERFIS`, `PROIBIDO` (403), `NAO_ENCONTRADO` (404), `METODO_INVALIDO` (405),
-  `MUITAS_TENTATIVAS` (429), `ERRO_PAGAMENTO` (502), `NAO_PRECISA_PAGAR`, `NAO_AUTORIZADO` (webhook), `ERRO_INTERNO`.
+- Código: `nuvem/server.js` → `nuvem/lib/app.js` (rotas) + `auth.js` (login da conta, sessão, regra da licença),
+  `contas.js` (conta, perfis, aparelhos), `sync.js`, `pagamento.js`, `pagamento/asaas.js`, `admin.js`,
+  `db.js` (SQLite em `DATA_DIR/nuvem.db`), `licenca.js`, `cripto.js`, `util.js`.
+- **Banco v3**: `contas` tem `nome`, `usuario` (único, sem diferenciar maiúsculas), `senha_hash`, `status`,
+  `pago_ate`, `super_admin`; `perfis` só `id`, `conta_id`, `nome` (+ `nome_chave` minúsculo, único por conta);
+  `sessoes` é por conta; `cortes.alterado_por`; tabela `pagamentos` (pagamentos recebidos = histórico; também
+  garante que cada pagamento credita 1 mês uma vez só). Um `nuvem.db` da v2 encontrado ao subir é renomeado
+  para `nuvem-v2-<data>.db.bak` e um banco v3 novo é criado (não havia clientes em produção).
+- **Sessão** = `{access_token, refresh_token, access_expira_em, conta, perfis, licenca}`; `conta` =
+  `{id, nome, usuario, status, pago_ate, dias_restantes, licenca_ativa, super_admin}`.
+  `status` mostrado é o efetivo: conta `ativa` com `pago_ate` < hoje aparece `atrasada` mesmo antes da rotina.
+  `dias_restantes` = dias de hoje (Brasília) até `pago_ate`, mínimo 0 (0 = vence hoje); `null` sem `pago_ate`
+  e para o super admin (que também recebe `pago_ate: null`).
+- Licença: payload `{conta_id, perfil_id: null, device_id, status, valido_ate, emitido_em}` (é da conta + computador).
+- `PUT /v1/conta` → `{conta}`. `POST /v1/conta/senha` → `{ok}` e revoga as outras sessões **da conta**.
+- `POST /v1/perfis` → `{id, nome, criado_em}`; `PUT /v1/perfis/:id` → idem; `DELETE` → `{ok}`. Nome 1–40,
+  único na conta sem diferenciar maiúsculas (`PERFIL_EXISTE`, 409). `LIMITE_PERFIS` (403). Criar/renomear/
+  excluir exigem licença ativa (402); `GET /v1/perfis` só exige login. O super admin também tem o limite de 3 e
+  é criado já com um perfil "Administrador".
+- `GET /v1/aparelhos` → `[{id, nome, criado_em, ultimo_acesso, este}]`. Desconectar apaga as sessões dele na hora.
+- `GET /v1/sync?desde=N` → também `mais: boolean` (páginas de 2000 por `rev`; com `mais: true` o `rev_atual` é o
+  último rev entregue). `reset: true` vem sempre completo. `POST /v1/sync` → `{aplicadas:[{id, rev, ignorada?,
+  atual?}], rejeitadas:[{id, erro, codigo}], rev_atual}`. Exclusão sempre vence (lápide). `alterado_em` no futuro
+  (> 5 min) vira o horário do servidor. Ids de corte isolados por conta. `entrada_por`/`saida_por`/`alterado_por`
+  ≤ 40 (mais que isso → o corte vai para `rejeitadas`).
+- `GET /v1/pagamento` → `historico` = até 24 pagamentos, mais recente primeiro; `referencia` = id do pagamento
+  (cobrança) no Asaas; `cobranca_atual` = última cobrança não paga e não vencida. Cobrança: Pix vence amanhã,
+  boleto em 3 dias. CPF/CNPJ validados. Super admin → `400 NAO_PRECISA_PAGAR` (gerar e simular).
+- **Webhook e simulação usam a mesma função** (`processarEventoPagamento`): idempotente por id do evento e por
+  id do pagamento; credita 1 mês a partir de max(hoje, `pago_ate`), status `ativa`, grava em `pagamentos`.
+  `POST /v1/pagamento/simular` marca como paga a `cobranca_atual`; se não houver, cria uma cobrança Pix de teste
+  antes. Só é registrada quando `ctx.modoTeste` (sem `ASAAS_API_KEY` **e** `NODE_ENV` ≠ production); fora disso
+  responde `404 NAO_ENCONTRADO` como rota inexistente. `modo_teste` em `GET /v1/pagamento` segue a mesma regra.
+- **Admin** (`PUT /v1/admin/clientes/:id`): `senha` do super admin conferida no banco a cada ação; errada →
+  `400 SENHA_INCORRETA` e nada muda. Depois de 5 senhas erradas em 15 min (por conta admin) responde `429` até a
+  janela passar, mesmo com a senha certa. Resposta = o cliente atualizado (mesmo formato da lista).
+  `definir_vencimento`: conta `cancelada` continua bloqueada; senão o status segue a data (`ativa` se
+  `pago_ate` ≥ hoje; senão `atrasada`, ou `pendente` se nunca pagou). `desbloquear` sem `pago_ate` futuro →
+  `atrasada`/`pendente` (continua bloqueada até pagar). `mais_um_mes` não entra no histórico de pagamentos.
+  `GET /v1/admin/clientes`: `ultimo_pagamento` = `pago_em` (ISO) do último pagamento recebido ou `null`;
+  `perfis` = nomes. A conta do super admin não aparece.
+- Rotina a cada 6 h (e ao iniciar): retenção de cortes/lápides, conta `ativa` com `pago_ate` < hoje → `atrasada`,
+  limpa sessões expiradas. (A regra de acesso não depende da rotina: vale a data.)
+- Refresh token reapresentado até 30 s depois de rotacionado é aceito; depois disso revoga a família
+  (`SESSAO_REVOGADA`). Refresh usado de outro `device_id` também revoga.
+- Códigos de erro: `DADOS_INVALIDOS`, `JSON_INVALIDO`, `CORPO_GRANDE` (413), `USUARIO_EXISTE`, `PERFIL_EXISTE` (409),
+  `SENHA_INCORRETA` (401 no login, 400 em troca de senha/ação do admin), `NAO_AUTENTICADO`, `SESSAO_INVALIDA`,
+  `SESSAO_REVOGADA` (401), `ASSINATURA_INATIVA` (402), `LIMITE_APARELHOS`, `LIMITE_PERFIS`, `PROIBIDO` (403),
+  `NAO_ENCONTRADO` (404), `METODO_INVALIDO` (405), `MUITAS_TENTATIVAS` (429), `ERRO_PAGAMENTO` (502),
+  `NAO_PRECISA_PAGAR`, `NAO_AUTORIZADO` (webhook), `ERRO_INTERNO`.
 - Variáveis: `PORT` (3000), `DATA_DIR` (`nuvem/dados`), `ADMIN_USUARIO`/`ADMIN_SENHA` (padrão de dev
-  `mickael2254`, com aviso no console), `MENSALIDADE_CENTAVOS` (4990), `ASAAS_API_KEY`, `ASAAS_BASE_URL`,
-  `ASAAS_WEBHOOK_TOKEN`, `SEGREDO_TOKENS`, `LICENCA_CHAVE_PRIVADA`, `CONFIAR_PROXY=1` (atrás de proxy reverso).
-- Rodar: `cd nuvem && npm start`. Testes: `cd nuvem && npm test` (`node --no-warnings --test test/*.test.js`;
-  o Node 22 não aceita só o nome da pasta).
+  `mickael2254`, com aviso), `MENSALIDADE_CENTAVOS` (**9990**), `ASAAS_API_KEY`, `ASAAS_BASE_URL`,
+  `ASAAS_WEBHOOK_TOKEN`, `SEGREDO_TOKENS`, `LICENCA_CHAVE_PRIVADA`, `CONFIAR_PROXY=1`, `NODE_ENV=production`.
+- Rodar: `cd nuvem && npm start`. Testes: `cd nuvem && npm test`.
 
 ### App (Electron)
 - `main.js` só cuida de janela/segurança/IPC; toda a lógica está em `lib/nucleo.js` (testável sem Electron),
-  usando `store.js` (JSON por perfil), `sync.js`, `backup.js`, `api.js`, `corte.js` (validações), `config.js`.
-- Erros: `preload.js` monta `window.cc` dentro da página (`contextBridge.executeInMainWorld`), porque um
-  `Error` que atravessa o contextBridge perde o `.codigo`. Assim todo erro chega como `Error` com `.message`
-  e `.codigo`. Códigos locais extras: `NAO_AUTENTICADO` (nenhum perfil logado), `PRECISA_SENHA`,
-  `SESSAO_EXPIRADA` (precisa entrar de novo com senha), `BACKUP_INVALIDO`, `NAO_ENCONTRADO`.
-- **Novo**: `cc.estadoLogin()` → `EstadoLogin` atualizado (consulta a nuvem se houver internet). Use depois do
-  pagamento para saber se já liberou.
+  usando `store.js` (um JSON por **conta** em `userData/contas/<usuario>/dados.json`), `sync.js`, `backup.js`,
+  `api.js`, `corte.js`, `config.js`. A pasta antiga `userData/perfis/` (v2) é ignorada.
+- Erros: `preload.js` monta `window.cc` dentro da página (`executeInMainWorld`) para o `Error` chegar com
+  `.codigo`. Códigos locais: `NAO_AUTENTICADO` (nenhuma conta aberta), `PERFIL_NAO_ESCOLHIDO`,
+  `ASSINATURA_INATIVA`, `SESSAO_EXPIRADA` (precisa sair e entrar de novo com senha), `BACKUP_INVALIDO`,
+  `NAO_ENCONTRADO`, `DADOS_INVALIDOS` (inclui `entrar`/`registrar` sem senha).
+- `EstadoLogin` traz também `ultimoPerfilId` (último perfil escolhido neste computador, só para pré-selecionar;
+  `perfilAtual` sempre começa `null` ao abrir a conta). `conta.dias_restantes` é calculado no app (Brasília) a
+  partir de `pago_ate`, para o contador funcionar sem internet; `conta.status` aparece `atrasada` quando a
+  licença local venceu. `cc.estadoLogin()` consulta `/v1/eu` se houver internet.
+- Regras de acesso no app: `cortes.*`, `estoque.*`, `clientes()` e `backup.carregar` exigem licença válida e
+  perfil escolhido; `perfis.listar/criar/renomear/excluir/escolher` exigem licença válida (`perfis.atual` não).
+  `perfis.criar/renomear/excluir`, `conta.*`, `pagamento.*`, `aparelhos.*`, `admin.*` exigem internet
+  (`SEM_INTERNET`). `perfis.listar` sem internet devolve a lista em cache. Retornos: `perfis.criar`/`renomear` →
+  `{id, nome}`; `perfis.excluir` → `{ok}`; `perfis.escolher` → `EstadoLogin`; `conta.mudarNome` → `{nome}`;
+  `conta.mudarSenha` → `{ok}`; `pagamento.simular` → `{ok, pago_ate}` (e já libera: busca a licença nova antes de
+  responder); `admin.acao` → cliente atualizado; `sairDaConta`/`removerContaDoComputador` → `{ok}`.
+- Perfil renomeado/excluído em outro computador chega pela sincronização: o perfil em uso é renomeado, ou volta
+  a `null` se foi excluído (a tela deve mostrar a escolha de perfil ao receber `perfilAtual: null`).
 - Evento `sync` e `cc.sync.estado()` → `{online, pendentes, ultimaSync, sincronizando, erro, recebidos,
-  licencaValida, precisaPagar}`. `recebidos > 0` = chegaram cortes de outro computador (recarregar a tela).
-  Enquanto `precisaPagar`, a cada rodada (30 s) o app pergunta à nuvem se o pagamento caiu.
-- `cc.cortes.darBaixa(id)` sem data usa hoje. `cc.cortes.excluir` → `{ok:true}`.
-- `cc.backup.baixar()` → `{arquivo}` ou `{cancelado:true}`; `cc.backup.carregar()` →
-  `{importados, ignorados, invalidos}` ou `{cancelado:true}` (entra o que não existe ou é mais novo; sobe para a
-  nuvem pela sincronização). `cc.backup.abrirPasta()` grava o backup e abre a pasta.
-- `cc.sair()` só fecha o perfil neste computador (o refresh token continua guardado, cifrado com safeStorage,
-  para o perfil conseguir sincronizar depois de um login offline). "Manter conectado" decide apenas se
-  `entrarAutomatico` pode pular a senha. `removerPerfilDoComputador` revoga a sessão na nuvem e apaga os dados
-  locais (o backup em Documentos é mantido).
-- Uma licença nova recebida da nuvem zera o "maior horário visto" (relógio adiantado e depois corrigido
-  não bloqueia o app para sempre).
-- Variáveis: `CC_NUVEM_URL` (padrão `http://localhost:3000`), `CC_LICENCA_PUBLICA` (caminho de um .pem).
-  Chave pública: `npm run copiar-chave` copia `nuvem/dados/licenca-publica.pem` para
-  `desktop/lib/licenca-publica.pem` (embutida no instalador). Sem ela, em desenvolvimento o app tenta ler
-  direto `../nuvem/dados/licenca-publica.pem`.
+  licencaValida, precisaPagar, perfilAtual}`. `recebidos > 0` = chegaram cortes de outro computador.
+  A cada rodada (30 s e após cada alteração) o app chama `/v1/eu` (licença e perfis atualizados) antes de subir e
+  baixar cortes. Cortes recebidos também disparam o backup automático.
+- **Vencimento na hora**: ao abrir a conta e a cada licença nova o núcleo agenda um timer para `valido_ate`
+  (em etapas de no máximo 2^31−1 ms). Ao disparar — ou em qualquer chamada/rodada que encontre a licença vencida —
+  emite `sync` com `precisaPagar: true`. **Liberação na hora**: enquanto `precisaPagar`, consulta
+  `GET /v1/pagamento` a cada 5 s (continua tentando sem internet); com `licenca_ativa`, busca `/v1/eu`, valida a
+  licença nova, emite `sync` com `precisaPagar: false` e sincroniza. Relógio e temporizador são injetáveis
+  (`relogio`, `temporizador`, `intervaloPagamentoMs`) para os testes.
+- Senha: sempre exigida para abrir a conta. Online confere na nuvem (e atualiza o hash local); offline confere o
+  hash scrypt local, só se a conta já foi aberta neste computador e a licença local vale. O refresh token continua
+  guardado (cifrado com safeStorage) só para sincronizar depois de um login offline; não existe função que abra a
+  conta sem senha. `sairDaConta` só fecha a conta neste computador; `removerContaDoComputador` revoga a sessão na
+  nuvem e apaga os dados locais (o backup em Documentos fica).
+- Pesquisa e lista do Estoque (`estoque.listar`) usam a ordem do contrato (mais recente primeiro).
+- Uma licença nova recebida da nuvem (assinatura válida e emitida depois da guardada) zera o "maior horário visto".
+- Variáveis: `CC_NUVEM_URL` (padrão `http://localhost:3000`), `CC_LICENCA_PUBLICA` (só rodando pelo código-fonte).
+  Chave pública: `npm run copiar-chave` copia `nuvem/dados/licenca-publica.pem` para `desktop/lib/licenca-publica.pem`.
 - Rodar: `cd desktop && npm install && npm start`. Testes: `npm test`. Instalador Windows: `npm run dist:win`.
