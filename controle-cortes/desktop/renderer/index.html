@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Controle de Cortes</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="fora">
+  <div id="raiz"></div>
+  <div id="toasts" aria-live="polite"></div>
+
+  <!-- mock-cc.js só age no navegador (quando o preload do Electron não definiu window.cc). -->
+  <script src="mock-cc.js"></script>
+  <script src="js/icones.js"></script>
+  <script src="js/util.js"></script>
+  <script src="js/telas/corte.js"></script>
+  <script src="js/telas/inicial.js"></script>
+  <script src="js/telas/pagamento.js"></script>
+  <script src="js/telas/home.js"></script>
+  <script src="js/telas/pesquisa.js"></script>
+  <script src="js/telas/estoque.js"></script>
+  <script src="js/telas/clientes.js"></script>
+  <script src="js/telas/configuracoes.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

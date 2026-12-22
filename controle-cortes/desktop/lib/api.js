@@ -1,0 +1,52 @@
+'use strict';
+// Cliente HTTP da nuvem (roda no processo main). Falha de rede/timeout => codigo SEM_INTERNET.
+
+class ErroApp extends Error {
+  constructor(mensagem, codigo, status) {
+    super(mensagem);
+    this.codigo = codigo || 'ERRO';
+    if (status) this.status = status;
+  }
+}
+
+function criarApi({ baseUrl, fetch = globalThis.fetch, timeoutMs = 8000 }) {
+  const base = String(baseUrl).replace(/\/+$/, '');
+
+  /** chamar('POST', '/v1/entrar', {corpo, token}) -> dados JSON. Lança ErroApp. */
+  async function chamar(metodo, rota, { corpo, token } = {}) {
+    let resp;
+    try {
+      resp = await fetch(base + rota, {
+        method: metodo,
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: 'Bearer ' + token } : {}),
+        },
+        body: corpo !== undefined ? JSON.stringify(corpo) : undefined,
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    } catch {
+      throw new ErroApp('Sem conexão com a internet (ou o servidor não respondeu).', 'SEM_INTERNET');
+    }
+    let dados;
+    try {
+      dados = await resp.json();
+    } catch {
+      // Proxy/portal de wi-fi respondendo HTML, servidor fora do ar etc.
+      throw new ErroApp('O servidor respondeu de forma inesperada. Tente de novo em instantes.', resp.status >= 500 ? 'SEM_INTERNET' : 'RESPOSTA_INVALIDA', resp.status);
+    }
+    if (!resp.ok) {
+      const servidorFora = resp.status === 502 || resp.status === 503 || resp.status === 504;
+      throw new ErroApp(
+        (dados && dados.erro) || 'Erro ao falar com o servidor.',
+        servidorFora && !(dados && dados.codigo) ? 'SEM_INTERNET' : (dados && dados.codigo) || 'ERRO',
+        resp.status,
+      );
+    }
+    return dados;
+  }
+
+  return { chamar, baseUrl: base };
+}
+
+module.exports = { criarApi, ErroApp };

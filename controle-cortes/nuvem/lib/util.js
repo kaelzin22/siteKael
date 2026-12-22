@@ -1,0 +1,153 @@
+'use strict';
+// Utilidades da nuvem: erros HTTP, leitura de corpo, datas no fuso do Brasil, validações.
+
+const FUSO = 'America/Sao_Paulo';
+
+class ErroHttp extends Error {
+  constructor(status, mensagem, codigo) {
+    super(mensagem);
+    this.status = status;
+    this.codigo = codigo || 'ERRO';
+  }
+}
+const falha = (status, mensagem, codigo) => { throw new ErroHttp(status, mensagem, codigo); };
+
+function enviarJson(res, status, dados) {
+  const corpo = JSON.stringify(dados);
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Length': Buffer.byteLength(corpo),
+  });
+  res.end(corpo);
+}
+
+/** Lê o corpo JSON respeitando o limite de bytes. Corpo vazio = {}. */
+function lerCorpo(req, limiteBytes) {
+  return new Promise((resolve, reject) => {
+    const declarado = Number(req.headers['content-length']);
+    if (Number.isFinite(declarado) && declarado > limiteBytes) {
+      reject(new ErroHttp(413, 'Dados grandes demais.', 'CORPO_GRANDE'));
+      req.resume();
+      return;
+    }
+    let tamanho = 0;
+    let cancelado = false;
+    const partes = [];
+    req.on('data', (pedaco) => {
+      if (cancelado) return;
+      tamanho += pedaco.length;
+      if (tamanho > limiteBytes) {
+        cancelado = true;
+        reject(new ErroHttp(413, 'Dados grandes demais.', 'CORPO_GRANDE'));
+        req.resume();
+        return;
+      }
+      partes.push(pedaco);
+    });
+    req.on('end', () => {
+      if (cancelado) return;
+      if (!partes.length) return resolve({});
+      try {
+        const obj = JSON.parse(Buffer.concat(partes).toString('utf8'));
+        if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+          return reject(new ErroHttp(400, 'Corpo deve ser um objeto JSON.', 'JSON_INVALIDO'));
+        }
+        resolve(obj);
+      } catch {
+        reject(new ErroHttp(400, 'JSON inválido.', 'JSON_INVALIDO'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+// ---------- datas ----------
+const formatoData = new Intl.DateTimeFormat('en-CA', { timeZone: FUSO, year: 'numeric', month: '2-digit', day: '2-digit' });
+
+/** 'YYYY-MM-DD' do dia atual no Brasil. */
+const hojeBrasil = (agora = new Date()) => formatoData.format(agora);
+
+const dataValida = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s)
+  && new Date(s + 'T00:00:00Z').toISOString().slice(0, 10) === s;
+
+/** Soma meses a uma data 'YYYY-MM-DD' (31/01 + 1 mês = 28 ou 29/02). */
+function somarMeses(data, meses) {
+  const [a, m, d] = data.split('-').map(Number);
+  const alvo = new Date(Date.UTC(a, m - 1 + meses, 1));
+  const ultimoDia = new Date(Date.UTC(alvo.getUTCFullYear(), alvo.getUTCMonth() + 1, 0)).getUTCDate();
+  alvo.setUTCDate(Math.min(d, ultimoDia));
+  return alvo.toISOString().slice(0, 10);
+}
+
+function somarDias(data, dias) {
+  const d = new Date(data + 'T00:00:00Z');
+  d.setUTCDate(d.getUTCDate() + dias);
+  return d.toISOString().slice(0, 10);
+}
+
+/** Fim do dia (23:59:59.999) de uma data no horário de Brasília (UTC-3, sem horário de verão). */
+const fimDoDiaBrasil = (data) => new Date(`${data}T23:59:59.999-03:00`);
+
+const isoValido = (s) => typeof s === 'string' && s.length <= 40
+  && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,6})?)?(Z|[+-]\d{2}:\d{2})$/.test(s)
+  && !Number.isNaN(Date.parse(s));
+
+// ---------- textos ----------
+const limpar = (s, max) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+
+function texto(valor, nomeCampo, { min = 0, max }) {
+  if (valor == null) valor = '';
+  if (typeof valor !== 'string') falha(400, `Campo "${nomeCampo}" inválido.`, 'DADOS_INVALIDOS');
+  const t = valor.replace(/\s+/g, ' ').trim();
+  if (t.length < min) falha(400, `Informe ${nomeCampo}.`, 'DADOS_INVALIDOS');
+  if (t.length > max) falha(400, `Campo "${nomeCampo}" muito longo (máximo ${max}).`, 'DADOS_INVALIDOS');
+  return t;
+}
+
+const REGEX_USUARIO = /^[A-Za-z0-9._-]{3,40}$/;
+function validarUsuario(usuario) {
+  if (typeof usuario !== 'string' || !REGEX_USUARIO.test(usuario)) {
+    falha(400, 'Usuário deve ter de 3 a 40 caracteres (letras, números, ponto, hífen ou _).', 'DADOS_INVALIDOS');
+  }
+  return usuario;
+}
+function validarSenha(senha) {
+  if (typeof senha !== 'string' || senha.length < 6) falha(400, 'A senha precisa ter pelo menos 6 caracteres.', 'DADOS_INVALIDOS');
+  if (senha.length > 200) falha(400, 'Senha longa demais.', 'DADOS_INVALIDOS');
+  return senha;
+}
+function validarDevice(deviceId, deviceNome) {
+  if (typeof deviceId !== 'string' || !/^[A-Za-z0-9-]{8,64}$/.test(deviceId)) {
+    falha(400, 'Identificação do computador inválida.', 'DADOS_INVALIDOS');
+  }
+  const nome = limpar(typeof deviceNome === 'string' ? deviceNome : '', 80) || 'Computador';
+  return { deviceId, deviceNome: nome };
+}
+
+const REGEX_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// ---------- limite de tentativas (memória) ----------
+/** Janela fixa por chave (ex.: rota+IP). Retorna função que lança 429 quando passa do limite. */
+function criarLimitador({ maximo, janelaMs }) {
+  const mapa = new Map();
+  let ultimaLimpeza = Date.now();
+  return function contar(chave) {
+    const agora = Date.now();
+    if (agora - ultimaLimpeza > janelaMs) {
+      for (const [k, v] of mapa) if (agora - v.desde > janelaMs) mapa.delete(k);
+      ultimaLimpeza = agora;
+    }
+    let t = mapa.get(chave);
+    if (!t || agora - t.desde > janelaMs) { t = { n: 0, desde: agora }; mapa.set(chave, t); }
+    t.n++;
+    if (t.n > maximo) falha(429, 'Muitas tentativas. Aguarde alguns minutos e tente de novo.', 'MUITAS_TENTATIVAS');
+  };
+}
+
+module.exports = {
+  FUSO, ErroHttp, falha, enviarJson, lerCorpo,
+  hojeBrasil, dataValida, somarMeses, somarDias, fimDoDiaBrasil, isoValido,
+  limpar, texto, validarUsuario, validarSenha, validarDevice, REGEX_UUID, criarLimitador,
+};

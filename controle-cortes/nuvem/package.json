@@ -1,0 +1,14 @@
+{
+  "name": "controle-cortes-nuvem",
+  "version": "2.0.0",
+  "description": "Nuvem do Controle de Cortes: contas, sincronização, licença e pagamento.",
+  "main": "server.js",
+  "private": true,
+  "engines": {
+    "node": ">=22.5"
+  },
+  "scripts": {
+    "start": "node --no-warnings server.js",
+    "test": "node --no-warnings --test test/*.test.js"
+  }
+}

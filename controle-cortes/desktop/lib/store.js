@@ -1,0 +1,363 @@
+'use strict';
+// Banco local do app: um arquivo JSON por perfil em <userData>/perfis/<usuario>/dados.json.
+// Escrita atômica (grava .tmp e renomeia). Não depende do Electron: o "cofre" (safeStorage)
+// e a pasta base são injetados, o que permite testar com node:test.
+
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const { ErroApp } = require('./api');
+const { RETENCAO_MESES, normalizar, hojeLocal, somarMeses, validarCampos, novoId, paraTela, dataValida, REGEX_UUID } = require('./corte');
+
+const VERSAO = 1;
+const CAMPOS_CORTE = ['id', 'cliente', 'referencia', 'total_pecas', 'valor_peca_centavos', 'data_entrada', 'data_saida',
+  'observacao', 'entrada_por', 'saida_por', 'criado_em', 'alterado_em', 'excluido', 'rev'];
+
+// Nomes que o Windows não aceita como pasta (CON, NUL, COM1...) ou que ele "encurta" (ponto no fim:
+// "ana." viraria a mesma pasta de "ana"). Esses casos viram um nome codificado que não colide.
+const RESERVADO_WINDOWS = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(\..*)?$/i;
+
+/** Nome de pasta seguro para o usuário (sem path traversal, sem colisão no Windows). Mantém maiúsculas. */
+const nomeSeguro = (usuario) => {
+  if (typeof usuario !== 'string' || !/^[A-Za-z0-9._-]{3,40}$/.test(usuario) || /^\.+$/.test(usuario)) {
+    throw new ErroApp('Usuário inválido.', 'DADOS_INVALIDOS');
+  }
+  if (/^\.|\.$/.test(usuario) || RESERVADO_WINDOWS.test(usuario)) {
+    return '~' + Buffer.from(usuario.toLowerCase(), 'utf8').toString('hex'); // '~' não é permitido em usuários
+  }
+  return usuario;
+};
+const nomePasta = (usuario) => nomeSeguro(usuario).toLowerCase(); // Windows não diferencia maiúsculas
+
+function gravarAtomico(arquivo, conteudo) {
+  fs.mkdirSync(path.dirname(arquivo), { recursive: true });
+  const tmp = `${arquivo}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  const fd = fs.openSync(tmp, 'w', 0o600);
+  try {
+    fs.writeSync(fd, conteudo);
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+  fs.renameSync(tmp, arquivo);
+}
+
+// ---------- senha local (login offline) ----------
+const SCRYPT = { N: 1 << 15, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
+function hashSenhaLocal(senha) {
+  const sal = crypto.randomBytes(16);
+  const hash = crypto.scryptSync(String(senha).normalize('NFC'), sal, 32, SCRYPT);
+  return `scrypt$${SCRYPT.N}$${sal.toString('base64url')}$${hash.toString('base64url')}`;
+}
+function conferirSenhaLocal(senha, guardado) {
+  try {
+    const [tipo, n, salTxt, hashTxt] = String(guardado).split('$');
+    if (tipo !== 'scrypt' || Number(n) !== SCRYPT.N || typeof senha !== 'string' || !senha) return false;
+    const esperado = Buffer.from(hashTxt, 'base64url');
+    const calc = crypto.scryptSync(senha.normalize('NFC'), Buffer.from(salTxt, 'base64url'), esperado.length, SCRYPT);
+    return crypto.timingSafeEqual(calc, esperado);
+  } catch {
+    return false;
+  }
+}
+
+/** Avança alterado_em sempre para frente, mesmo se o relógio voltar. */
+function proximoCarimbo(anterior, agora) {
+  const t = agora.getTime();
+  const a = anterior ? Date.parse(anterior) : 0;
+  return new Date(Math.max(t, a + 1)).toISOString();
+}
+
+function dadosVazios(usuario) {
+  return {
+    versao: VERSAO,
+    perfil: { id: null, nome: usuario, usuario, dono: false, super_admin: false },
+    conta: { id: null, status: 'pendente', pago_ate: null },
+    senha_hash: null,
+    manterConectado: false,
+    sessao: null,
+    licenca: null,
+    maiorHorarioVisto: null,
+    ultimo_rev: 0,
+    ultimaSync: null,
+    cortes: {},
+    outbox: [],
+  };
+}
+
+class PerfilLocal {
+  constructor(arquivo, dados, cofre, relogio) {
+    this.arquivo = arquivo;
+    this.dados = dados;
+    this.cofre = cofre;
+    this.agora = relogio;
+  }
+
+  get usuario() { return this.dados.perfil.usuario; }
+
+  salvar() { gravarAtomico(this.arquivo, JSON.stringify(this.dados)); }
+
+  // ---- identidade / sessão ----
+  definirSenha(senha) { this.dados.senha_hash = hashSenhaLocal(senha); }
+  conferirSenha(senha) { return !!this.dados.senha_hash && conferirSenhaLocal(senha, this.dados.senha_hash); }
+
+  guardarRefresh(token) {
+    if (!token) { this.dados.sessao = null; return; }
+    if (this.cofre && this.cofre.disponivel()) this.dados.sessao = { cifrado: true, valor: this.cofre.cifrar(token) };
+    else this.dados.sessao = { cifrado: false, valor: token };
+  }
+  lerRefresh() {
+    const s = this.dados.sessao;
+    if (!s || !s.valor) return null;
+    if (!s.cifrado) return s.valor;
+    try { return this.cofre.decifrar(s.valor); } catch { return null; }
+  }
+
+  // ---- cortes ----
+  _vivo(id) {
+    const c = typeof id === 'string' ? this.dados.cortes[id.toLowerCase()] : null;
+    if (!c || c.excluido) throw new ErroApp('Corte não encontrado.', 'NAO_ENCONTRADO');
+    return c;
+  }
+  _marcar(c) {
+    if (!this.dados.outbox.includes(c.id)) this.dados.outbox.push(c.id);
+    this.salvar();
+    return paraTela(c);
+  }
+  _vivos() { return Object.values(this.dados.cortes).filter((c) => !c.excluido); }
+
+  criar(campos, nomePerfil) {
+    const v = validarCampos({ ...campos, data_saida: null });
+    const agora = this.agora().toISOString();
+    const c = { id: novoId(), ...v, entrada_por: nomePerfil, saida_por: '', criado_em: agora, alterado_em: agora, excluido: 0, rev: null };
+    this.dados.cortes[c.id] = c;
+    return this._marcar(c);
+  }
+
+  editar(id, campos, nomePerfil) {
+    const c = this._vivo(id);
+    const permitido = ['cliente', 'referencia', 'total_pecas', 'valor_peca_centavos', 'data_entrada', 'observacao'];
+    const mesclado = { ...c };
+    for (const k of permitido) if (campos && campos[k] !== undefined) mesclado[k] = campos[k];
+    const v = validarCampos(mesclado);
+    Object.assign(c, v, { alterado_em: proximoCarimbo(c.alterado_em, this.agora()) });
+    if (!c.entrada_por) c.entrada_por = nomePerfil;
+    return this._marcar(c);
+  }
+
+  darBaixa(id, dataSaida, nomePerfil) {
+    const c = this._vivo(id);
+    if (!dataValida(dataSaida)) throw new ErroApp('Data de saída inválida.', 'DADOS_INVALIDOS');
+    if (dataSaida < c.data_entrada) throw new ErroApp('A data de saída não pode ser antes da entrada.', 'DADOS_INVALIDOS');
+    Object.assign(c, { data_saida: dataSaida, saida_por: nomePerfil, alterado_em: proximoCarimbo(c.alterado_em, this.agora()) });
+    return this._marcar(c);
+  }
+
+  desfazerBaixa(id) {
+    const c = this._vivo(id);
+    Object.assign(c, { data_saida: null, saida_por: '', alterado_em: proximoCarimbo(c.alterado_em, this.agora()) });
+    return this._marcar(c);
+  }
+
+  excluir(id) {
+    const c = this._vivo(id);
+    // Lápide: guarda só o necessário até a nuvem confirmar.
+    this.dados.cortes[c.id] = { id: c.id, excluido: 1, criado_em: c.criado_em, alterado_em: proximoCarimbo(c.alterado_em, this.agora()), rev: c.rev };
+    this._marcar(this.dados.cortes[c.id]);
+  }
+
+  pesquisar({ cliente = '', referencia = '', status = 'todos', limite = 200 } = {}) {
+    const nc = normalizar(cliente);
+    const nr = normalizar(referencia);
+    const max = Math.min(Math.max(Number(limite) || 200, 1), 5000);
+    return this._vivos()
+      .filter((c) => (!nc || normalizar(c.cliente).includes(nc)) && (!nr || normalizar(c.referencia).includes(nr)))
+      .filter((c) => status === 'estoque' ? !c.data_saida : status === 'saiu' ? !!c.data_saida : true)
+      .sort((a, b) => b.data_entrada.localeCompare(a.data_entrada) || b.criado_em.localeCompare(a.criado_em))
+      .slice(0, max)
+      .map(paraTela);
+  }
+
+  ultimosMovimentos({ limite = 20 } = {}) {
+    const max = Math.min(Math.max(Number(limite) || 20, 1), 1000);
+    const lista = [];
+    for (const c of this._vivos()) {
+      lista.push({ tipo: 'entrada', data: c.data_entrada, quando: c.criado_em, corte: c });
+      if (c.data_saida) lista.push({ tipo: 'saida', data: c.data_saida, quando: c.alterado_em, corte: c });
+    }
+    return lista
+      .sort((a, b) => b.data.localeCompare(a.data) || b.quando.localeCompare(a.quando))
+      .slice(0, max)
+      .map(({ tipo, data, corte }) => ({ tipo, data, corte: paraTela(corte) }));
+  }
+
+  listarEstoque({ cliente } = {}) {
+    const nc = cliente ? normalizar(cliente) : null;
+    return this._vivos()
+      .filter((c) => !c.data_saida && (!nc || normalizar(c.cliente) === nc))
+      .sort((a, b) => a.data_entrada.localeCompare(b.data_entrada) || a.criado_em.localeCompare(b.criado_em))
+      .map(paraTela);
+  }
+
+  resumo() {
+    const porCliente = new Map();
+    let cortes = 0, pecas = 0, valor = 0;
+    for (const c of this._vivos()) {
+      if (c.data_saida) continue;
+      const v = c.total_pecas * c.valor_peca_centavos;
+      cortes++; pecas += c.total_pecas; valor += v;
+      const chave = normalizar(c.cliente);
+      const g = porCliente.get(chave) || { cliente: c.cliente, cortes: 0, pecas: 0, valor_centavos: 0 };
+      g.cortes++; g.pecas += c.total_pecas; g.valor_centavos += v;
+      porCliente.set(chave, g);
+    }
+    return {
+      cortes, pecas, valor_centavos: valor,
+      porCliente: [...porCliente.values()].sort((a, b) => a.cliente.localeCompare(b.cliente, 'pt-BR')),
+    };
+  }
+
+  clientes() {
+    const mapa = new Map();
+    for (const c of this._vivos()) if (!mapa.has(normalizar(c.cliente))) mapa.set(normalizar(c.cliente), c.cliente);
+    return [...mapa.values()].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  }
+
+  /** Cortes guardados (sem lápides) — usado pelo backup. */
+  todosVivos() { return this._vivos().map((c) => ({ ...c })); }
+
+  // ---- sincronização ----
+  pendentes(max = 500) {
+    return this.dados.outbox.slice(0, max).map((id) => this.dados.cortes[id]).filter(Boolean).map((c) => ({ ...c }));
+  }
+
+  /** Resposta do POST /v1/sync. `enviados` = cópias enviadas (para saber se mudou de novo enquanto subia). */
+  confirmarEnvio(resposta, enviados) {
+    const porId = new Map(enviados.map((c) => [c.id, c]));
+    const tirar = new Set();
+    const versoesDaNuvem = [];
+    for (const a of resposta.aplicadas || []) {
+      const enviado = porId.get(a.id);
+      const atual = this.dados.cortes[a.id];
+      if (!enviado) continue;
+      if (!atual || atual.alterado_em !== enviado.alterado_em) continue; // mudou de novo: continua pendente
+      tirar.add(a.id);
+      if (a.ignorada) {
+        // A nuvem tinha versão mais nova (ou o corte foi excluído lá): fica valendo a da nuvem.
+        if (a.atual) versoesDaNuvem.push(a.atual);
+      } else if (atual.excluido) delete this.dados.cortes[a.id];
+      else atual.rev = a.rev;
+    }
+    for (const r of resposta.rejeitadas || []) {
+      if (r && typeof r.id === 'string') tirar.add(r.id.toLowerCase());
+    }
+    this.dados.outbox = this.dados.outbox.filter((id) => !tirar.has(id));
+    if (versoesDaNuvem.length) this.aplicarDoServidor(versoesDaNuvem);
+    this.salvar();
+    return { rejeitadas: (resposta.rejeitadas || []).length };
+  }
+
+  /** Aplica o que veio do GET /v1/sync. Alterações locais mais novas ainda não enviadas são preservadas. */
+  aplicarDoServidor(cortes, { reset = false } = {}) {
+    const pend = new Set(this.dados.outbox);
+    if (reset) {
+      for (const id of Object.keys(this.dados.cortes)) if (!pend.has(id)) delete this.dados.cortes[id];
+      this.dados.ultimo_rev = 0;
+    }
+    let mudou = 0;
+    for (const s of cortes) {
+      if (!s || typeof s.id !== 'string' || !REGEX_UUID.test(s.id)) continue;
+      const id = s.id.toLowerCase();
+      const local = this.dados.cortes[id];
+      // Pendente local preservado se for exclusão (sempre vence) ou alteração mais nova que a da nuvem.
+      if (local && pend.has(id) && !s.excluido && (local.excluido || local.alterado_em > s.alterado_em)) continue;
+      if (pend.has(id)) { this.dados.outbox = this.dados.outbox.filter((x) => x !== id); pend.delete(id); }
+      if (s.excluido) {
+        if (local) { delete this.dados.cortes[id]; mudou++; }
+        continue;
+      }
+      const limpo = {};
+      for (const k of CAMPOS_CORTE) limpo[k] = s[k] ?? null;
+      limpo.id = id;
+      limpo.excluido = 0;
+      limpo.observacao ||= '';
+      limpo.entrada_por ||= '';
+      limpo.saida_por ||= '';
+      this.dados.cortes[id] = limpo;
+      mudou++;
+    }
+    return mudou;
+  }
+
+  /** Mesma retenção da nuvem: some o que saiu há mais de 12 meses. */
+  aplicarRetencao(agora = this.agora()) {
+    const limite = somarMeses(hojeLocal(agora), -RETENCAO_MESES);
+    let n = 0;
+    for (const [id, c] of Object.entries(this.dados.cortes)) {
+      if (!c.excluido && c.data_saida && c.data_saida < limite) {
+        delete this.dados.cortes[id];
+        this.dados.outbox = this.dados.outbox.filter((x) => x !== id);
+        n++;
+      }
+    }
+    if (n) this.salvar();
+    return n;
+  }
+
+  /** Mescla cortes de um backup: entra o que não existe ou é mais novo; vai para a fila de envio. */
+  importar(cortes) {
+    let importados = 0, ignorados = 0;
+    for (const b of cortes) {
+      const atual = this.dados.cortes[b.id];
+      if (atual && (atual.excluido || atual.alterado_em >= b.alterado_em)) { ignorados++; continue; }
+      this.dados.cortes[b.id] = { ...b, excluido: 0, rev: atual ? atual.rev : null };
+      if (!this.dados.outbox.includes(b.id)) this.dados.outbox.push(b.id);
+      importados++;
+    }
+    this.salvar();
+    return { importados, ignorados };
+  }
+}
+
+function criarStore({ pastaBase, cofre = null, relogio = () => new Date() }) {
+  const pastaPerfis = path.join(pastaBase, 'perfis');
+  const arquivoDe = (usuario) => path.join(pastaPerfis, nomePasta(usuario), 'dados.json');
+
+  function ler(arquivo) {
+    try {
+      const dados = JSON.parse(fs.readFileSync(arquivo, 'utf8'));
+      if (!dados || dados.versao !== VERSAO || !dados.perfil) return null;
+      return dados;
+    } catch {
+      return null;
+    }
+  }
+
+  return {
+    pastaPerfis,
+    listarPerfis() {
+      let nomes = [];
+      try { nomes = fs.readdirSync(pastaPerfis); } catch { return []; }
+      const lista = [];
+      for (const n of nomes) {
+        const d = ler(path.join(pastaPerfis, n, 'dados.json'));
+        if (d) lista.push({ usuario: d.perfil.usuario, nome: d.perfil.nome, manterConectado: !!d.manterConectado });
+      }
+      return lista.sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+    },
+    abrir(usuario) {
+      const arquivo = arquivoDe(usuario);
+      const dados = ler(arquivo);
+      return dados ? new PerfilLocal(arquivo, dados, cofre, relogio) : null;
+    },
+    criar(usuario) {
+      const arquivo = arquivoDe(usuario);
+      return new PerfilLocal(arquivo, dadosVazios(usuario), cofre, relogio);
+    },
+    remover(usuario) {
+      fs.rmSync(path.dirname(arquivoDe(usuario)), { recursive: true, force: true });
+    },
+  };
+}
+
+module.exports = { criarStore, PerfilLocal, hashSenhaLocal, conferirSenhaLocal, gravarAtomico, nomeSeguro, nomePasta };

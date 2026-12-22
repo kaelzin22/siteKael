@@ -1,0 +1,43 @@
+{
+  "name": "controle-cortes-desktop",
+  "productName": "Controle de Cortes",
+  "version": "2.0.0",
+  "description": "Controle de Cortes — app de computador (offline + nuvem).",
+  "main": "main.js",
+  "private": true,
+  "author": "Controle de Cortes",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --no-warnings --test test/*.test.js",
+    "copiar-chave": "node scripts/copiar-chave-publica.js",
+    "dist:win": "electron-builder --win nsis",
+    "dist:dir": "electron-builder --dir"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "br.com.controlecortes.app",
+    "productName": "Controle de Cortes",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "lib/**",
+      "renderer/**",
+      "package.json"
+    ],
+    "win": {
+      "target": "nsis"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "Controle de Cortes"
+    }
+  }
+}

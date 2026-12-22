@@ -1,0 +1,126 @@
+// ESTOQUE: cards de totais, painel expansível por cliente e lista dos cortes em estoque.
+'use strict';
+(function () {
+  const UI = window.UI;
+  const { h, icone, limpar, fmtData, fmtNum, fmtReal, totalCorte, diasEmEstoque, estadoVazio, carregando } = UI;
+  const cc = () => window.cc;
+  const memoria = { aberto: true, cliente: null };
+
+  function render(alvo) {
+    const cards = h('div', { class: 'stats' }, [0, 1, 2].map(() => h('div', { class: 'stat carregando-stat' })));
+    const porCliCorpo = h('div', { class: 'porcli-corpo', hidden: !memoria.aberto });
+    const porCliCont = h('span', { class: 'porcli-cont' });
+    const seta = h('span', { class: 'porcli-seta' }, icone('baixo', 18));
+    const porCliBtn = h('button', { class: ['porcli-topo', memoria.aberto && 'aberto'], type: 'button', attrs: { 'aria-expanded': String(memoria.aberto) } },
+      h('div', { class: 'titulo-ic' }, h('span', { class: 'titulo-ic-bola claro' }, icone('pessoas', 18)),
+        h('div', null, h('h2', { text: 'Por cliente' }), h('p', { text: 'Selecione um cliente para ver só os cortes dele.' }))),
+      porCliCont, seta);
+    const filtroEl = h('div', { class: 'filtro-ativo', hidden: true });
+    const corpo = h('div', { class: 'tabela-corpo' }, carregando());
+    const tituloLista = h('h2', { text: 'Cortes em estoque' });
+    const subLista = h('p', { text: 'Do mais antigo para o mais recente.' });
+
+    limpar(alvo).append(
+      h('div', { class: 'pagina-topo' }, h('div', null, h('h1', { text: 'Estoque' }), h('p', { class: 'sub', text: 'O que está com você agora.' }))),
+      cards,
+      h('section', { class: 'cartao porcli' }, porCliBtn, porCliCorpo),
+      h('section', { class: 'cartao tabela-cartao' },
+        h('div', { class: 'cartao-topo' },
+          h('div', { class: 'titulo-ic' }, h('span', { class: 'titulo-ic-bola claro' }, icone('caixa', 18)), h('div', null, tituloLista, subLista)),
+          filtroEl),
+        h('div', { class: 'tabela tab-estoque' },
+          h('div', { class: 'tabela-cab' }, ['Cliente', 'Referência', 'Entrada', 'Dias em estoque', 'Peças', 'Valor por peça', 'Valor total', ''].map((t) => h('span', { text: t }))),
+          corpo)));
+
+    porCliBtn.addEventListener('click', () => {
+      memoria.aberto = !memoria.aberto;
+      porCliCorpo.hidden = !memoria.aberto; porCliBtn.classList.toggle('aberto', memoria.aberto);
+      porCliBtn.setAttribute('aria-expanded', String(memoria.aberto));
+    });
+
+    let resumo = null;
+
+    function stat(ic, rotulo, valor, det) {
+      return h('div', { class: 'stat' },
+        h('div', { class: 'stat-topo' }, h('span', { class: 'stat-ic' }, icone(ic, 20)), h('span', { class: 'stat-rotulo', text: rotulo })),
+        h('strong', { class: 'stat-valor', text: valor }),
+        h('span', { class: 'stat-det', text: det }));
+    }
+
+    function desenharCards() {
+      const r = resumo;
+      const nCli = r.porCliente.length;
+      limpar(cards).append(
+        stat('camadas', 'Cortes em estoque', fmtNum(r.cortes), nCli ? `de ${fmtNum(nCli)} cliente(s)` : 'nenhum cliente com corte'),
+        stat('camiseta', 'Peças em estoque', fmtNum(r.pecas), r.cortes ? `média de ${fmtNum(Math.round(r.pecas / r.cortes))} por corte` : '—'),
+        stat('dinheiro', 'Valor em estoque', fmtReal(r.valor_centavos), r.pecas ? `média de ${fmtReal(Math.round(r.valor_centavos / r.pecas))} por peça` : '—'));
+    }
+
+    function desenharPorCliente() {
+      const l = resumo.porCliente;
+      porCliCont.textContent = `${fmtNum(l.length)} cliente(s)`;
+      limpar(porCliCorpo);
+      if (!l.length) { porCliCorpo.appendChild(estadoVazio({ icone: 'pessoas', titulo: 'Nenhum cliente com corte em estoque' })); return; }
+      const max = Math.max(...l.map((x) => x.valor_centavos), 1);
+      porCliCorpo.appendChild(h('div', { class: 'porcli-cab' }, ['Cliente', 'Participação', 'Cortes', 'Peças', 'Valor'].map((t) => h('span', { text: t }))));
+      l.forEach((x) => {
+        const barra = h('span', { class: 'barra-cheia' });
+        barra.style.width = Math.max(3, Math.round((x.valor_centavos / max) * 100)) + '%';
+        const b = h('button', { class: ['porcli-linha', memoria.cliente === x.cliente && 'sel'], type: 'button', attrs: { 'aria-pressed': String(memoria.cliente === x.cliente) } },
+          h('span', { class: 'porcli-nome' }, h('span', { class: 'radio' }), h('span', { text: x.cliente })),
+          h('span', { class: 'porcli-barra' }, barra),
+          h('span', { class: 'num', text: fmtNum(x.cortes) }),
+          h('span', { class: 'num', text: fmtNum(x.pecas) }),
+          h('span', { class: 'num forte', text: fmtReal(x.valor_centavos) }));
+        b.addEventListener('click', () => { memoria.cliente = memoria.cliente === x.cliente ? null : x.cliente; desenharPorCliente(); carregarLista(); });
+        porCliCorpo.appendChild(b);
+      });
+    }
+
+    function desenharFiltro() {
+      limpar(filtroEl);
+      const sel = memoria.cliente && resumo && resumo.porCliente.find((x) => x.cliente === memoria.cliente);
+      if (!sel) { filtroEl.hidden = true; tituloLista.textContent = 'Cortes em estoque'; return; }
+      tituloLista.textContent = 'Cortes em estoque de ' + sel.cliente;
+      filtroEl.hidden = false;
+      filtroEl.append(
+        h('span', { class: 'filtro-txt' }, icone('filtro', 15), h('span', { text: `${fmtNum(sel.cortes)} corte(s) · ${fmtNum(sel.pecas)} peças · ${fmtReal(sel.valor_centavos)}` })),
+        h('button', { class: 'filtro-x', type: 'button', title: 'Mostrar todos os clientes', on: { click: () => { memoria.cliente = null; desenharPorCliente(); carregarLista(); } } }, icone('x', 15), h('span', { text: 'Ver todos' })));
+    }
+
+    async function carregarLista() {
+      desenharFiltro();
+      let l;
+      try { l = await cc().estoque.listar(memoria.cliente ? { cliente: memoria.cliente } : {}); }
+      catch (err) { limpar(corpo).appendChild(estadoVazio({ icone: 'alerta', titulo: 'Não foi possível carregar', texto: err.message })); return; }
+      limpar(corpo);
+      subLista.textContent = l.length ? `${fmtNum(l.length)} corte(s), do mais antigo para o mais recente.` : 'Do mais antigo para o mais recente.';
+      if (!l.length) { corpo.appendChild(estadoVazio({ icone: 'caixa', titulo: 'Estoque vazio', texto: 'Nenhum corte em estoque no momento. Registre entradas na Home.' })); return; }
+      l.forEach((c) => {
+        const dias = diasEmEstoque(c);
+        const linha = h('button', { class: 'tabela-linha', type: 'button', title: 'Abrir corte' },
+          h('span', { class: 'forte', text: c.cliente }),
+          h('span', { text: c.referencia }),
+          h('span', { text: fmtData(c.data_entrada) }),
+          h('span', null, h('span', { class: ['dias', dias > 30 && 'dias-muito', dias > 15 && dias <= 30 && 'dias-medio'], text: dias === 1 ? '1 dia' : `${fmtNum(dias)} dias` })),
+          h('span', { class: 'num', text: fmtNum(c.total_pecas) }),
+          h('span', { class: 'num', text: fmtReal(c.valor_peca_centavos) }),
+          h('span', { class: 'num forte', text: fmtReal(totalCorte(c)) }),
+          h('span', { class: 'mov-seta' }, icone('direita', 16)));
+        linha.addEventListener('click', () => UI.corte.abrir(c, atualizar));
+        corpo.appendChild(linha);
+      });
+    }
+
+    async function atualizar() {
+      try { resumo = await cc().estoque.resumo(); }
+      catch (err) { UI.app.tratarErro(err); return; }
+      if (memoria.cliente && !resumo.porCliente.some((x) => x.cliente === memoria.cliente)) memoria.cliente = null;
+      desenharCards(); desenharPorCliente(); await carregarLista();
+    }
+    atualizar();
+    return { atualizar };
+  }
+
+  UI.telas.estoque = { render };
+})();

@@ -1,0 +1,81 @@
+// PESQUISA: busca por cliente e referência, filtro de status, tabela de resultados.
+'use strict';
+(function () {
+  const UI = window.UI;
+  const { h, icone, limpar, campo, fmtData, fmtNum, fmtReal, totalCorte, diasEmEstoque, seloCorte, estadoVazio, carregando, debounce, autocompletar } = UI;
+  const cc = () => window.cc;
+  const LIMITE = 300;
+  const memoria = { cliente: '', referencia: '', status: 'todos' };
+
+  function render(alvo) {
+    const cCli = campo({ rotulo: 'Cliente', nome: 'cliente', valor: memoria.cliente, placeholder: 'Buscar por cliente', icone: 'lupa' });
+    const cRef = campo({ rotulo: 'Referência', nome: 'referencia', valor: memoria.referencia, placeholder: 'Buscar por referência', icone: 'etiqueta' });
+    const filtros = [['todos', 'Todos'], ['estoque', 'Em estoque'], ['saiu', 'Saíram']].map(([v, t]) =>
+      h('button', { class: ['seg-btn', memoria.status === v && 'ativo'], type: 'button', data: { v }, text: t }));
+    const seg = h('div', { class: 'seg', attrs: { role: 'group', 'aria-label': 'Filtrar por situação' } }, filtros);
+    const bLimpar = h('button', { class: 'btn btn-fantasma', type: 'button' }, icone('x', 16), h('span', { text: 'Limpar' }));
+    const info = h('p', { class: 'res-info' });
+    const corpo = h('div', { class: 'tabela-corpo' }, carregando());
+
+    limpar(alvo).append(
+      h('div', { class: 'pagina-topo' }, h('div', null, h('h1', { text: 'Pesquisa' }), h('p', { class: 'sub', text: 'Encontre qualquer corte, em estoque ou que já saiu.' }))),
+      h('section', { class: 'cartao busca-cartao' },
+        h('div', { class: 'busca-linha' }, cCli, cRef,
+          h('div', { class: 'campo' }, h('span', { class: 'rotulo', text: 'Situação' }), seg),
+          h('div', { class: 'busca-limpar' }, bLimpar))),
+      h('section', { class: 'cartao tabela-cartao' },
+        h('div', { class: 'cartao-topo cartao-topo-fino' }, info),
+        h('div', { class: 'tabela tab-pesquisa' },
+          h('div', { class: 'tabela-cab' }, ['Situação', 'Cliente', 'Referência', 'Entrada', 'Dias', 'Peças', 'Valor total', ''].map((t) => h('span', { text: t }))),
+          corpo)));
+
+    const inCli = cCli.querySelector('input'), inRef = cRef.querySelector('input');
+    UI.corte.carregarClientes();
+    autocompletar(inCli, () => UI.corte.clientes());
+
+    let seq = 0;
+    async function buscar() {
+      memoria.cliente = inCli.value; memoria.referencia = inRef.value;
+      const meu = ++seq;
+      let l;
+      try { l = await cc().cortes.pesquisar({ cliente: inCli.value.trim(), referencia: inRef.value.trim(), status: memoria.status, limite: LIMITE }); }
+      catch (err) { if (meu === seq) limpar(corpo).appendChild(estadoVazio({ icone: 'alerta', titulo: 'Erro na pesquisa', texto: err.message })); return; }
+      if (meu !== seq) return;
+      const est = l.filter((c) => !c.data_saida).length;
+      info.textContent = l.length
+        ? `${fmtNum(l.length)}${l.length >= LIMITE ? '+' : ''} resultado(s) · ${fmtNum(est)} em estoque · ${fmtNum(l.length - est)} já saíram`
+        : '';
+      limpar(corpo);
+      if (!l.length) {
+        const filtrando = inCli.value.trim() || inRef.value.trim();
+        corpo.appendChild(estadoVazio({ icone: 'lupa', titulo: filtrando ? 'Nenhum corte encontrado' : 'Nenhum corte por aqui', texto: filtrando ? 'Confira a grafia ou tente só parte do nome ou da referência.' : 'Os cortes registrados na Home aparecem aqui.' }));
+        return;
+      }
+      l.forEach((c) => {
+        const linha = h('button', { class: ['tabela-linha', c.data_saida && 'linha-saiu'], type: 'button', title: 'Abrir corte' },
+          h('span', null, seloCorte(c)),
+          h('span', { class: 'forte', text: c.cliente }),
+          h('span', { text: c.referencia }),
+          h('span', { text: fmtData(c.data_entrada) }),
+          h('span', { class: 'num', text: fmtNum(diasEmEstoque(c)) }),
+          h('span', { class: 'num', text: fmtNum(c.total_pecas) }),
+          h('span', { class: 'num forte', text: fmtReal(totalCorte(c)) }),
+          h('span', { class: 'mov-seta' }, icone('direita', 16)));
+        linha.addEventListener('click', () => UI.corte.abrir(c, buscar));
+        corpo.appendChild(linha);
+      });
+    }
+    const buscarDepois = debounce(buscar, 250);
+    inCli.addEventListener('input', buscarDepois);
+    inRef.addEventListener('input', buscarDepois);
+    filtros.forEach((b) => b.addEventListener('click', () => {
+      memoria.status = b.dataset.v; filtros.forEach((x) => x.classList.toggle('ativo', x === b)); buscar();
+    }));
+    bLimpar.addEventListener('click', () => { inCli.value = ''; inRef.value = ''; buscar(); inCli.focus(); });
+    buscar();
+    setTimeout(() => inCli.focus(), 50);
+    return { atualizar: buscar };
+  }
+
+  UI.telas.pesquisa = { render };
+})();

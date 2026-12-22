@@ -1,0 +1,120 @@
+'use strict';
+// Sincronização com a nuvem: sobe a fila local ("outbox") e baixa o que mudou desde o último rev.
+// Roda a cada 30s e logo depois de cada alteração. Não depende do Electron.
+
+const LOTE_ENVIO = 500;
+const ESPERA_APOS_ALTERACAO_MS = 400;
+
+/**
+ * @param {object} op
+ * @param {(metodo, rota, corpo?) => Promise<object>} op.chamar   chamada autenticada à nuvem
+ * @param {import('./store').PerfilLocal} op.perfil
+ * @param {(estado) => void} op.aoMudar        recebe o estado público a cada mudança
+ * @param {() => Promise<void>} [op.antesDeSincronizar]  ex.: conferir se o pagamento foi aprovado
+ * @param {(erro) => Promise<void>} [op.aoAssinaturaInativa]
+ */
+function criarSincronizador({ chamar, perfil, aoMudar = () => {}, antesDeSincronizar, aoAssinaturaInativa, intervaloMs = 30_000, relogio = () => new Date() }) {
+  const estado = { online: null, sincronizando: false, ultimaSync: perfil.dados.ultimaSync || null, erro: null, recebidos: 0 };
+  let emAndamento = null;
+  let timerIntervalo = null;
+  let timerAgendado = null;
+  let parado = true;
+
+  const publico = () => ({
+    online: estado.online === true,
+    pendentes: perfil.dados.outbox.length,
+    ultimaSync: estado.ultimaSync,
+    sincronizando: estado.sincronizando,
+    erro: estado.erro,
+    recebidos: estado.recebidos,
+  });
+  const avisar = () => { try { aoMudar(publico()); } catch { /* tela fechada */ } };
+
+  async function enviarPendentes() {
+    let voltas = 0;
+    while (perfil.dados.outbox.length && voltas++ < 1000) {
+      const lote = perfil.pendentes(LOTE_ENVIO);
+      if (!lote.length) { perfil.dados.outbox = []; break; }
+      const antes = perfil.dados.outbox.length;
+      const resp = await chamar('POST', '/v1/sync', { mudancas: lote });
+      perfil.confirmarEnvio(resp, lote);
+      if (perfil.dados.outbox.length >= antes) break; // nada saiu da fila (mudou de novo enquanto subia)
+    }
+  }
+
+  async function baixarNovidades() {
+    let recebidos = 0;
+    for (let pagina = 0; pagina < 1000; pagina++) {
+      const resp = await chamar('GET', `/v1/sync?desde=${Number(perfil.dados.ultimo_rev) || 0}`);
+      recebidos += perfil.aplicarDoServidor(Array.isArray(resp.cortes) ? resp.cortes : [], { reset: !!resp.reset });
+      if (Number.isSafeInteger(resp.rev_atual)) perfil.dados.ultimo_rev = resp.rev_atual;
+      perfil.salvar();
+      if (!resp.mais) break;
+    }
+    return recebidos;
+  }
+
+  async function ciclo() {
+    estado.sincronizando = true;
+    avisar();
+    try {
+      if (antesDeSincronizar) await antesDeSincronizar();
+      await enviarPendentes();
+      estado.recebidos = await baixarNovidades();
+      perfil.aplicarRetencao();
+      estado.online = true;
+      estado.erro = null;
+      estado.ultimaSync = relogio().toISOString();
+      perfil.dados.ultimaSync = estado.ultimaSync;
+      perfil.salvar();
+    } catch (e) {
+      estado.recebidos = 0;
+      estado.erro = e && e.codigo ? e.codigo : 'ERRO';
+      estado.online = estado.erro !== 'SEM_INTERNET';
+      if (estado.erro === 'ASSINATURA_INATIVA' && aoAssinaturaInativa) {
+        try { await aoAssinaturaInativa(e); } catch { /* sem internet de novo, tenta no próximo ciclo */ }
+      }
+    } finally {
+      estado.sincronizando = false;
+      avisar();
+    }
+    return publico();
+  }
+
+  /** Sincroniza agora (se já está sincronizando, espera a rodada atual e roda mais uma). */
+  function agora() {
+    if (emAndamento) return emAndamento.then(() => (emAndamento ||= ciclo().finally(() => { emAndamento = null; })));
+    emAndamento = ciclo().finally(() => { emAndamento = null; });
+    return emAndamento;
+  }
+
+  return {
+    estado: publico,
+    agora,
+    avisar,
+    /** Chamado após cada alteração local: avisa a tela e sincroniza logo em seguida. */
+    agendar() {
+      avisar();
+      if (parado) return;
+      if (timerAgendado) clearTimeout(timerAgendado);
+      timerAgendado = setTimeout(() => { timerAgendado = null; agora(); }, ESPERA_APOS_ALTERACAO_MS);
+      timerAgendado.unref?.();
+    },
+    iniciar() {
+      parado = false;
+      if (!timerIntervalo) {
+        timerIntervalo = setInterval(() => { agora(); }, intervaloMs);
+        timerIntervalo.unref?.();
+      }
+      return agora();
+    },
+    parar() {
+      parado = true;
+      clearInterval(timerIntervalo); timerIntervalo = null;
+      clearTimeout(timerAgendado); timerAgendado = null;
+      return emAndamento || Promise.resolve();
+    },
+  };
+}
+
+module.exports = { criarSincronizador };

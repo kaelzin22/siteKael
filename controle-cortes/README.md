@@ -1,38 +1,52 @@
 # Controle de Cortes ✂️
 
-Sistema web para controlar a **entrada e saída de cortes** (estoque) de uma ou várias empresas, com login.
+Programa de computador (Windows) para controlar a **entrada e a saída de cortes** no estoque de
+confecções, vendido como **mensalidade**. Os dados ficam na **nuvem** e podem ser usados em até
+3 computadores por conta. O programa também funciona **sem internet** e mantém um **backup automático**.
 
-## O que tem
-- **Login** com usuário e senha. Cada empresa cria sua conta (quem cria vira administrador) e cadastra os funcionários.
-- **Estoque (tela principal)**: resumo (cortes, peças e valor em estoque) e pesquisa com **dois campos: cliente e referência**.
-  - Sem pesquisa: mostra só o que está em estoque.
-  - Pesquisando: mostra também os que já saíram, com o selo **"Em estoque"** ou **"Saiu em dd/mm/aaaa"** e a data de entrada.
-- **Cada corte tem**: cliente, referência, total de peças, valor por peça (o total é calculado), data de entrada, data de saída e observação. Fica registrado quem deu entrada e quem deu baixa.
-- **Dar baixa**: abre o corte, escolhe a data de saída e clica em "Dar baixa". Ele sai do estoque e vai para a aba **Saídas**. Dá para desfazer se foi engano.
-- **Saídas**: histórico dos cortes que já foram embora, com pesquisa e botão para baixar planilha (CSV que abre no Excel).
-- **Prazo de guarda**: cortes que saíram são apagados automaticamente depois de **1 ano** (o administrador pode mudar para 3, 6, 18, 24, 36 meses ou "para sempre").
-- **Usuários** (admin): cadastrar pessoas, trocar senha, tornar admin, desativar, remover.
-- Funciona no computador e no celular.
+- `desktop/`: o programa (Electron), com telas, banco local, sincronização e backup.
+- `nuvem/`: o servidor (Node.js), com contas, perfis, cortes, pagamento (Asaas) e o painel do admin.
+- `ARQUITETURA.md`: como tudo se conecta (contrato entre as partes).
+- `SEGURANCA.md`: como o pagamento é garantido, o isolamento entre empresas e o checklist antes de vender.
 
-## Rodar
-Precisa do **Node.js 22.5 ou mais novo** (não tem dependências para instalar).
-```
-cd controle-cortes
+## O que o programa faz
+- **Primeira vez**: tela de registro (nome, usuário, senha e confirmação da senha). Depois aparece a tela de **pagamento** (Pix ou boleto).
+- **Tela inicial**: um círculo para cada perfil já usado no computador e um círculo **+** para adicionar.
+  Ao clicar no perfil, a pessoa digita só a senha e pode marcar **Manter conectado**.
+  A **engrenagem** gerencia os perfis do computador: desligar "manter conectado" ou remover o perfil (pede a senha).
+- **Home**: painel grande para registrar o corte (cliente, referência, peças, valor por peça e data de entrada, com o valor total calculado) e a lista dos últimos lançamentos e retiradas, com "Mostrar mais".
+- **Pesquisa**: busca por cliente e referência. Mostra se o corte está em estoque ou se já saiu (e quando). Nela dá para dar baixa, editar, desfazer a baixa e excluir.
+- **Estoque**: total de cortes, peças e valor em estoque, um painel **por cliente** e a lista do que está no estoque.
+- **Configurações**: nome, senha, segundo perfil (máx. 2 por conta), backup (baixar, carregar e abrir a pasta), computadores conectados (máx. 3) e assinatura.
+- **Clientes** (só o admin): todas as empresas, situação do pagamento, liberar e bloquear.
+- Cortes que saíram ficam guardados por **1 ano** e depois são apagados automaticamente.
+
+## Rodar em desenvolvimento
+Requisitos: **Node.js 22.5+** (https://nodejs.org, versão LTS).
+
+```bash
+# 1) Nuvem (terminal 1)
+cd controle-cortes/nuvem
+npm start                      # http://localhost:3000 — admin: mickael2254 / mickael2254
+
+# 2) Programa (terminal 2)
+cd controle-cortes/desktop
+npm install
 npm start
 ```
-Abra http://localhost:3000.
 
-Os dados ficam no arquivo `dados/cortes.db` (SQLite). **Faça cópia desse arquivo** de vez em quando como backup.
+Testes: `npm test` em `nuvem/` e em `desktop/`.
+Para ver só as telas no navegador, com dados de exemplo: abra `desktop/renderer/index.html`
+(aceita `?cenario=novo`, `?cenario=pagar` ou `?cenario=admin`).
 
-### Variáveis opcionais
-| Variável | Para quê |
-|---|---|
-| `PORT` | Porta (padrão 3000) |
-| `DATA_DIR` | Pasta onde fica o banco (padrão `./dados`) |
-| `COOKIE_SECURE=1` | Use quando estiver em HTTPS |
-| `PERMITIR_CADASTRO=0` | Bloqueia a criação de novas empresas pela tela de login |
+## Pagamento
+Sem a variável `ASAAS_API_KEY`, o pagamento funciona em **modo teste**: gera Pix e boleto de exemplo,
+e o admin libera a conta pela aba **Clientes**. Com a chave do Asaas (sandbox ou produção) e
+`ASAAS_WEBHOOK_TOKEN`, a conta é liberada automaticamente quando o pagamento cai.
 
-## Colocar na internet
-Como os dados precisam ser compartilhados entre as pessoas, o sistema precisa rodar num **servidor** (não dá para usar GitHub Pages).
-Opções: um VPS (ex.: Hostinger, Contabo, DigitalOcean) ou serviços como Railway/Render/Fly.io **com disco persistente** apontado em `DATA_DIR` — sem disco persistente os dados somem a cada atualização.
-Use HTTPS e defina `COOKIE_SECURE=1`.
+## Antes de vender
+Veja o checklist do `SEGURANCA.md`. Os principais pontos:
+1. Hospedar a nuvem com **HTTPS** e disco persistente.
+2. **Trocar a senha do admin**, definindo `ADMIN_USUARIO` e `ADMIN_SENHA`.
+3. Gerar a chave de licença de produção e embutir a chave pública no programa (`npm run copiar-chave`).
+4. Gerar o instalador: `npm run dist:win`, de preferência com assinatura de código.

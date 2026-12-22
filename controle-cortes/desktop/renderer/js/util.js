@@ -1,0 +1,295 @@
+// Utilidades da interface: criação de elementos (sempre com textContent), formatos pt-BR,
+// toasts, modais, confirmação, autocompletar.
+'use strict';
+(function () {
+  const UI = window.UI;
+  const icone = UI.icone;
+
+  // ---------- Criação de elementos (nunca innerHTML com dados) ----------
+  // h('div', {class:'x', on:{click:fn}, attrs:{type:'button'}, data:{id:1}, text:'...'}, filhos...)
+  function h(tag, props, ...filhos) {
+    const el = document.createElement(tag);
+    if (props) {
+      for (const [k, v] of Object.entries(props)) {
+        if (v == null || v === false) continue;
+        if (k === 'class') el.className = Array.isArray(v) ? v.filter(Boolean).join(' ') : v;
+        else if (k === 'text') el.textContent = v;
+        else if (k === 'on') for (const [ev, fn] of Object.entries(v)) el.addEventListener(ev, fn);
+        else if (k === 'data') for (const [dk, dv] of Object.entries(v)) el.dataset[dk] = dv;
+        else if (k === 'attrs') for (const [ak, av] of Object.entries(v)) { if (av != null && av !== false) el.setAttribute(ak, av === true ? '' : av); }
+        else if (k in el && typeof v !== 'string') el[k] = v;
+        else if (k === 'value' || k === 'checked' || k === 'disabled' || k === 'hidden' || k === 'type' || k === 'placeholder' || k === 'name' || k === 'title' || k === 'id' || k === 'htmlFor') el[k] = v;
+        else el.setAttribute(k, v);
+      }
+    }
+    anexar(el, filhos);
+    return el;
+  }
+  function anexar(el, filhos) {
+    for (const f of filhos.flat(Infinity)) {
+      if (f == null || f === false || f === true) continue;
+      el.appendChild(f instanceof Node ? f : document.createTextNode(String(f)));
+    }
+    return el;
+  }
+  const $ = (s, el = document) => el.querySelector(s);
+  const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+  function limpar(el) { while (el.firstChild) el.removeChild(el.firstChild); return el; }
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  // ---------- Formatos ----------
+  const hoje = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
+  const fmtData = (iso) => (iso ? String(iso).slice(0, 10).split('-').reverse().join('/') : '—');
+  const fmtDataHora = (iso) => {
+    if (!iso) return '—';
+    const d = new Date(iso); if (isNaN(d)) return '—';
+    return d.toLocaleDateString('pt-BR') + ' às ' + d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  };
+  const fmtNum = (n) => Number(n || 0).toLocaleString('pt-BR');
+  const fmtReal = (c) => (Number(c || 0) / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+  const lerValor = (s) => {
+    const t = String(s ?? '').trim().replace(/\s|R\$/g, '');
+    if (!t) return NaN;
+    const n = Number(t.includes(',') ? t.replace(/\./g, '').replace(',', '.') : t);
+    return Number.isFinite(n) ? n : NaN;
+  };
+  const paraCentavos = (s) => { const n = lerValor(s); return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) : NaN; };
+  const valorParaCampo = (c) => (Number(c || 0) / 100).toFixed(2).replace('.', ',');
+  const diasEntre = (a, b) => Math.round((Date.parse(b + 'T12:00:00') - Date.parse(a + 'T12:00:00')) / 86400000);
+  const diasEmEstoque = (c) => Math.max(0, diasEntre(c.data_entrada, c.data_saida || hoje()));
+  const totalCorte = (c) => (c.valor_total_centavos != null ? c.valor_total_centavos : c.total_pecas * c.valor_peca_centavos);
+  const iniciais = (nome) => {
+    const p = String(nome || '?').trim().split(/\s+/).filter(Boolean);
+    return ((p[0] || '?')[0] + (p.length > 1 ? p[p.length - 1][0] : (p[0] || '')[1] || '')).toUpperCase();
+  };
+  const somarMeses = (iso, n) => {
+    const d = iso ? new Date(iso + 'T12:00:00') : new Date();
+    d.setMonth(d.getMonth() + n);
+    return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  };
+  const tempoAtras = (iso) => {
+    if (!iso) return 'nunca';
+    const s = Math.round((Date.now() - new Date(iso).getTime()) / 1000);
+    if (s < 60) return 'agora mesmo';
+    if (s < 3600) return `há ${Math.round(s / 60)} min`;
+    if (s < 86400) return `há ${Math.round(s / 3600)} h`;
+    const d = Math.round(s / 86400); return d === 1 ? 'ontem' : `há ${d} dias`;
+  };
+  function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
+
+  // ---------- Botões e campos ----------
+  function botao({ texto, icone: ic, classe = 'btn-sec', tipo = 'button', aoClicar, titulo, attrs } = {}) {
+    return h('button', { class: ['btn', classe], type: tipo, title: titulo, on: aoClicar ? { click: aoClicar } : null, attrs },
+      ic ? icone(ic, 18) : null, texto ? h('span', { text: texto }) : null);
+  }
+  function ocupado(btn, sim) {
+    if (!btn) return;
+    btn.disabled = !!sim; btn.classList.toggle('ocupado', !!sim);
+  }
+  // campo({rotulo, nome, tipo, valor, ...}) → <label class="campo">
+  function campo({ rotulo, nome, tipo = 'text', valor, placeholder, dica, attrs = {}, classe, prefixo, icone: ic }) {
+    const input = tipo === 'textarea'
+      ? h('textarea', { name: nome, placeholder, attrs: { rows: 2, ...attrs } })
+      : h('input', { name: nome, type: tipo, placeholder, attrs: { autocomplete: 'off', spellcheck: 'false', ...attrs } });
+    if (valor != null) input.value = valor;
+    const caixa = (prefixo || ic)
+      ? h('div', { class: 'entrada-com-prefixo' }, ic ? h('span', { class: 'prefixo-ic' }, icone(ic, 17)) : h('span', { class: 'prefixo', text: prefixo }), input)
+      : input;
+    return h('label', { class: ['campo', classe] }, h('span', { class: 'rotulo', text: rotulo }), caixa, dica ? h('span', { class: 'dica', text: dica }) : null);
+  }
+  function campoSenha({ rotulo, nome, placeholder, autocomplete = 'current-password', dica }) {
+    const input = h('input', { name: nome, type: 'password', placeholder, attrs: { autocomplete, spellcheck: 'false' } });
+    const olho = h('button', { class: 'olho', type: 'button', title: 'Mostrar senha', attrs: { tabindex: '-1', 'aria-label': 'Mostrar senha' } }, icone('olho', 17));
+    olho.addEventListener('click', () => {
+      const ver = input.type === 'password'; input.type = ver ? 'text' : 'password';
+      limpar(olho).appendChild(icone(ver ? 'olhoFechado' : 'olho', 17)); olho.title = ver ? 'Esconder senha' : 'Mostrar senha';
+    });
+    return h('label', { class: 'campo' }, h('span', { class: 'rotulo', text: rotulo }),
+      h('div', { class: 'entrada-senha' }, input, olho), dica ? h('span', { class: 'dica', text: dica }) : null);
+  }
+  // Campo de data sempre em dd/mm/aaaa (independe do idioma do Windows).
+  // O valor ISO (AAAA-MM-DD) fica num <input type=date> escondido com o "nome", usado pelos formulários
+  // e pelo calendário (botão). Para mudar o valor por código: inp.value = iso; inp.dispatchEvent(new Event('change')).
+  function campoData({ rotulo, nome, valor, classe, min, max }) {
+    const iso = h('input', { type: 'date', name: nome, class: 'data-iso', attrs: { tabindex: '-1', 'aria-hidden': 'true', min, max } });
+    const txt = h('input', { type: 'text', class: 'data-txt', placeholder: 'dd/mm/aaaa', attrs: { inputmode: 'numeric', maxlength: 10, autocomplete: 'off', 'aria-label': rotulo } });
+    const bCal = h('button', { class: 'data-cal', type: 'button', title: 'Abrir calendário', attrs: { 'aria-label': 'Abrir calendário' } }, icone('calendario', 17));
+    const paraTxt = () => { txt.value = iso.value ? fmtData(iso.value) : ''; };
+    function lerTxt() {
+      const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(txt.value);
+      if (!m) { iso.value = ''; return; }
+      const v = `${m[3]}-${m[2]}-${m[1]}`;
+      const d = new Date(v + 'T12:00:00');
+      iso.value = !isNaN(d) && d.toISOString().slice(0, 10) === v ? v : '';
+    }
+    txt.addEventListener('input', () => {
+      const d = txt.value.replace(/\D/g, '').slice(0, 8);
+      txt.value = d.length > 4 ? `${d.slice(0, 2)}/${d.slice(2, 4)}/${d.slice(4)}` : d.length > 2 ? `${d.slice(0, 2)}/${d.slice(2)}` : d;
+      lerTxt(); iso.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    txt.addEventListener('blur', () => { if (iso.value) paraTxt(); });
+    iso.addEventListener('change', paraTxt);
+    bCal.addEventListener('click', () => { try { iso.showPicker(); } catch { txt.focus(); } });
+    if (valor) iso.value = valor;
+    paraTxt();
+    return h('label', { class: ['campo', classe] }, h('span', { class: 'rotulo', text: rotulo }),
+      h('div', { class: 'entrada-data' }, txt, iso, bCal));
+  }
+  function focar(form, nome) { const el = form[nome]; if (!el) return; if (el.classList.contains('data-iso')) el.parentNode.querySelector('.data-txt').focus(); else el.focus(); }
+  function definirData(input, iso) { input.value = iso || ''; input.dispatchEvent(new Event('change')); }
+
+  function caixaErro() { return h('p', { class: 'msg-erro', attrs: { role: 'alert' }, hidden: true }); }
+  function mostrarErro(el, msg) { el.textContent = msg || ''; el.hidden = !msg; }
+  function selo(texto, tipo) { return h('span', { class: ['selo', 'selo-' + tipo] }, h('span', { class: 'ponto' }), texto); }
+  function seloCorte(c) { return c.data_saida ? selo('Saiu em ' + fmtData(c.data_saida), 'saiu') : selo('Em estoque', 'estoque'); }
+  function avatar(nome, classe = '') { return h('span', { class: ['avatar', classe], attrs: { 'aria-hidden': 'true' }, text: iniciais(nome) }); }
+  function estadoVazio({ icone: ic = 'vazio', titulo, texto, acao }) {
+    return h('div', { class: 'vazio' }, h('div', { class: 'vazio-ic' }, icone(ic, 28)), h('strong', { text: titulo }), texto ? h('p', { text: texto }) : null, acao || null);
+  }
+  function carregando(texto = 'Carregando...') { return h('div', { class: 'carregando' }, h('span', { class: 'giro' }), h('span', { text: texto })); }
+  function chave({ ligado, aoMudar, rotulo }) {
+    const inp = h('input', { type: 'checkbox', checked: !!ligado, attrs: { role: 'switch', 'aria-label': rotulo || 'Ligar ou desligar' } });
+    if (aoMudar) inp.addEventListener('change', () => aoMudar(inp.checked, inp));
+    return h('label', { class: 'chave' }, inp, h('span', { class: 'trilho' }, h('span', { class: 'bolinha' })));
+  }
+
+  // ---------- Toasts ----------
+  function toast(msg, tipo = 'ok') {
+    let pilha = $('#toasts');
+    if (!pilha) { pilha = h('div', { id: 'toasts', attrs: { 'aria-live': 'polite' } }); document.body.appendChild(pilha); }
+    const ic = tipo === 'erro' ? 'alerta' : tipo === 'info' ? 'info' : 'ok';
+    const t = h('div', { class: ['toast', 'toast-' + tipo] }, icone(ic, 18), h('span', { text: msg }));
+    pilha.appendChild(t);
+    requestAnimationFrame(() => t.classList.add('visivel'));
+    setTimeout(() => { t.classList.remove('visivel'); setTimeout(() => t.remove(), 300); }, tipo === 'erro' ? 5000 : 3200);
+  }
+
+  // ---------- Modais ----------
+  const modaisAbertos = [];
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && modaisAbertos.length) { const m = modaisAbertos[modaisAbertos.length - 1]; if (m.fecharComEsc) m.fechar(); }
+  });
+  // abrirModal({titulo, subtitulo, icone, corpo: Node, rodape: Node[], largura:'p'|'m'|'g', aoFechar})
+  function abrirModal({ titulo, subtitulo, icone: ic, corpo, rodape, largura = 'm', aoFechar, fecharComEsc = true, classe }) {
+    const fundo = h('div', { class: 'modal-fundo' });
+    const btnX = h('button', { class: 'modal-x', type: 'button', title: 'Fechar', attrs: { 'aria-label': 'Fechar' } }, icone('x', 18));
+    const caixa = h('div', { class: ['modal', 'modal-' + largura, classe], attrs: { role: 'dialog', 'aria-modal': 'true' } },
+      h('div', { class: 'modal-topo' },
+        ic ? h('div', { class: 'modal-ic' }, icone(ic, 20)) : null,
+        h('div', { class: 'modal-titulos' }, h('h2', { text: titulo }), subtitulo ? h('p', { text: subtitulo }) : null),
+        btnX),
+      h('div', { class: 'modal-corpo' }, corpo),
+      rodape && rodape.length ? h('div', { class: 'modal-rodape' }, rodape) : null);
+    fundo.appendChild(caixa);
+    const m = {
+      el: caixa, fecharComEsc,
+      fechar() {
+        const i = modaisAbertos.indexOf(m); if (i < 0) return;
+        modaisAbertos.splice(i, 1);
+        fundo.classList.remove('visivel'); setTimeout(() => fundo.remove(), 160);
+        if (aoFechar) aoFechar();
+      },
+    };
+    btnX.addEventListener('click', () => m.fechar());
+    let apertouFora = false;
+    fundo.addEventListener('mousedown', (e) => { apertouFora = e.target === fundo; });
+    fundo.addEventListener('click', (e) => { if (e.target === fundo && apertouFora && fecharComEsc) m.fechar(); });
+    document.body.appendChild(fundo);
+    modaisAbertos.push(m);
+    requestAnimationFrame(() => {
+      fundo.classList.add('visivel');
+      const foco = caixa.querySelector('[data-foco]') || caixa.querySelector('.modal-corpo input:not([type=checkbox]):not([readonly]), .modal-corpo textarea');
+      if (foco) foco.focus();
+    });
+    return m;
+  }
+  function fecharTodosModais() { [...modaisAbertos].reverse().forEach((m) => m.fechar()); }
+
+  // confirmar({titulo, mensagem, textoOk, perigo}) → Promise<boolean>
+  function confirmar({ titulo, mensagem, textoOk = 'Confirmar', perigo = false, icone: ic }) {
+    return new Promise((resolve) => {
+      let ok = false;
+      const bOk = botao({ texto: textoOk, classe: perigo ? 'btn-perigo' : 'btn-pri', attrs: { 'data-foco': '' } });
+      const bNao = botao({ texto: 'Cancelar', classe: 'btn-sec' });
+      const m = abrirModal({
+        titulo, icone: ic || (perigo ? 'alerta' : 'info'), largura: 'p', classe: perigo ? 'modal-perigo' : '',
+        corpo: h('p', { class: 'texto-modal', text: mensagem }), rodape: [bNao, bOk],
+        aoFechar: () => resolve(ok),
+      });
+      bNao.addEventListener('click', () => m.fechar());
+      bOk.addEventListener('click', () => { ok = true; m.fechar(); });
+    });
+  }
+
+  // pedirSenha({titulo, mensagem, textoOk, perigo, acao: async(senha)=>{}}) → Promise<boolean>
+  function pedirSenha({ titulo, mensagem, textoOk = 'Confirmar', perigo = false, acao }) {
+    return new Promise((resolve) => {
+      let ok = false;
+      const cs = campoSenha({ rotulo: 'Senha', nome: 'senha', placeholder: 'Digite a senha' });
+      const erro = caixaErro();
+      const form = h('form', { class: 'form-modal' }, mensagem ? h('p', { class: 'texto-modal', text: mensagem }) : null, cs, erro);
+      const bOk = botao({ texto: textoOk, classe: perigo ? 'btn-perigo' : 'btn-pri', tipo: 'submit' });
+      bOk.setAttribute('form', 'f-senha-' + Date.now()); form.id = bOk.getAttribute('form');
+      const bNao = botao({ texto: 'Cancelar' });
+      const m = abrirModal({ titulo, icone: 'cadeado', largura: 'p', corpo: form, rodape: [bNao, bOk], aoFechar: () => resolve(ok) });
+      bNao.addEventListener('click', () => m.fechar());
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const senha = form.senha.value;
+        if (!senha) return mostrarErro(erro, 'Digite a senha.');
+        mostrarErro(erro, ''); ocupado(bOk, true);
+        try { await acao(senha); ok = true; m.fechar(); }
+        catch (err) { mostrarErro(erro, err.message); form.senha.select(); }
+        finally { ocupado(bOk, false); }
+      });
+    });
+  }
+
+  // ---------- Autocompletar ----------
+  const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+  function autocompletar(input, obterLista, aoEscolher) {
+    const lista = h('ul', { class: 'auto-lista', hidden: true, attrs: { role: 'listbox' } });
+    input.setAttribute('autocomplete', 'off');
+    const envolve = h('div', { class: 'auto' });
+    input.parentNode.insertBefore(envolve, input); envolve.appendChild(input); envolve.appendChild(lista);
+    let itens = [], ativo = -1;
+    function escolher(v) { input.value = v; fechar(); input.dispatchEvent(new Event('input', { bubbles: true })); if (aoEscolher) aoEscolher(v); }
+    function fechar() { lista.hidden = true; ativo = -1; }
+    function marcar() { [...lista.children].forEach((li, i) => li.classList.toggle('ativo', i === ativo)); }
+    function abrir() {
+      const q = norm(input.value);
+      const todos = obterLista() || [];
+      itens = todos.filter((c) => !q || norm(c).includes(q)).filter((c) => norm(c) !== q).slice(0, 8);
+      limpar(lista);
+      if (!itens.length) return fechar();
+      itens.forEach((c) => lista.appendChild(h('li', { attrs: { role: 'option' }, on: { mousedown: (e) => { e.preventDefault(); escolher(c); } } }, icone('predio', 15), h('span', { text: c }))));
+      lista.hidden = false; ativo = -1;
+    }
+    input.addEventListener('input', (e) => { if (e.isTrusted !== false && document.activeElement === input) abrir(); });
+    input.addEventListener('click', abrir);
+    input.addEventListener('blur', () => setTimeout(fechar, 120));
+    input.addEventListener('keydown', (e) => {
+      if (lista.hidden) return;
+      if (e.key === 'ArrowDown') { e.preventDefault(); ativo = Math.min(itens.length - 1, ativo + 1); marcar(); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); ativo = Math.max(0, ativo - 1); marcar(); }
+      else if (e.key === 'Enter' && ativo >= 0) { e.preventDefault(); escolher(itens[ativo]); }
+      else if (e.key === 'Escape') { e.stopPropagation(); fechar(); }
+    });
+    return { fechar };
+  }
+
+  async function copiarTexto(texto) {
+    try { await navigator.clipboard.writeText(texto); return true; }
+    catch {
+      const t = h('textarea', { class: 'fora-da-tela' }); t.value = texto; document.body.appendChild(t); t.select();
+      let ok = false; try { ok = document.execCommand('copy'); } catch {} t.remove(); return ok;
+    }
+  }
+
+  Object.assign(UI, {
+    h, anexar, $, $$, limpar, esc, hoje, fmtData, fmtDataHora, fmtNum, fmtReal, lerValor, paraCentavos, valorParaCampo,
+    diasEntre, diasEmEstoque, totalCorte, iniciais, somarMeses, tempoAtras, debounce, botao, ocupado, campo, campoSenha,
+    campoData, definirData, focar, caixaErro, mostrarErro, selo, seloCorte, avatar, estadoVazio, carregando, chave, toast, abrirModal, fecharTodosModais,
+    confirmar, pedirSenha, autocompletar, copiarTexto, norm,
+  });
+})();

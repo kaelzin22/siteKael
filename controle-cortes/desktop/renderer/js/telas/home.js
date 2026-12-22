@@ -1,0 +1,137 @@
+// HOME: painel grande de registro de corte + últimos lançamentos e retiradas.
+'use strict';
+(function () {
+  const UI = window.UI;
+  const { h, icone, limpar, botao, ocupado, caixaErro, mostrarErro, toast, fmtData, fmtNum, fmtReal, hoje, totalCorte, estadoVazio, carregando, debounce, norm } = UI;
+  const cc = () => window.cc;
+  const PASSO = 8;
+
+  function render(alvo, ctx) {
+    let limite = PASSO;
+    const primeiroNome = String(ctx.login.perfil.nome || '').split(' ')[0];
+    const dataLonga = new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+
+    // ----- Painel de registro -----
+    const { campos, ligar } = UI.corte.camposCorte({});
+    const totalEl = h('strong', { class: 'reg-total-valor', text: fmtReal(0) });
+    const totalDet = h('span', { class: 'reg-total-det', text: 'Preencha peças e valor por peça' });
+    const aviso = h('p', { class: 'reg-aviso', hidden: true });
+    const erro = caixaErro();
+    const bReg = botao({ texto: 'Registrar entrada', icone: 'entrada', classe: 'btn-claro btn-grande', tipo: 'submit' });
+    const bLimpar = h('button', { class: 'link link-claro', type: 'button', text: 'Limpar campos' });
+    const form = h('form', { class: 'reg-form', attrs: { novalidate: true } },
+      h('div', { class: 'reg-campos' },
+        h('div', { class: 'reg-linha reg-linha-1' }, campos.cliente, campos.referencia),
+        h('div', { class: 'reg-linha reg-linha-2' }, campos.total_pecas, campos.valor_peca, campos.data_entrada),
+        h('div', { class: 'reg-linha reg-linha-3' }, campos.observacao),
+        aviso, erro),
+      h('div', { class: 'reg-total' },
+        h('span', { class: 'rotulo', text: 'Valor total do corte' }),
+        totalEl, totalDet,
+        h('div', { class: 'reg-total-acoes' }, bReg, bLimpar)));
+    const painel = h('section', { class: 'painel-registro' },
+      h('div', { class: 'painel-registro-topo' },
+        h('div', { class: 'titulo-ic' }, h('span', { class: 'titulo-ic-bola' }, icone('tesoura', 20)),
+          h('div', null, h('h2', { text: 'Registrar corte' }), h('p', { text: 'Lance a entrada de um corte no estoque.' })))),
+      form);
+
+    // ----- Últimos movimentos -----
+    const lista = h('div', { class: 'mov-lista' }, carregando());
+    const bMais = h('button', { class: 'mais-btn', type: 'button', hidden: true }, h('span', { text: 'Mostrar mais' }), icone('baixo', 18));
+    const bMenos = h('button', { class: 'mais-btn menos-btn', type: 'button', hidden: true }, h('span', { text: 'Mostrar menos' }), icone('cima', 18));
+    const rodapeMov = h('div', { class: 'mov-rodape' }, bMais, bMenos);
+    const movCard = h('section', { class: 'cartao mov-cartao' },
+      h('div', { class: 'cartao-topo' },
+        h('div', { class: 'titulo-ic' }, h('span', { class: 'titulo-ic-bola claro' }, icone('relogio', 18)),
+          h('div', null, h('h2', { text: 'Últimos lançamentos e retiradas' }), h('p', { text: 'Entradas e saídas mais recentes. Clique numa linha para ver o corte.' }))),
+        h('div', { class: 'legenda' },
+          h('span', { class: 'legenda-item' }, h('span', { class: 'mov-chip entrada' }, icone('entrada', 14)), 'Entrada'),
+          h('span', { class: 'legenda-item' }, h('span', { class: 'mov-chip saida' }, icone('saida', 14)), 'Saída'))),
+      h('div', { class: 'mov-cab' }, ['Movimento', 'Data', 'Cliente', 'Referência', 'Peças', 'Valor', ''].map((t) => h('span', { text: t }))),
+      lista, rodapeMov);
+
+    limpar(alvo).append(
+      h('div', { class: 'pagina-topo' },
+        h('div', null, h('h1', { text: `Olá, ${primeiroNome}` }), h('p', { class: 'sub data-hoje', text: dataLonga }))),
+      painel, movCard);
+
+    // ----- Comportamento -----
+    UI.corte.carregarClientes();
+    ligar(form, (v) => {
+      totalEl.textContent = fmtReal(v || 0);
+      const p = Number(form.total_pecas.value), c = UI.paraCentavos(form.valor_peca.value);
+      totalDet.textContent = v == null ? 'Preencha peças e valor por peça' : `${fmtNum(p)} peças × ${fmtReal(c)}`;
+      totalEl.classList.toggle('zerado', !v);
+    });
+
+    const verDuplicado = debounce(async () => {
+      const cliente = form.cliente.value.trim(), referencia = form.referencia.value.trim();
+      if (!cliente || !referencia) { aviso.hidden = true; return; }
+      try {
+        const l = await cc().cortes.pesquisar({ cliente, referencia, status: 'estoque', limite: 5 });
+        const igual = l.find((c) => norm(c.cliente) === norm(cliente) && norm(c.referencia) === norm(referencia));
+        aviso.hidden = !igual;
+        if (igual) { limpar(aviso).append(icone('alerta', 16), h('span', { text: `Já existe um corte em estoque com este cliente e referência (entrada em ${fmtData(igual.data_entrada)}). Você pode registrar mesmo assim.` })); }
+      } catch { aviso.hidden = true; }
+    }, 400);
+    form.cliente.addEventListener('input', verDuplicado);
+    form.referencia.addEventListener('input', verDuplicado);
+
+    function limparForm() {
+      form.reset(); UI.definirData(form.data_entrada, hoje()); aviso.hidden = true; mostrarErro(erro, '');
+      form.total_pecas.dispatchEvent(new Event('input'));
+    }
+    bLimpar.addEventListener('click', () => { limparForm(); form.cliente.focus(); });
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const r = UI.corte.lerCorte(form);
+      if (r.erro) { mostrarErro(erro, r.erro); UI.focar(form, r.campo); return; }
+      mostrarErro(erro, ''); ocupado(bReg, true);
+      try {
+        const c = await cc().cortes.criar(r.dados);
+        toast(`Entrada registrada: Ref. ${c.referencia} — ${c.cliente}`);
+        limparForm(); form.cliente.focus();
+        UI.corte.carregarClientes();
+        await carregarMovs(c.id);
+      } catch (err) { mostrarErro(erro, err.message); UI.app.tratarErro(err, true); }
+      finally { ocupado(bReg, false); }
+    });
+
+    bMais.addEventListener('click', async () => { limite += PASSO * 2; ocupado(bMais, true); await carregarMovs(); ocupado(bMais, false); });
+    bMenos.addEventListener('click', async () => { limite = PASSO; await carregarMovs(); movCard.scrollIntoView({ block: 'nearest' }); });
+
+    async function carregarMovs(destacarId) {
+      let movs;
+      try { movs = await cc().cortes.ultimosMovimentos({ limite }); }
+      catch (err) { limpar(lista).appendChild(estadoVazio({ icone: 'alerta', titulo: 'Não foi possível carregar', texto: err.message })); return; }
+      limpar(lista);
+      if (!movs.length) {
+        lista.appendChild(estadoVazio({ icone: 'vazio', titulo: 'Nenhum lançamento ainda', texto: 'Registre o primeiro corte no painel acima. As entradas e saídas aparecem aqui.' }));
+        rodapeMov.hidden = true; return;
+      }
+      movs.forEach((m) => {
+        const c = m.corte; const ent = m.tipo === 'entrada';
+        const linha = h('button', { class: ['mov-linha', destacarId && c.id === destacarId && ent && 'novo'], type: 'button', title: 'Abrir corte' },
+          h('span', { class: 'mov-tipo' }, h('span', { class: ['mov-chip', ent ? 'entrada' : 'saida'] }, icone(ent ? 'entrada' : 'saida', 15)), h('span', { text: ent ? 'Entrada' : 'Saída' })),
+          h('span', { class: 'mov-data', text: fmtData(m.data) }),
+          h('span', { class: 'mov-cliente', text: c.cliente }),
+          h('span', { class: 'mov-ref', text: c.referencia }),
+          h('span', { class: 'mov-num', text: fmtNum(c.total_pecas) }),
+          h('span', { class: 'mov-num mov-valor', text: fmtReal(totalCorte(c)) }),
+          h('span', { class: 'mov-seta' }, icone('direita', 16)));
+        linha.addEventListener('click', () => UI.corte.abrir(c, () => carregarMovs()));
+        lista.appendChild(linha);
+      });
+      bMais.hidden = movs.length < limite;
+      bMenos.hidden = limite <= PASSO;
+      rodapeMov.hidden = bMais.hidden && bMenos.hidden;
+    }
+    carregarMovs();
+    setTimeout(() => form.cliente.focus(), 50);
+
+    return { atualizar: () => carregarMovs() };
+  }
+
+  UI.telas.home = { render };
+})();
