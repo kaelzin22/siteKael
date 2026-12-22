@@ -4,6 +4,7 @@
 (function () {
   const UI = window.UI;
   const icone = UI.icone;
+  UI.NOME_APP = 'BN ESTOQUE';
 
   // ---------- Criação de elementos (nunca innerHTML com dados) ----------
   // h('div', {class:'x', on:{click:fn}, attrs:{type:'button'}, data:{id:1}, text:'...'}, filhos...)

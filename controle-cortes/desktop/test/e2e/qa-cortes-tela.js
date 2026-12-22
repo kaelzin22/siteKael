@@ -77,7 +77,7 @@ const diaRel = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return
     let r = await registrar({ pecas: '3', valor: '0,10' }); assert.equal(r.criou, 1); assert.equal(r.erro, ''); ok('3 × 0,10');
     r = await registrar({ valor: '1.234,56', ref: 'MIL' }); assert.equal(r.total, 'R$\u00a012.345,60'); ok('valor 1.234,56 ao vivo');
     r = await registrar({ cliente: '<img src=x onerror="document.title=\'XSS\'">', ref: '<script>document.title="XSS2"</script>', obs: 'z'.repeat(600) });
-    assert.equal(r.criou, 1); assert.equal(await w.title(), 'Controle de Cortes'); assert.equal(await w.evaluate(() => document.querySelectorAll('img[src=x]').length), 0); ok('HTML não executa');
+    assert.equal(r.criou, 1); assert.equal(await w.title(), 'BN ESTOQUE'); assert.equal(await w.evaluate(() => document.querySelectorAll('img[src=x]').length), 0); ok('HTML não executa');
     // duplo clique / Enter duas vezes não duplicam
     await w.click('text=Limpar campos');
     await w.fill('[name=cliente]', 'Duplo'); await w.fill('[name=referencia]', 'D1'); await w.fill('[name=total_pecas]', '2'); await w.fill('[name=valor_peca]', '1');

@@ -15,7 +15,7 @@ test('backup automático com espera e formato versionado', async () => {
   const store = criarStore({ pastaBase: pastaTemp(), cofre: cofreFalso });
   const p = store.criar('ana');
   const b = criarBackup({ pastaDocumentos: docs, usuario: 'ana', obterCortes: () => p.todosVivos(), debounceMs: 50 });
-  assert.equal(b.arquivo, path.join(docs, 'ControleCortes', 'ana', 'backup-controle-cortes.json'));
+  assert.equal(b.arquivo, path.join(docs, 'BN Estoque', 'ana', 'backup-bn-estoque.json'));
   assert.equal(b.info().ultimoSalvo, null);
   const c = p.criar(base, 'Ana');
   p.criar({ ...base, referencia: 'R2' }, 'Ana');

@@ -23,7 +23,7 @@
   function ladoMarca() {
     const item = (ic, t, d) => h('li', null, h('span', { class: 'marca-item-ic' }, icone(ic, 18)), h('div', null, h('strong', { text: t }), h('span', { text: d })));
     return h('aside', { class: 'auth-lado' },
-      h('div', { class: 'marca' }, h('span', { class: 'marca-ic' }, icone('tesoura', 22)), h('span', { class: 'marca-nome', text: 'Controle de Cortes' })),
+      h('div', { class: 'marca' }, h('span', { class: 'marca-ic' }, icone('tesoura', 22)), h('span', { class: 'marca-nome', text: UI.NOME_APP })),
       h('div', { class: 'auth-lado-meio' },
         h('h1', { text: 'Seus cortes organizados, do lançamento à retirada.' }),
         h('ul', { class: 'marca-lista' },
@@ -130,7 +130,7 @@
       h('span', { class: 'perfil-usuario', text: 'entrar ou criar' }));
     limpar(raiz).appendChild(h('div', { class: 'tela-perfis' },
       h('header', { class: 'perfis-topo' },
-        h('div', { class: 'marca marca-escura' }, h('span', { class: 'marca-ic' }, icone('tesoura', 20)), h('span', { class: 'marca-nome', text: 'Controle de Cortes' })),
+        h('div', { class: 'marca marca-escura' }, h('span', { class: 'marca-ic' }, icone('tesoura', 20)), h('span', { class: 'marca-nome', text: UI.NOME_APP })),
         h('button', { class: 'btn btn-sec', type: 'button', on: { click: gerenciarContas } }, icone('engrenagem', 19), h('span', { text: 'Gerenciar contas' }))),
       h('main', { class: 'perfis-meio' },
         h('h1', { text: 'Qual conta você quer abrir?' }),

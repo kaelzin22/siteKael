@@ -38,7 +38,7 @@
     const meio = h('main', { class: 'perfis-meio' }, carregando());
     limpar(raiz).appendChild(h('div', { class: 'tela-perfis tela-escolher' },
       h('header', { class: 'perfis-topo' },
-        h('div', { class: 'marca marca-escura' }, h('span', { class: 'marca-ic' }, icone('tesoura', 20)), h('span', { class: 'marca-nome', text: 'Controle de Cortes' })),
+        h('div', { class: 'marca marca-escura' }, h('span', { class: 'marca-ic' }, icone('tesoura', 20)), h('span', { class: 'marca-nome', text: UI.NOME_APP })),
         h('div', { class: 'perfis-topo-dir' },
           h('span', { class: 'conta-chip', title: 'Conta aberta' }, avatar(conta.nome, 'avatar-p avatar-conta'),
             h('span', { class: 'conta-chip-txt' }, h('strong', { text: conta.nome || '' }), h('span', { text: '@' + (conta.usuario || '') }))),

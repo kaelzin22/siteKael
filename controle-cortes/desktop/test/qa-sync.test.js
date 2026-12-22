@@ -83,11 +83,11 @@ test('backup: cópia local nova não apaga o backup que tinha cortes que nunca s
   const pasta = antigo.pasta;
   // abertura normal (já sincronizou antes): sobrescreve sem cópia
   criarBackup({ pastaDocumentos: docs, usuario: 'qa.bk', obterCortes: () => ids.map(corte) }).salvarAgora();
-  assert.deepEqual(fs.readdirSync(pasta), ['backup-controle-cortes.json']);
+  assert.deepEqual(fs.readdirSync(pasta), ['backup-bn-estoque.json']);
   // cópia local nova (dados.json perdido) com menos cortes: o backup antigo é preservado
   const novo = criarBackup({ pastaDocumentos: docs, usuario: 'qa.bk', obterCortes: () => [corte(ids[0])], copiaNova: true });
   novo.salvarAgora();
-  const anteriores = fs.readdirSync(pasta).filter((f) => f.startsWith('backup-controle-cortes-anterior-'));
+  const anteriores = fs.readdirSync(pasta).filter((f) => f.startsWith('backup-bn-estoque-anterior-'));
   assert.equal(anteriores.length, 1);
   assert.equal(JSON.parse(fs.readFileSync(path.join(pasta, anteriores[0]), 'utf8')).cortes.length, 3);
   assert.equal(JSON.parse(fs.readFileSync(novo.arquivo, 'utf8')).cortes.length, 1);
@@ -207,7 +207,7 @@ test('integração: sincronização, sem internet, retenção e backup', async (
     await A2.nucleo.sync.agora();
     assert.equal((await A2.nucleo.cortes.pesquisar({ limite: 5000 })).length, 100, 'tudo que estava na nuvem voltou');
     await esperar(100);
-    const anterior = fs.readdirSync(pastaBk).find((f) => f.startsWith('backup-controle-cortes-anterior-'));
+    const anterior = fs.readdirSync(pastaBk).find((f) => f.startsWith('backup-bn-estoque-anterior-'));
     assert.ok(anterior, 'backup anterior preservado');
     const conteudo = fs.readFileSync(path.join(pastaBk, anterior), 'utf8');
     assert.equal(JSON.parse(conteudo).cortes.filter((x) => /^Só local/.test(x.cliente)).length, 3);

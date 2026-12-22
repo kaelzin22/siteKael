@@ -1,4 +1,4 @@
-// Controle de Cortes — casca do app (v3):
+// BN ESTOQUE — casca do app (v3):
 // tela inicial (contas) → senha da conta → [pagamento] → escolher perfil → app (barra superior + abas).
 // A qualquer momento, se a licença vencer (evento sync com precisaPagar ou erro ASSINATURA_INATIVA),
 // tudo é fechado e a tela de pagamento aparece na hora.
@@ -160,9 +160,11 @@
 
     limpar(raiz).append(
       h('header', { class: 'barra' },
-        h('div', { class: 'barra-esq' }, els.perfilBtn, els.menu),
-        h('nav', { class: 'abas', attrs: { 'aria-label': 'Abas' } }, els.abas),
-        h('div', { class: 'barra-dir' }, els.sync, els.config)),
+        h('div', { class: 'barra-linha' },
+          h('div', { class: 'barra-esq' }, els.perfilBtn, els.menu),
+          h('div', { class: 'barra-nome', text: UI.NOME_APP }),
+          h('div', { class: 'barra-dir' }, els.sync, els.config)),
+        h('nav', { class: 'abas', attrs: { 'aria-label': 'Abas' } }, els.abas)),
       els.faixa,
       h('div', { class: 'rolagem' }, els.conteudo));
 

@@ -201,10 +201,10 @@ test('dois computadores, mesma conta, perfis diferentes, sincronizando pela nuve
     await B.nucleo.perfis.escolher(perfil.ana.id);
   });
 
-  await t.test('backup automático em Documentos/ControleCortes/<usuario>', async () => {
+  await t.test('backup automático em Documentos/BN Estoque/<usuario>', async () => {
     await esperar(100);
     const info = await A.nucleo.backup.info();
-    assert.equal(info.pasta, path.join(A.docs, 'ControleCortes', usuario));
+    assert.equal(info.pasta, path.join(A.docs, 'BN Estoque', usuario));
     const obj = JSON.parse(fs.readFileSync(info.arquivo, 'utf8'));
     assert.equal(obj.app, 'controle-cortes');
     assert.deepEqual(obj.cortes.map((c) => [c.referencia, c.entrada_por, c.saida_por]), [['REF-77', 'Moacir', 'Kátia']]);

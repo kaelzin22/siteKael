@@ -1,6 +1,6 @@
 'use strict';
 // Backup automático: a cada alteração (com espera de ~1s) grava
-// Documentos/ControleCortes/<usuario da conta>/backup-controle-cortes.json.
+// Documentos/BN Estoque/<usuario da conta>/backup-bn-estoque.json.
 // Também lê/valida um arquivo de backup para restaurar. Não depende do Electron.
 
 const fs = require('node:fs');
@@ -9,7 +9,7 @@ const { ErroApp } = require('./api');
 const { gravarAtomico, nomeSeguro } = require('./store');
 const { REGEX_UUID, validarCampos, texto } = require('./corte');
 
-const NOME_ARQUIVO = 'backup-controle-cortes.json';
+const NOME_ARQUIVO = 'backup-bn-estoque.json';
 const VERSAO_BACKUP = 1;
 const TAMANHO_MAXIMO = 50 * 1024 * 1024;
 const MAX_CORTES = 200_000;
@@ -26,7 +26,7 @@ function montarConteudo(usuario, cortes, agora = new Date()) {
 
 function criarBackup({ pastaDocumentos, usuario, obterCortes, debounceMs = 1000, aoErro = () => {}, copiaNova = false }) {
   // nomeSeguro valida o usuário: impede path traversal (ex.: "../../Windows") vindo da nuvem ou do arquivo local.
-  const pasta = path.join(pastaDocumentos, 'ControleCortes', nomeSeguro(usuario));
+  const pasta = path.join(pastaDocumentos, 'BN Estoque', nomeSeguro(usuario));
   const arquivo = path.join(pasta, NOME_ARQUIVO);
   let timer = null;
   let ultimoSalvo = null;
@@ -44,7 +44,7 @@ function criarBackup({ pastaDocumentos, usuario, obterCortes, debounceMs = 1000,
     const atuais = new Set(cortes.map((c) => c.id));
     if (!antigo.cortes.some((c) => c && !atuais.has(c.id))) return;
     const carimbo = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
-    fs.copyFileSync(arquivo, path.join(pasta, `backup-controle-cortes-anterior-${carimbo}.json`));
+    fs.copyFileSync(arquivo, path.join(pasta, `backup-bn-estoque-anterior-${carimbo}.json`));
   }
 
   function salvarAgora() {
@@ -92,10 +92,10 @@ function lerArquivoBackup(caminho, agora = new Date()) {
   let st;
   try { st = fs.statSync(caminho); } catch { throw invalido('Arquivo não encontrado.'); }
   if (!st.isFile()) throw invalido('Escolha um arquivo de backup.');
-  if (st.size > TAMANHO_MAXIMO) throw invalido('Arquivo grande demais para ser um backup do Controle de Cortes.');
+  if (st.size > TAMANHO_MAXIMO) throw invalido('Arquivo grande demais para ser um backup do BN ESTOQUE.');
   let obj;
   try { obj = JSON.parse(fs.readFileSync(caminho, 'utf8')); } catch { throw invalido('O arquivo não é um backup válido (JSON inválido).'); }
-  if (!obj || typeof obj !== 'object' || obj.app !== 'controle-cortes') throw invalido('Esse arquivo não é um backup do Controle de Cortes.');
+  if (!obj || typeof obj !== 'object' || obj.app !== 'controle-cortes') throw invalido('Esse arquivo não é um backup do BN ESTOQUE.');
   if (obj.versao !== VERSAO_BACKUP) throw invalido('Versão de backup não suportada.');
   if (!Array.isArray(obj.cortes)) throw invalido('Backup sem a lista de cortes.');
   if (obj.cortes.length > MAX_CORTES) throw invalido('Backup com cortes demais.');

@@ -578,7 +578,7 @@ function criarNucleo({
     async info() { return exigirConta().backup.info(); },
     async baixar() {
       const a = exigirConta();
-      const sugestao = path.join(a.backup.pasta, `backup-controle-cortes-${hojeLocal(relogio())}.json`);
+      const sugestao = path.join(a.backup.pasta, `backup-bn-estoque-${hojeLocal(relogio())}.json`);
       const destino = dialogos.salvar ? await dialogos.salvar(sugestao) : null;
       if (!destino) return { cancelado: true };
       return { arquivo: a.backup.exportarPara(destino) };

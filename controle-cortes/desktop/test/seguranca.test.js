@@ -161,7 +161,7 @@ test('backup recusa usuário com caminho perigoso', () => {
   const docs = pastaTemp();
   assert.throws(() => criarBackup({ pastaDocumentos: docs, usuario: '../../Windows', obterCortes: () => [] }));
   const b = criarBackup({ pastaDocumentos: docs, usuario: 'con', obterCortes: () => [] });
-  assert.ok(b.pasta.startsWith(path.join(docs, 'ControleCortes') + path.sep));
+  assert.ok(b.pasta.startsWith(path.join(docs, 'BN Estoque') + path.sep));
   assert.ok(!/[\\/]con$/i.test(b.pasta));
 });
 

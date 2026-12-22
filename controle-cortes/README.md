@@ -1,4 +1,4 @@
-# Controle de Cortes ✂️
+# BN ESTOQUE
 
 Programa de computador (Windows) para controlar a **entrada e a saída de cortes** no estoque de
 confecções, vendido como **mensalidade**. Os dados ficam na **nuvem** e podem ser usados em até

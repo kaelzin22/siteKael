@@ -4,7 +4,8 @@
   const UI = window.UI;
   const { h, icone, limpar, fmtData, fmtNum, fmtReal, totalCorte, diasEmEstoque, estadoVazio, carregando } = UI;
   const cc = () => window.cc;
-  const memoria = { aberto: true, cliente: null };
+  // ordemDias: 'mais' = há mais tempo em estoque primeiro (padrão); 'menos' = há menos tempo primeiro.
+  const memoria = { aberto: true, cliente: null, ordemDias: 'mais' };
 
   function render(alvo) {
     const cards = h('div', { class: 'stats' }, [0, 1, 2].map(() => h('div', { class: 'stat carregando-stat' })));
@@ -18,7 +19,18 @@
     const filtroEl = h('div', { class: 'filtro-ativo', hidden: true });
     const corpo = h('div', { class: 'tabela-corpo' }, carregando());
     const tituloLista = h('h2', { text: 'Cortes em estoque' });
-    const subLista = h('p', { text: 'Mais recentes primeiro.' });
+    const subLista = h('p');
+    const ordemTxt = () => (memoria.ordemDias === 'mais' ? 'há mais tempo em estoque primeiro' : 'há menos tempo em estoque primeiro');
+    const btnDias = h('button', { class: 'cab-ordenar', type: 'button' });
+    function desenharBtnDias() {
+      limpar(btnDias).append(h('span', { text: 'Dias em estoque' }), icone(memoria.ordemDias === 'mais' ? 'baixo' : 'cima', 14));
+      btnDias.title = memoria.ordemDias === 'mais'
+        ? 'Mostrando primeiro os que estão há MAIS tempo. Clique para mostrar primeiro os que estão há menos tempo.'
+        : 'Mostrando primeiro os que estão há MENOS tempo. Clique para mostrar primeiro os que estão há mais tempo.';
+      btnDias.setAttribute('aria-label', 'Ordenar por dias em estoque: ' + ordemTxt());
+    }
+    desenharBtnDias();
+    btnDias.addEventListener('click', () => { memoria.ordemDias = memoria.ordemDias === 'mais' ? 'menos' : 'mais'; desenharBtnDias(); carregarLista(); });
 
     limpar(alvo).append(
       h('div', { class: 'pagina-topo' }, h('div', null, h('h1', { text: 'Estoque' }), h('p', { class: 'sub', text: 'O que está com você agora.' }))),
@@ -29,7 +41,7 @@
           h('div', { class: 'titulo-ic' }, h('span', { class: 'titulo-ic-bola claro' }, icone('caixa', 18)), h('div', null, tituloLista, subLista)),
           filtroEl),
         h('div', { class: 'tabela tab-estoque' },
-          h('div', { class: 'tabela-cab' }, ['Cliente', 'Referência', 'Entrada', 'Dias em estoque', 'Peças', 'Valor por peça', 'Valor total', ''].map((t) => h('span', { text: t }))),
+          h('div', { class: 'tabela-cab' }, ['Cliente', 'Referência', 'Entrada', btnDias, 'Peças', 'Valor por peça', 'Valor total', ''].map((t) => (typeof t === 'string' ? h('span', { text: t }) : h('span', null, t)))),
           corpo)));
 
     porCliBtn.addEventListener('click', () => {
@@ -93,10 +105,12 @@
       let l;
       try { l = await cc().estoque.listar(memoria.cliente ? { cliente: memoria.cliente } : {}); }
       catch (err) { if (UI.app.tratarErro(err, true)) return; limpar(corpo).appendChild(estadoVazio({ icone: 'alerta', titulo: 'Não foi possível carregar', texto: err.message })); return; }
-      // Sempre do último registro para o mais antigo (data de entrada, depois hora do lançamento).
-      l = l.slice().sort((a, b) => (b.data_entrada || '').localeCompare(a.data_entrada || '') || String(b.criado_em || '').localeCompare(String(a.criado_em || '')));
+      // Ordem por dias em estoque (data de entrada; empate pela hora do lançamento).
+      // 'mais': entrada mais antiga primeiro; 'menos': entrada mais recente primeiro.
+      const recentePrimeiro = (a, b) => (b.data_entrada || '').localeCompare(a.data_entrada || '') || String(b.criado_em || '').localeCompare(String(a.criado_em || ''));
+      l = l.slice().sort(memoria.ordemDias === 'mais' ? (a, b) => recentePrimeiro(b, a) : recentePrimeiro);
       limpar(corpo);
-      subLista.textContent = l.length ? `${fmtNum(l.length)} corte(s) · mais recentes primeiro.` : 'Mais recentes primeiro.';
+      subLista.textContent = l.length ? `${fmtNum(l.length)} corte(s) · ${ordemTxt()}.` : `${ordemTxt()[0].toUpperCase()}${ordemTxt().slice(1)}.`;
       if (!l.length) { corpo.appendChild(estadoVazio({ icone: 'caixa', titulo: 'Estoque vazio', texto: 'Nenhum corte em estoque no momento. Registre entradas na Home.' })); return; }
       l.forEach((c) => {
         const dias = diasEmEstoque(c);

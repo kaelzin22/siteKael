@@ -15,8 +15,12 @@
   if (window.cc) return;
 
   const params = new URLSearchParams(location.search);
-  const hash = location.hash || '';
+  // Aceita "#cenario-vencendo", "#cenário-vencendo", maiúsculas etc.
+  const normalizarHash = (x) => { try { x = decodeURIComponent(x); } catch {} return x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(); };
+  const hash = normalizarHash(location.hash || '');
   const mHash = /cenario-([a-z]+)/.exec(hash);
+  // Hash trocado com a página já aberta: recarrega para aplicar o cenário.
+  window.addEventListener('hashchange', () => { if (/cenario-|offline/.test(normalizarHash(location.hash || ''))) location.reload(); });
   const cenario = params.get('cenario') || (mHash && mHash[1]) || 'padrao';
   const online = params.get('offline') !== '1' && !/offline/.test(hash);
 
@@ -374,8 +378,8 @@
     },
     async clientes() { await latencia(); return [...new Set(vivos().map((c) => c.cliente))].sort((a, b) => a.localeCompare(b, 'pt-BR')); },
     backup: {
-      async info() { await latencia(); return { pasta: `C:\\Users\\Usuario\\Documents\\ControleCortes\\${contaAtual().usuario}`, arquivo: 'backup-controle-cortes.json', ultimoSalvo: ultimoBackup }; },
-      async baixar() { await espera(350); return { arquivo: 'C:\\Users\\Usuario\\Desktop\\backup-controle-cortes.json' }; },
+      async info() { await latencia(); return { pasta: `C:\\Users\\Usuario\\Documents\\BN Estoque\\${contaAtual().usuario}`, arquivo: 'backup-bn-estoque.json', ultimoSalvo: ultimoBackup }; },
+      async baixar() { await espera(350); return { arquivo: 'C:\\Users\\Usuario\\Desktop\\backup-bn-estoque.json' }; },
       async carregar() { await espera(500); exigirPerfil(); mudou(); return { importados: 3, ignorados: vivos().length, invalidos: 0 }; },
       async abrirPasta() { await latencia(); return { ok: true }; },
     },
@@ -509,4 +513,44 @@
 
   window.cc = cc;
   console.info('[mock-cc] window.cc falso (v3) ativo — cenário:', cenario);
+
+  // ---------- Painel "Demonstração" (só existe no navegador, nunca no programa instalado) ----------
+  // Permite testar o vencimento ao vivo sem mexer no endereço da página.
+  function vencerAgora() {
+    if (!sessao) { avisoDemo('Abra uma conta primeiro.'); return; }
+    const c = contas[sessao.usuario];
+    if (c.super_admin) { avisoDemo('A conta do admin nunca vence. Abra a conta de um cliente.'); return; }
+    jaVenceu = true; c.pago_ate = diasAtras(1); c.status = 'atrasada';
+    emitirSync();
+  }
+  let timerDemo = null;
+  function avisoDemo(t) { estadoDemo.textContent = t; }
+  const estadoDemo = document.createElement('div');
+  function montarPainel() {
+    const css = (el, o) => { Object.assign(el.style, o); return el; };
+    const caixa = css(document.createElement('div'), { position: 'fixed', left: '14px', bottom: '14px', zIndex: '9999', fontFamily: 'system-ui, sans-serif', fontSize: '13px' });
+    const botao = css(document.createElement('button'), { background: '#0b1320', color: '#fff', border: '1px solid #3a4a68', borderRadius: '20px', padding: '7px 14px', cursor: 'pointer', fontWeight: '600', boxShadow: '0 4px 14px rgba(11,19,32,.3)' });
+    botao.type = 'button'; botao.textContent = 'Demonstração';
+    const menu = css(document.createElement('div'), { display: 'none', marginBottom: '8px', background: '#fff', color: '#0b1320', border: '1px solid #d5dde8', borderRadius: '12px', padding: '10px', width: '270px', boxShadow: '0 10px 30px rgba(11,19,32,.2)' });
+    const titulo = document.createElement('strong'); titulo.textContent = 'Testes da demonstração';
+    const item = (texto, fn) => {
+      const b = css(document.createElement('button'), { display: 'block', width: '100%', textAlign: 'left', marginTop: '6px', padding: '8px 10px', border: '1px solid #d5dde8', borderRadius: '8px', background: '#eef2f7', cursor: 'pointer', font: 'inherit', color: '#0b1320' });
+      b.type = 'button'; b.textContent = texto; b.addEventListener('click', fn); return b;
+    };
+    css(estadoDemo, { marginTop: '8px', color: '#5b6b85', fontSize: '12px', minHeight: '16px' });
+    menu.append(titulo,
+      item('Fazer a assinatura vencer agora', () => { clearTimeout(timerDemo); vencerAgora(); avisoDemo('Assinatura vencida.'); }),
+      item('Fazer vencer em 10 segundos', () => {
+        if (!sessao) { avisoDemo('Abra uma conta primeiro.'); return; }
+        clearTimeout(timerDemo); let n = 10; avisoDemo('Vence em 10 s… continue usando o programa.');
+        const tique = () => { n -= 1; if (n <= 0) { vencerAgora(); avisoDemo('Assinatura vencida.'); return; } avisoDemo(`Vence em ${n} s… continue usando o programa.`); timerDemo = setTimeout(tique, 1000); };
+        timerDemo = setTimeout(tique, 1000);
+      }),
+      item('Recomeçar a demonstração', () => location.reload()),
+      estadoDemo);
+    botao.addEventListener('click', () => { menu.style.display = menu.style.display === 'none' ? 'block' : 'none'; });
+    caixa.append(menu, botao);
+    document.body.appendChild(caixa);
+  }
+  if (document.body) montarPainel(); else document.addEventListener('DOMContentLoaded', montarPainel);
 })();

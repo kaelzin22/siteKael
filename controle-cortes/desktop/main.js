@@ -51,7 +51,7 @@ if (!app.requestSingleInstanceLock()) {
       minWidth: 1024,
       minHeight: 640,
       backgroundColor: '#eef2f7',
-      title: 'Controle de Cortes',
+      title: 'BN ESTOQUE',
       show: false,
       webPreferences: {
         preload: path.join(__dirname, 'preload.js'),
@@ -90,13 +90,13 @@ if (!app.requestSingleInstanceLock()) {
       dialogos: {
         async salvar(sugestao) {
           const r = await dialog.showSaveDialog(janela, {
-            title: 'Salvar backup', defaultPath: sugestao, filters: [{ name: 'Backup do Controle de Cortes', extensions: ['json'] }],
+            title: 'Salvar backup', defaultPath: sugestao, filters: [{ name: 'Backup do BN ESTOQUE', extensions: ['json'] }],
           });
           return r.canceled ? null : r.filePath;
         },
         async abrir() {
           const r = await dialog.showOpenDialog(janela, {
-            title: 'Carregar backup', properties: ['openFile'], filters: [{ name: 'Backup do Controle de Cortes', extensions: ['json'] }],
+            title: 'Carregar backup', properties: ['openFile'], filters: [{ name: 'Backup do BN ESTOQUE', extensions: ['json'] }],
           });
           return r.canceled || !r.filePaths.length ? null : r.filePaths[0];
         },

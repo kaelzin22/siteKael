@@ -1,11 +1,11 @@
 {
   "name": "controle-cortes-desktop",
-  "productName": "Controle de Cortes",
+  "productName": "BN ESTOQUE",
   "version": "2.0.0",
-  "description": "Controle de Cortes — app de computador (offline + nuvem).",
+  "description": "BN ESTOQUE — controle de estoque para computador (offline + nuvem).",
   "main": "main.js",
   "private": true,
-  "author": "Controle de Cortes",
+  "author": "BN ESTOQUE",
   "scripts": {
     "start": "electron .",
     "test": "node --no-warnings --test test/*.test.js",
@@ -18,8 +18,8 @@
     "electron-builder": "26.18.0"
   },
   "build": {
-    "appId": "br.com.controlecortes.app",
-    "productName": "Controle de Cortes",
+    "appId": "br.com.bnestoque.app",
+    "productName": "BN ESTOQUE",
     "directories": {
       "output": "dist"
     },
@@ -37,7 +37,7 @@
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
-      "shortcutName": "Controle de Cortes"
+      "shortcutName": "BN ESTOQUE"
     }
   }
 }
