@@ -19,6 +19,26 @@
     if (contas.length) telaContas(); else telaBoasVindas();
   }
 
+  // ---------- Limite de 3 computadores ----------
+  // Aparece quando a senha está certa, mas a conta já está ligada em 3 outros computadores.
+  function avisoLimiteComputadores() {
+    const passo = (n, t) => h('li', { class: 'limite-passo' }, h('span', { class: 'limite-num', text: String(n) }), h('span', { text: t }));
+    let m;
+    const bOk = botao({ texto: 'Entendi', classe: 'btn-pri', aoClicar: () => m.fechar() });
+    m = abrirModal({
+      titulo: 'Limite de 3 computadores', icone: 'notebook', largura: 'p',
+      subtitulo: 'Esta conta já está conectada em 3 computadores.',
+      corpo: h('div', { class: 'limite-corpo' },
+        h('p', { text: 'Para usar a conta neste computador, é preciso retirar um dos outros:' }),
+        h('ol', { class: 'limite-passos' },
+          passo(1, 'Abra o programa em um dos computadores que já estão conectados.'),
+          passo(2, 'Vá em Configurações → Computadores.'),
+          passo(3, 'Clique em "Remover" no computador que não vai mais usar.'),
+          passo(4, 'Volte aqui e entre de novo com a senha.'))),
+      rodape: [bOk],
+    });
+  }
+
   // ---------- Lado escuro (marca) usado em criar conta / entrar ----------
   function ladoMarca() {
     const item = (ic, t, d) => h('li', null, h('span', { class: 'marca-item-ic' }, icone(ic, 18)), h('div', null, h('strong', { text: t }), h('span', { text: d })));
@@ -108,7 +128,7 @@
       if (!usuario || !senha) return mostrarErro(erro, 'Preencha usuário e senha.');
       mostrarErro(erro, ''); ocupado(bEntrar, true);
       try { UI.app.aposAbrirConta(await cc().entrar({ usuario, senha })); }
-      catch (err) { mostrarErro(erro, err.message); form.senha.select(); }
+      catch (err) { if (err.codigo === 'LIMITE_APARELHOS') { mostrarErro(erro, ''); avisoLimiteComputadores(); return; } mostrarErro(erro, err.message); form.senha.select(); }
       finally { ocupado(bEntrar, false); }
     });
     moldura(h('div', { class: 'auth-cartao' },
@@ -153,7 +173,7 @@
       if (!senha) return mostrarErro(erro, 'Digite a senha.');
       mostrarErro(erro, ''); ocupado(bEntrar, true);
       try { const est = await cc().entrar({ usuario: c.usuario, senha }); m.fechar(); UI.app.aposAbrirConta(est); }
-      catch (err) { mostrarErro(erro, err.message); form.senha.select(); }
+      catch (err) { if (err.codigo === 'LIMITE_APARELHOS') { m.fechar(); avisoLimiteComputadores(); return; } mostrarErro(erro, err.message); form.senha.select(); }
       finally { ocupado(bEntrar, false); }
     });
   }

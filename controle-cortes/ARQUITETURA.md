@@ -86,6 +86,17 @@ Ordenação de `cc.cortes.pesquisar`: `saiu` → `data_saida` desc (depois `alte
 
 Dados locais: `userData/contas/<usuario>/dados.json`; backup em `Documentos/ControleCortes/<usuario>/`.
 
+### Decisões do dono do produto (dez/2026)
+- Conta **bloqueada pelo admin** volta a funcionar **sozinha** quando um pagamento correto cai (o bloqueio é
+  para casos críticos, ex.: pagamento que não caiu). Bloqueio pelo admin trava o app do cliente em até ~30 s (ok).
+- **3 computadores conectados ao mesmo tempo, no máximo.** O 4º computador recebe, depois da senha certa, um aviso
+  com o passo a passo: remover um dos computadores em Configurações → Computadores de outro PC. Remover a conta de
+  um computador (engrenagem da tela inicial) também libera a vaga dele.
+- **Aviso de vencimento**: só nos **últimos 2 dias** ("2 dias para vencer", "1 dia para vencer", "Vence hoje"), pequeno,
+  vermelho claro, no canto inferior direito; clicar abre o pagamento (pagar antes soma +1 mês ao período já pago).
+- Nome do programa: **BN ESTOQUE**. Dentro do app aparece **bem pequeno e discreto** no topo (à direita); maior nas
+  telas de entrada (criar conta, entrar, escolher perfil, pagamento).
+
 ### Fluxo de telas (v3)
 1. **Inicial**: sem contas salvas → escolher **Criar conta** ou **Entrar**. Com contas → **círculos com o nome
    da conta** + círculo **"+"** (entrar em outra conta ou criar nova). Engrenagem → gerenciar contas deste

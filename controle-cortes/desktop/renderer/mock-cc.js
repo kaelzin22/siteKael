@@ -143,7 +143,7 @@
   function estadoSync() {
     const c = sessao && contas[sessao.usuario];
     const p = c ? c.perfis.find((x) => x.id === sessao.perfilId) : null;
-    return { ...sync, licencaValida: c ? ativa(c) : false, precisaPagar: c ? !ativa(c) : false, perfilAtual: p ? { id: p.id, nome: p.nome } : null };
+    return { ...sync, licencaValida: c ? ativa(c) : false, precisaPagar: c ? !ativa(c) : false, perfilAtual: p ? { id: p.id, nome: p.nome } : null, conta: c ? contaPublica(c) : null };
   }
   function emitirSync() { if (sessao) emitir('sync', estadoSync()); }
 
@@ -545,6 +545,11 @@
         clearTimeout(timerDemo); let n = 10; avisoDemo('Vence em 10 s… continue usando o programa.');
         const tique = () => { n -= 1; if (n <= 0) { vencerAgora(); avisoDemo('Assinatura vencida.'); return; } avisoDemo(`Vence em ${n} s… continue usando o programa.`); timerDemo = setTimeout(tique, 1000); };
         timerDemo = setTimeout(tique, 1000);
+      }),
+      item('Faltar 2 dias para vencer', () => {
+        if (!sessao) { avisoDemo('Abra uma conta primeiro.'); return; }
+        const c = contas[sessao.usuario]; if (c.super_admin) { avisoDemo('A conta do admin nunca vence.'); return; }
+        clearTimeout(timerDemo); c.status = 'ativa'; c.pago_ate = diasFrente(2); emitirSync(); avisoDemo('Veja o aviso vermelho no canto de baixo, à direita.');
       }),
       item('Recomeçar a demonstração', () => location.reload()),
       estadoDemo);

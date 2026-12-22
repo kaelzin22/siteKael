@@ -155,16 +155,14 @@
       h('button', { class: 'aba', type: 'button', data: { aba: a.id }, on: { click: () => irPara(a.id) } }, icone(a.icone, 18), h('span', { text: a.nome })));
     els.sync = h('button', { class: 'sync', type: 'button', title: 'Sincronizar agora' });
     els.config = h('button', { class: 'aba aba-config', type: 'button', data: { aba: 'configuracoes' }, title: 'Configurações', on: { click: () => irPara('configuracoes') } }, icone('engrenagem', 18), h('span', { text: 'Configurações' }));
-    els.faixa = h('div', { class: 'faixa', hidden: true });
+    els.faixa = h('button', { class: 'faixa', type: 'button', hidden: true, on: { click: () => mostrarPagamento({ podeVoltar: true }) } });
     els.conteudo = h('main', { class: 'conteudo', id: 'conteudo' });
 
     limpar(raiz).append(
       h('header', { class: 'barra' },
-        h('div', { class: 'barra-linha' },
-          h('div', { class: 'barra-esq' }, els.perfilBtn, els.menu),
-          h('div', { class: 'barra-nome', text: UI.NOME_APP }),
-          h('div', { class: 'barra-dir' }, els.sync, els.config)),
-        h('nav', { class: 'abas', attrs: { 'aria-label': 'Abas' } }, els.abas)),
+        h('div', { class: 'barra-esq' }, els.perfilBtn, els.menu),
+        h('nav', { class: 'abas', attrs: { 'aria-label': 'Abas' } }, els.abas),
+        h('div', { class: 'barra-dir' }, h('span', { class: 'barra-nome', text: UI.NOME_APP, title: UI.NOME_APP }), els.sync, els.config)),
       els.faixa,
       h('div', { class: 'rolagem' }, els.conteudo));
 
@@ -216,11 +214,13 @@
     limpar(f); f.hidden = true; f.className = 'faixa';
     if (!l || ehAdmin() || !l.conta) return;
     const d = l.conta.dias_restantes;
-    if (typeof d !== 'number' || d > 5 || d < 0) return;
-    f.hidden = false; f.classList.add(d <= 1 ? 'faixa-perigo' : 'faixa-aviso');
-    const quando = d === 0 ? 'vence hoje' : d === 1 ? 'vence amanhã' : `vence em ${d} dias`;
-    f.append(icone('alerta', 17), h('span', { text: `Sua assinatura ${quando} (pago até ${fmtData(l.conta.pago_ate)}). Pague agora para não travar o sistema.` }),
-      botao({ texto: 'Pagar agora', icone: 'cartao', classe: 'btn-claro btn-peq', aoClicar: () => mostrarPagamento({ podeVoltar: true }) }));
+    // Aviso pequeno e vermelho no canto de baixo, só nos últimos 2 dias. Clicar leva ao pagamento
+    // (pagar antes soma +1 mês ao fim do período já pago).
+    if (typeof d !== 'number' || d > 2 || d < 0) return;
+    const quando = d === 0 ? 'Vence hoje' : d === 1 ? '1 dia para vencer' : `${d} dias para vencer`;
+    f.hidden = false;
+    f.title = `Sua assinatura vence em ${fmtData(l.conta.pago_ate)}. Clique para pagar agora — o novo mês é somado ao que você já tem.`;
+    f.append(icone('alerta', 15), h('span', { text: quando }), icone('direita', 14));
   }
 
   function desenharSync() {

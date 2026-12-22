@@ -1,6 +1,6 @@
 /* Controle de Cortes — app de computador (Electron). Pensado para 1280×800 / 1366×768, mínimo 1024 px. */
 :root {
-  --barra-h: 108px;
+  --barra-h: 64px;
   --fundo: #eef2f7;
   --noite: #0b1320;
   --noite-2: #16223a;
@@ -180,7 +180,7 @@ select { appearance: none; padding-right: 38px; cursor: pointer; background-imag
 
 /* Marca */
 .marca { display: flex; align-items: center; gap: 11px; font-weight: 700; font-size: 16px; letter-spacing: -.01em; }
-.marca-nome { font-family: 'Montserrat', system-ui, sans-serif; font-weight: 700; letter-spacing: .14em; }
+.marca-nome { font-family: 'Montserrat', system-ui, sans-serif; font-weight: 700; font-size: 20px; letter-spacing: .14em; }
 .cab-ordenar { display: inline-flex; align-items: center; gap: 5px; border: 0; background: none; padding: 4px 6px; margin: -4px -6px; border-radius: 7px; font: inherit; color: var(--noite); text-transform: inherit; letter-spacing: inherit; cursor: pointer; white-space: nowrap; }
 .cab-ordenar:hover { background: var(--borda-2); }
 .cab-ordenar:focus-visible { outline: 2px solid var(--noite-3); outline-offset: 1px; }
@@ -281,10 +281,9 @@ select { appearance: none; padding-right: 38px; cursor: pointer; background-imag
 
 /* ---------------- App: barra superior ---------------- */
 @font-face { font-family: 'Montserrat'; font-style: normal; font-weight: 700; font-display: swap; src: url('fontes/montserrat-latin-700-normal.woff2') format('woff2'); }
-.barra { position: fixed; top: 0; left: 0; right: 0; height: var(--barra-h); background: var(--noite); color: #fff; display: flex; flex-direction: column; z-index: 20; box-shadow: 0 2px 12px rgba(11, 19, 32, .2); }
-.barra-linha { height: 58px; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 20px; padding: 0 20px; }
-.barra-nome { font-family: 'Montserrat', system-ui, sans-serif; font-weight: 700; font-size: 21px; letter-spacing: .16em; color: #fff; white-space: nowrap; user-select: none; padding-left: .16em; }
-.barra-dir { justify-self: end; }
+.barra { position: fixed; top: 0; left: 0; right: 0; height: var(--barra-h); background: var(--noite); color: #fff; display: flex; align-items: center; gap: 20px; padding: 0 20px; z-index: 20; box-shadow: 0 2px 12px rgba(11, 19, 32, .2); }
+/* Nome do programa: bem discreto dentro do app (maior só nas telas de entrada). */
+.barra-nome { font-family: 'Montserrat', system-ui, sans-serif; font-weight: 700; font-size: 10.5px; letter-spacing: .18em; color: #6f7d95; white-space: nowrap; user-select: none; margin-right: 6px; }
 .barra-esq { position: relative; display: flex; align-items: center; }
 .barra-perfil { display: flex; align-items: center; gap: 10px; padding: 5px 12px 5px 5px; border-radius: 30px; border: 1px solid transparent; background: none; color: #fff; max-width: 240px; text-align: left; }
 .barra-perfil-txt { display: flex; flex-direction: column; min-width: 0; line-height: 1.2; }
@@ -305,7 +304,7 @@ select { appearance: none; padding-right: 38px; cursor: pointer; background-imag
 .menu-item:hover { background: var(--fundo); }
 .menu-sair { color: var(--vermelho); }
 .menu-sair:hover { background: var(--vermelho-bg); }
-.abas { display: flex; justify-content: center; gap: 6px; height: 50px; align-items: center; border-top: 1px solid var(--noite-2); padding: 0 20px; }
+.abas { display: flex; gap: 4px; flex: 1; padding-left: 14px; border-left: 1px solid var(--noite-3); height: 34px; align-items: center; }
 .aba { display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 14px; border-radius: 10px; border: 0; background: none; color: #aeb9cc; font-weight: 600; font-size: 14px; transition: .15s; white-space: nowrap; }
 .aba:hover { color: #fff; background: var(--noite-2); }
 .aba.ativa { color: var(--noite); background: #eef2f7; }
@@ -318,10 +317,10 @@ select { appearance: none; padding-right: 38px; cursor: pointer; background-imag
 .sync-ic.gira, .sync.girando .sync-ic { animation: girar 1.1s linear infinite; }
 .aba-config { color: #aeb9cc; }
 
-.faixa { position: fixed; top: var(--barra-h); left: 0; right: 0; z-index: 15; display: flex; align-items: center; justify-content: center; gap: 10px; padding: 8px 20px; font-size: 13.5px; font-weight: 550; }
-.faixa-perigo { background: #f9dede; color: #7c1d1d; }
-.faixa-aviso { background: var(--ambar-bg); color: #6b4208; border-bottom: 1px solid #f0d9b0; }
-.faixa:not([hidden]) ~ .rolagem { top: calc(var(--barra-h) + 48px); }
+/* Aviso de vencimento (últimos 2 dias): pequeno, vermelho claro, no canto de baixo. */
+.faixa { position: fixed; right: 18px; bottom: 18px; z-index: 15; display: inline-flex; align-items: center; gap: 7px; padding: 8px 12px 8px 11px; border-radius: 20px; border: 1px solid #f3c4c4; background: #fde8e8; color: #a82a2a; font: inherit; font-size: 13px; font-weight: 650; cursor: pointer; box-shadow: 0 6px 18px rgba(168, 42, 42, .16); transition: .15s; }
+.faixa:hover { background: #fbdada; border-color: #eaa9a9; transform: translateY(-1px); }
+.faixa:focus-visible { outline: 2px solid #c0392b; outline-offset: 2px; }
 .rolagem { position: fixed; top: var(--barra-h); left: 0; right: 0; bottom: 0; overflow-y: auto; overflow-x: hidden; }
 .conteudo { max-width: 1240px; margin: 0 auto; padding: 28px 32px 56px; display: flex; flex-direction: column; gap: 20px; }
 
@@ -736,7 +735,8 @@ button.tabela-linha:hover .mov-seta { color: var(--noite); transform: translateX
 
 /* ---------------- Notebooks menores (1024–1280) ---------------- */
 @media (max-width: 1200px) {
-  .barra-linha { gap: 12px; padding: 0 14px; }
+  .barra { gap: 12px; padding: 0 14px; }
+  .abas { padding-left: 10px; }
   .aba { padding: 0 11px; }
   .conteudo { padding: 24px 22px 48px; }
   .reg-form { grid-template-columns: 1fr 260px; }
@@ -754,7 +754,8 @@ button.tabela-linha:hover .mov-seta { color: var(--noite); transform: translateX
   .auth-lado { padding: 32px 34px; }
 }
 @media (max-width: 1100px) {
-  .barra-linha { gap: 10px; padding: 0 12px; }
+  .barra { gap: 10px; padding: 0 12px; }
+  .abas { gap: 2px; padding-left: 8px; }
   .aba { padding: 0 10px; gap: 7px; }
   .sync { padding: 0 10px; }
   .tab-clientes .tabela-cab span:nth-child(5), .tab-clientes .tabela-linha > span:nth-child(5) { display: none !important; }
@@ -762,3 +763,9 @@ button.tabela-linha:hover .mov-seta { color: var(--noite); transform: translateX
   .tab-clientes .tabela-cab, .tab-clientes .tabela-linha { grid-template-columns: minmax(0, 1.6fr) 92px 104px 122px 250px; }
   .barra-perfil { max-width: 190px; }
 }
+
+/* Aviso de limite de 3 computadores */
+.limite-corpo p { margin: 0 0 12px; color: var(--texto-2); }
+.limite-passos { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.limite-passo { display: flex; align-items: flex-start; gap: 10px; }
+.limite-num { flex: none; width: 24px; height: 24px; border-radius: 50%; background: var(--noite); color: #fff; font-size: 12.5px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
