@@ -57,8 +57,8 @@
         { pago_em: isoEm(diasAtras(74), '16:40:00'), valor_centavos: MENSALIDADE, forma: 'BOLETO', referencia: 'Mensalidade' },
       ],
       aparelhos: [
-        { id: 'ap1', nome: 'BALCAO-PC', ultimo_acesso: agoraIso(), este: true },
-        { id: 'ap2', nome: 'NOTEBOOK-KATIA', ultimo_acesso: new Date(Date.now() - 3 * 86400000).toISOString(), este: false },
+        { id: 'ap1', nome: 'BALCAO-PC', ultimo_acesso: agoraIso(), este: true, em_uso: true },
+        { id: 'ap2', nome: 'NOTEBOOK-KATIA', ultimo_acesso: new Date(Date.now() - 3 * 86400000).toISOString(), este: false, em_uso: false },
       ],
       cortes: [], observacao: '', criado_em: isoEm(diasAtras(120), '08:00:00'), ultimo_acesso: agoraIso(),
     },
@@ -140,10 +140,12 @@
   const diasRestantes = (c) => (c.super_admin || !c.pago_ate ? null : Math.max(0, diasEntre(hoje(), c.pago_ate)));
   // Status efetivo: conta ativa com pago_ate < hoje aparece "atrasada".
   const statusEfetivo = (c) => (c.status === 'ativa' && !c.super_admin && (!c.pago_ate || c.pago_ate < hoje()) ? 'atrasada' : c.status);
+  // Demonstração do limite de 3 computadores usando ao mesmo tempo / 5 com a conta.
+  let limiteUsoDemo = false, limite5Demo = false;
   function estadoSync() {
     const c = sessao && contas[sessao.usuario];
     const p = c ? c.perfis.find((x) => x.id === sessao.perfilId) : null;
-    return { ...sync, licencaValida: c ? ativa(c) : false, precisaPagar: c ? !ativa(c) : false, perfilAtual: p ? { id: p.id, nome: p.nome } : null, conta: c ? contaPublica(c) : null };
+    return { ...sync, erro: limiteUsoDemo ? 'LIMITE_EM_USO' : sync.erro, licencaValida: c ? ativa(c) : false, precisaPagar: c ? !ativa(c) : false, limiteEmUso: limiteUsoDemo, perfilAtual: p ? { id: p.id, nome: p.nome } : null, conta: c ? contaPublica(c) : null };
   }
   function emitirSync() { if (sessao) emitir('sync', estadoSync()); }
 
@@ -161,7 +163,7 @@
       perfis: c.perfis.map((x) => ({ id: x.id, nome: x.nome })),
       perfilAtual: p ? { id: p.id, nome: p.nome } : null,
       ultimoPerfilId: ultimoPerfil[c.usuario] || null,
-      licencaValida: ativa(c), precisaPagar: !ativa(c), offline: !sync.online,
+      licencaValida: ativa(c), precisaPagar: !ativa(c), limiteEmUso: limiteUsoDemo, offline: !sync.online,
     };
   }
   function lembrar(usuario) { if (!salvas.includes(usuario)) salvas.push(usuario); }
@@ -252,6 +254,7 @@
       if (!sync.online && !salvas.includes(chave)) throw falha('Sem internet. Esta conta nunca foi aberta neste computador.', 'SEM_INTERNET');
       const c = chave && contas[chave];
       if (!c || c.senha !== senha) throw falha('Usuário ou senha incorretos.', 'SENHA_INCORRETA');
+      if (limite5Demo) { limite5Demo = false; throw falha('Esta conta já está em 5 computadores. Remova um deles em Configurações → Computadores, em um dos outros computadores.', 'LIMITE_APARELHOS'); }
       sessao = { usuario: chave, perfilId: null }; lembrar(chave); c.ultimo_acesso = agoraIso(); aoAbrirConta();
       return estadoLogin();
     },
@@ -388,6 +391,8 @@
       async agora() {
         await espera(600);
         if (!sync.online) throw falha('Sem internet no momento. As alterações ficam guardadas e sobem depois.', 'SEM_INTERNET');
+        if (limiteUsoDemo && contaAtual().aparelhos.filter((x) => !x.este && x.em_uso).length < 3) limiteUsoDemo = false; // abriu vaga
+        if (limiteUsoDemo) { emitirSync(); return estadoSync(); }
         sync.pendentes = 0; sync.ultimaSync = agoraIso(); emitirSync(); return estadoSync();
       },
     },
@@ -551,6 +556,23 @@
         const c = contas[sessao.usuario]; if (c.super_admin) { avisoDemo('A conta do admin nunca vence.'); return; }
         clearTimeout(timerDemo); c.status = 'ativa'; c.pago_ate = diasFrente(2); emitirSync(); avisoDemo('Veja o aviso vermelho no canto de baixo, à direita.');
       }),
+      item('Simular 3 outros computadores usando a conta', () => {
+        if (!sessao) { avisoDemo('Abra uma conta primeiro.'); return; }
+        const c = contas[sessao.usuario]; if (c.super_admin) { avisoDemo('A conta do admin não tem limite. Abra a conta de um cliente.'); return; }
+        const outros = ['ESCRITORIO-PC', 'NOTEBOOK-KATIA', 'CAIXA-LOJA'];
+        c.aparelhos = c.aparelhos.filter((a) => a.este).map((a) => ({ ...a, em_uso: false }))
+          .concat(outros.map((nome, i) => ({ id: 'demo' + i, nome, ultimo_acesso: new Date(Date.now() - (i + 1) * 20e3).toISOString(), este: false, em_uso: true })));
+        limiteUsoDemo = true; emitirSync(); avisoDemo('Este é o 4º computador: veja a tela de espera.');
+      }),
+      item('Fechar o programa em um dos outros', () => {
+        if (!sessao) { avisoDemo('Abra uma conta primeiro.'); return; }
+        const c = contas[sessao.usuario]; const outro = c.aparelhos.find((a) => !a.este && a.em_uso);
+        if (!outro || !limiteUsoDemo) { avisoDemo('Use antes "Simular 3 outros computadores usando a conta".'); return; }
+        outro.em_uso = false; c.aparelhos.forEach((a) => { if (a.este) a.em_uso = true; });
+        avisoDemo(`"${outro.nome}" fechou o programa. Esta tela libera na próxima sincronização (ou em "Tentar agora").`);
+        setTimeout(() => { limiteUsoDemo = false; emitirSync(); }, 3000);
+      }),
+      item('Próximo login: conta já em 5 computadores', () => { limite5Demo = true; avisoDemo('Saia da conta e entre de novo para ver o aviso.'); }),
       item('Recomeçar a demonstração', () => location.reload()),
       estadoDemo);
     botao.addEventListener('click', () => { menu.style.display = menu.style.display === 'none' ? 'block' : 'none'; });

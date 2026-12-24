@@ -9,7 +9,7 @@
   const cc = () => window.cc;
   const raiz = document.getElementById('raiz');
 
-  // fase: 'inicial' | 'pagamento' | 'perfis' | 'app'
+  // fase: 'inicial' | 'pagamento' | 'limite' | 'perfis' | 'app'
   const estado = { login: null, aba: 'home', tela: null, sync: null, fase: 'inicial', telaCheia: null };
 
   const ABAS = [
@@ -42,7 +42,24 @@
     estado.login = est;
     estado.aba = 'home';
     if (est.precisaPagar && !ehAdmin()) return mostrarPagamento({ novaConta: !!opcoes.novaConta });
+    if (est.limiteEmUso && !ehAdmin()) return mostrarLimiteUso();
     mostrarEscolherPerfil();
+  }
+
+  // 3 computadores já estão usando a conta: espera uma vaga (a tela libera sozinha).
+  function mostrarLimiteUso() {
+    if (!estado.login || estado.fase === 'limite') return;
+    estado.login.limiteEmUso = true;
+    trocarFase('limite');
+    document.body.className = 'fora';
+    estado.telaCheia = UI.telas.limite.mostrar(raiz, { login: estado.login }) || null;
+  }
+  function liberouUso() {
+    if (!estado.login) return;
+    estado.login.limiteEmUso = false;
+    if (estado.fase !== 'limite') return;
+    toast('Vaga liberada. Pode continuar.', 'ok');
+    if (estado.login.perfilAtual) mostrarApp(); else mostrarEscolherPerfil();
   }
 
   function mostrarEscolherPerfil() {
@@ -70,7 +87,8 @@
   function aposPagamento(est) {
     if (est) estado.login = est;
     estado.login.precisaPagar = false;
-    if (estado.login.perfilAtual) mostrarApp();
+    if (estado.login.limiteEmUso) mostrarLimiteUso();
+    else if (estado.login.perfilAtual) mostrarApp();
     else mostrarEscolherPerfil();
   }
 
@@ -92,6 +110,7 @@
   function tratarErro(err, silencioso) {
     const c = err && err.codigo;
     if (c === 'ASSINATURA_INATIVA') { venceu(); return true; }
+    if (c === 'LIMITE_EM_USO') { if (estado.fase === 'app' || estado.fase === 'perfis') mostrarLimiteUso(); return true; }
     if (c === 'PERFIL_NAO_ESCOLHIDO') {
       if (estado.fase === 'app') { toast('Escolha um perfil para continuar.', 'info'); mostrarEscolherPerfil(); }
       return true;
@@ -120,7 +139,13 @@
       if (t && t.aoSync) t.aoSync(s);
       return;
     }
-    if (s.precisaPagar === true && (estado.fase === 'app' || estado.fase === 'perfis')) { venceu(); return; }
+    if (s.precisaPagar === true && (estado.fase === 'app' || estado.fase === 'perfis' || estado.fase === 'limite')) { venceu(); return; }
+    if (estado.fase === 'limite') {
+      if (s.limiteEmUso === false) liberouUso();
+      else if (estado.telaCheia && estado.telaCheia.aoSync) estado.telaCheia.aoSync(s);
+      return;
+    }
+    if (s.limiteEmUso === true && !ehAdmin() && (estado.fase === 'app' || estado.fase === 'perfis')) { mostrarLimiteUso(); return; }
     if (estado.fase !== 'app') return;
     // Perfil renomeado ou excluído em outro computador.
     if ('perfilAtual' in s) {
@@ -277,7 +302,7 @@
   }
 
   UI.app = {
-    aposAbrirConta, mostrarEscolherPerfil, entrarComPerfil, mostrarApp, mostrarPagamento, aposPagamento, mostrarInicial,
+    aposAbrirConta, mostrarEscolherPerfil, entrarComPerfil, mostrarApp, mostrarPagamento, aposPagamento, mostrarInicial, liberouUso,
     sairDaConta, trocarPerfil, tratarErro, atualizarBarra, atualizarLogin, irPara, venceu, estado,
   };
 

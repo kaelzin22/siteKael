@@ -140,10 +140,10 @@ test('remover a conta do computador: senha obrigatória, apaga os dados locais e
   const nuvem = await subir();
   t.after(() => nuvem.fechar());
   const A = computador(nuvem, 'A'), B = computador(nuvem, 'B'), C = computador(nuvem, 'C'), D = computador(nuvem, 'D');
-  t.after(() => [A, B, C, D].forEach((x) => x.nucleo.encerrar()));
+  const E = computador(nuvem, 'E'), F = computador(nuvem, 'F');
+  t.after(() => [A, B, C, D, E, F].forEach((x) => x.nucleo.encerrar()));
   await contaPronta(nuvem, A, 'contavaga');
-  await B.nucleo.entrar({ usuario: 'contavaga', senha: 'segredo1' });
-  await C.nucleo.entrar({ usuario: 'contavaga', senha: 'segredo1' });
+  for (const X of [B, C, E, F]) await X.nucleo.entrar({ usuario: 'contavaga', senha: 'segredo1' });
   await rejeita(D.nucleo.entrar({ usuario: 'contavaga', senha: 'segredo1' }), 'LIMITE_APARELHOS');
   await B.nucleo.sairDaConta();
   await rejeita(B.nucleo.removerContaDoComputador({ usuario: 'contavaga', senha: 'errada1' }), 'SENHA_INCORRETA');
@@ -152,19 +152,19 @@ test('remover a conta do computador: senha obrigatória, apaga os dados locais e
   assert.deepEqual(await B.nucleo.removerContaDoComputador({ usuario: 'contavaga', senha: 'segredo1' }), { ok: true });
   assert.deepEqual(await B.nucleo.contasSalvas(), []);
   assert.deepEqual(fs.readdirSync(path.join(B.pastaDados, 'contas')), []);
-  await esperarAte(async () => (await A.nucleo.aparelhos.listar()).length === 2);
+  await esperarAte(async () => (await A.nucleo.aparelhos.listar()).length === 4);
   await D.nucleo.entrar({ usuario: 'contavaga', senha: 'segredo1' }); // a vaga de B ficou livre
 
   // C foi desconectado por A e depois a senha foi trocada: remover em C com a senha nova funciona e não
   // ocupa vaga de novo (antes: LIMITE_APARELHOS, ou o computador voltava para a lista da conta).
   await C.nucleo.sairDaConta();
   await A.nucleo.aparelhos.remover((await A.nucleo.aparelhos.listar()).find((x) => x.nome === 'C').id);
-  await B.nucleo.entrar({ usuario: 'contavaga', senha: 'segredo1' }); // conta cheia de novo: A, D, B
+  await B.nucleo.entrar({ usuario: 'contavaga', senha: 'segredo1' }); // conta cheia de novo: A, D, E, F, B
   await A.nucleo.conta.mudarSenha({ atual: 'segredo1', nova: 'novaSenha1' });
   assert.deepEqual(await C.nucleo.removerContaDoComputador({ usuario: 'contavaga', senha: 'novaSenha1' }), { ok: true });
   assert.deepEqual(await C.nucleo.contasSalvas(), []);
   await esperar(200);
-  assert.deepEqual((await A.nucleo.aparelhos.listar()).map((x) => x.nome).sort(), ['A', 'B', 'D']);
+  assert.deepEqual((await A.nucleo.aparelhos.listar()).map((x) => x.nome).sort(), ['A', 'B', 'D', 'E', 'F']);
 });
 
 test('várias contas no mesmo computador: nada da conta A aparece na conta B', async (t) => {
@@ -238,4 +238,60 @@ test('perfis no app: limite, excluir o perfil em uso, nome continua nos cortes, 
   await rejeita(A.nucleo.perfis.renomear(moa.id, 'Moa'), 'SEM_INTERNET');
   assert.deepEqual((await A.nucleo.perfis.listar()).map((p) => p.nome), ['Moacir', 'Mikael']);
   A.rede.offline = false;
+});
+
+test('3 computadores usando ao mesmo tempo: o 4º trava, fica travado mesmo sem internet e libera quando outro fecha', async (t) => {
+  const nuvem = await subir();
+  t.after(() => nuvem.fechar());
+  const [A, B, C, D] = ['A', 'B', 'C', 'D'].map((n) => computador(nuvem, n));
+  t.after(() => [A, B, C, D].forEach((x) => x.nucleo.encerrar()));
+  const p = await contaPronta(nuvem, A, 'contauso');
+  for (const X of [B, C, D]) { await X.nucleo.entrar({ usuario: 'contauso', senha: 'segredo1' }); await X.nucleo.perfis.escolher(p.id); }
+  for (const X of [A, B, C]) { await X.nucleo.sync.agora(); assert.equal((await X.nucleo.sync.estado()).limiteEmUso, false); }
+  const st = await D.nucleo.sync.agora();
+  assert.equal(st.erro, 'LIMITE_EM_USO');
+  assert.equal(st.limiteEmUso, true);
+  assert.equal(D.ultimo().limiteEmUso, true, 'a tela é avisada');
+  assert.equal((await D.nucleo.estadoLogin()).limiteEmUso, true);
+  await rejeita(D.nucleo.cortes.criar(CORTE('D-1')), 'LIMITE_EM_USO');
+  await rejeita(D.nucleo.cortes.pesquisar({}), 'LIMITE_EM_USO');
+  // os 3 que estão usando continuam normalmente
+  await A.nucleo.cortes.criar(CORTE('A-1'));
+  assert.equal((await A.nucleo.sync.agora()).erro, null);
+  // a lista de computadores mostra quem está usando
+  const lista = await A.nucleo.aparelhos.listar();
+  assert.deepEqual(lista.filter((x) => x.em_uso).map((x) => x.nome).sort(), ['A', 'B', 'C']);
+  // D fecha e abre sem internet: continua travado (a última palavra da nuvem foi "sem vaga")
+  await D.nucleo.sairDaConta();
+  D.rede.offline = true;
+  const off = await D.nucleo.entrar({ usuario: 'contauso', senha: 'segredo1' });
+  assert.equal(off.offline, true);
+  assert.equal(off.limiteEmUso, true);
+  await D.nucleo.perfis.escolher(p.id);
+  await rejeita(D.nucleo.cortes.criar(CORTE('D-2')), 'LIMITE_EM_USO');
+  D.rede.offline = false;
+  // B fecha o programa (libera a vaga na nuvem) → D consegue na próxima sincronização
+  await B.nucleo.encerrar();
+  const st2 = await D.nucleo.sync.agora();
+  assert.equal(st2.erro, null);
+  assert.equal(st2.limiteEmUso, false);
+  assert.equal(D.ultimo().limiteEmUso, false);
+  await D.nucleo.cortes.criar(CORTE('D-3'));
+  assert.ok((await D.nucleo.cortes.pesquisar({})).length >= 2, 'D recebeu o corte de A');
+});
+
+test('sair da conta libera a vaga de uso na hora', async (t) => {
+  const nuvem = await subir();
+  t.after(() => nuvem.fechar());
+  const [A, B, C, D] = ['A', 'B', 'C', 'D'].map((n) => computador(nuvem, n));
+  t.after(() => [A, B, C, D].forEach((x) => x.nucleo.encerrar()));
+  const p = await contaPronta(nuvem, A, 'contasair');
+  for (const X of [B, C, D]) { await X.nucleo.entrar({ usuario: 'contasair', senha: 'segredo1' }); await X.nucleo.perfis.escolher(p.id); }
+  for (const X of [A, B, C]) await X.nucleo.sync.agora();
+  assert.equal((await D.nucleo.sync.agora()).erro, 'LIMITE_EM_USO');
+  await C.nucleo.sairDaConta();
+  assert.equal((await D.nucleo.sync.agora()).erro, null);
+  // C volta: agora quem espera é ele
+  await C.nucleo.entrar({ usuario: 'contasair', senha: 'segredo1' });
+  assert.equal((await C.nucleo.sync.agora()).erro, 'LIMITE_EM_USO');
 });

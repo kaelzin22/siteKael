@@ -75,25 +75,28 @@ test('limite de login por usuário: só senhas erradas contam (abrir a conta vá
   assert.equal(r.dados.codigo, 'MUITAS_TENTATIVAS');
 });
 
-test('computadores: 3 no máximo, o mesmo entrando de novo não conta, removido perde o acesso na hora', async (t) => {
+test('computadores: 5 no máximo, o mesmo entrando de novo não conta, removido perde o acesso na hora', async (t) => {
   const n = await subirNuvem();
   t.after(() => n.fechar());
-  const d1 = n.novoDevice(), d2 = n.novoDevice(), d3 = n.novoDevice(), d4 = n.novoDevice();
+  const d1 = n.novoDevice(), d2 = n.novoDevice(), d3 = n.novoDevice(), d4 = n.novoDevice(), d5 = n.novoDevice(), d6 = n.novoDevice();
   const s1 = await n.registrar({ device_id: d1 });
   await n.liberar(s1.conta.id);
   const entrar = (d) => n.chamar('POST', '/v1/entrar', { corpo: { usuario: s1.conta.usuario, senha: 'segredo123', device_id: d, device_nome: 'PC ' + d.slice(0, 4) } });
   assert.equal((await entrar(d2)).status, 200);
   const s3 = (await entrar(d3)).dados;
-  const quarto = await entrar(d4);
-  assert.equal(quarto.status, 403);
-  assert.equal(quarto.dados.codigo, 'LIMITE_APARELHOS');
+  assert.equal((await entrar(d4)).status, 200);
+  assert.equal((await entrar(d5)).status, 200);
+  const sexto = await entrar(d6);
+  assert.equal(sexto.status, 403);
+  assert.equal(sexto.dados.codigo, 'LIMITE_APARELHOS');
+  assert.match(sexto.dados.erro, /5 computadores/);
   assert.equal((await entrar(d1)).status, 200, 'o mesmo computador entrando de novo não conta como novo');
   const lista = (await n.chamar('GET', '/v1/aparelhos', { token: s1.access_token })).dados;
-  assert.equal(lista.length, 3);
+  assert.equal(lista.length, 5);
   const a3 = lista.find((a) => a.nome === 'PC ' + d3.slice(0, 4));
   assert.equal((await n.chamar('DELETE', '/v1/aparelhos/' + a3.id, { token: s1.access_token })).status, 200);
   assert.equal((await n.chamar('GET', '/v1/eu', { token: s3.access_token })).status, 401);
   assert.equal((await n.chamar('GET', '/v1/sync?desde=0', { token: s3.access_token })).status, 401);
   assert.equal((await n.chamar('POST', '/v1/renovar', { corpo: { refresh_token: s3.refresh_token, device_id: d3 } })).status, 401);
-  assert.equal((await entrar(d4)).status, 200, 'a vaga liberada pode ser usada por outro computador');
+  assert.equal((await entrar(d6)).status, 200, 'a vaga liberada pode ser usada por outro computador');
 });

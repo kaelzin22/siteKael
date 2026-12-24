@@ -86,6 +86,8 @@ function criarNuvem(sobrescrever = {}) {
   const corpo = (req, limite = LIMITE_CORPO) => lerCorpo(req, limite);
   const logado = (req) => auth.autenticar(ctx, req);
   const comLicenca = (req) => { const eu = logado(req); auth.exigirLicenca(ctx, eu); return eu; };
+  // Sincronizar = usar a conta: confere a assinatura e a vaga entre os 3 computadores em uso ao mesmo tempo.
+  const emUso = (req) => { const eu = comLicenca(req); auth.reservarUso(ctx, eu); return eu; };
   const ip = (req) => {
     if (config.confiarProxy) {
       // O proxy acrescenta o IP de quem conectou nele no FIM da lista; o começo pode ser forjado.
@@ -125,8 +127,9 @@ function criarNuvem(sobrescrever = {}) {
     ['DELETE', /^\/v1\/perfis\/([0-9a-fA-F-]{36})$/, async (req, p) => contas.excluirPerfil(ctx, logado(req), p[1])],
     ['GET', /^\/v1\/aparelhos$/, async (req) => contas.listarAparelhos(ctx, logado(req))],
     ['DELETE', /^\/v1\/aparelhos\/([0-9a-fA-F-]{36})$/, async (req, p) => contas.removerAparelho(ctx, logado(req), p[1])],
-    ['GET', /^\/v1\/sync$/, async (req, p, url) => sync.baixar(ctx, comLicenca(req), url.searchParams)],
-    ['POST', /^\/v1\/sync$/, async (req) => { const eu = comLicenca(req); return sync.enviar(ctx, eu, await corpo(req, LIMITE_CORPO_SYNC)); }],
+    ['GET', /^\/v1\/sync$/, async (req, p, url) => sync.baixar(ctx, emUso(req), url.searchParams)],
+    ['POST', /^\/v1\/sync$/, async (req) => { const eu = emUso(req); return sync.enviar(ctx, eu, await corpo(req, LIMITE_CORPO_SYNC)); }],
+    ['DELETE', /^\/v1\/uso$/, async (req) => auth.liberarUso(ctx, logado(req))],
     ['GET', /^\/v1\/pagamento$/, async (req) => pagamento.estado(ctx, logado(req))],
     ['POST', /^\/v1\/pagamento$/, async (req) => {
       const eu = logado(req);

@@ -132,7 +132,10 @@
     });
     txt.addEventListener('blur', () => { if (iso.value) paraTxt(); });
     iso.addEventListener('change', paraTxt);
+    // O mouse clica direto no <input type=date> invisível que fica sobre o botão (ver style.css).
+    // O botão continua para o teclado (Tab + Enter).
     bCal.addEventListener('click', () => { try { iso.showPicker(); } catch { txt.focus(); } });
+    iso.addEventListener('click', (e) => e.stopPropagation()); // não deixa o <label> mandar o foco para o texto
     if (valor) iso.value = valor;
     paraTxt();
     return h('label', { class: ['campo', classe] }, h('span', { class: 'rotulo', text: rotulo }),

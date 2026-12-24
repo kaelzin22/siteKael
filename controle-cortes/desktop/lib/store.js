@@ -81,6 +81,7 @@ function dadosVazios(usuario) {
     maiorHorarioVisto: null,
     ultimo_rev: 0,
     ultimaSync: null,
+    limiteEmUso: false,    // a nuvem disse que já há 3 computadores usando a conta (trava até conseguir vaga)
     cortes: {},
     outbox: [],
   };

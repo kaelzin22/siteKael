@@ -19,15 +19,15 @@
     if (contas.length) telaContas(); else telaBoasVindas();
   }
 
-  // ---------- Limite de 3 computadores ----------
-  // Aparece quando a senha está certa, mas a conta já está ligada em 3 outros computadores.
+  // ---------- Limite de 5 computadores ----------
+  // Aparece quando a senha está certa, mas a conta já está em 5 outros computadores.
   function avisoLimiteComputadores() {
     const passo = (n, t) => h('li', { class: 'limite-passo' }, h('span', { class: 'limite-num', text: String(n) }), h('span', { text: t }));
     let m;
     const bOk = botao({ texto: 'Entendi', classe: 'btn-pri', aoClicar: () => m.fechar() });
     m = abrirModal({
-      titulo: 'Limite de 3 computadores', icone: 'notebook', largura: 'p',
-      subtitulo: 'Esta conta já está conectada em 3 computadores.',
+      titulo: 'Limite de 5 computadores', icone: 'notebook', largura: 'p',
+      subtitulo: 'Esta conta já está em 5 computadores.',
       corpo: h('div', { class: 'limite-corpo' },
         h('p', { text: 'Para usar a conta neste computador, é preciso retirar um dos outros:' }),
         h('ol', { class: 'limite-passos' },

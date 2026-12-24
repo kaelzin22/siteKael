@@ -28,6 +28,7 @@ function montarCliente(ctx, c, hoje) {
     dias_restantes: diasRestantes(c, hoje),
     licenca_ativa: licencaAtiva(c, hoje),
     aparelhos: c.aparelhos,
+    aparelhos_em_uso: c.aparelhos_em_uso,
     cortes: c.cortes,
     ultimo_pagamento: c.ultimo_pagamento || null,
     criado_em: c.criado_em,
@@ -39,6 +40,7 @@ function montarCliente(ctx, c, hoje) {
 const SQL_CLIENTES = `
   SELECT c.*,
     (SELECT COUNT(*) FROM aparelhos a WHERE a.conta_id = c.id) AS aparelhos,
+    (SELECT COUNT(*) FROM aparelhos a WHERE a.conta_id = c.id AND a.em_uso_ate > ?) AS aparelhos_em_uso,
     (SELECT COUNT(*) FROM cortes k WHERE k.conta_id = c.id AND k.excluido = 0) AS cortes,
     (SELECT MAX(p.pago_em) FROM pagamentos p WHERE p.conta_id = c.id) AS ultimo_pagamento
   FROM contas c WHERE c.super_admin = 0`;
@@ -46,7 +48,7 @@ const SQL_CLIENTES = `
 function listar(ctx, euAuth) {
   exigirAdmin(euAuth);
   const hoje = hojeBrasil(ctx.agora());
-  return ctx.db.prepare(SQL_CLIENTES + ' ORDER BY c.criado_em').all().map((c) => montarCliente(ctx, c, hoje));
+  return ctx.db.prepare(SQL_CLIENTES + ' ORDER BY c.criado_em').all(ctx.agora().getTime()).map((c) => montarCliente(ctx, c, hoje));
 }
 
 /**
@@ -93,7 +95,7 @@ function acao(ctx, euAuth, contaId, corpo, { antesDeConferir = () => {}, aoErrar
       db.prepare('UPDATE contas SET observacao = ? WHERE id = ?').run(texto(corpo.observacao, 'a observação', { max: 500 }), conta.id);
     }
   });
-  return montarCliente(ctx, db.prepare(SQL_CLIENTES + ' AND c.id = ?').get(conta.id), hoje);
+  return montarCliente(ctx, db.prepare(SQL_CLIENTES + ' AND c.id = ?').get(ctx.agora().getTime(), conta.id), hoje);
 }
 
 module.exports = { ACOES, listar, acao };

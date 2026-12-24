@@ -127,11 +127,15 @@ select { appearance: none; padding-right: 38px; cursor: pointer; background-imag
 /* Data dd/mm/aaaa */
 .entrada-data { position: relative; display: flex; align-items: center; }
 .entrada-data .data-txt { padding-right: 42px; font-variant-numeric: tabular-nums; }
-.entrada-data .data-iso { position: absolute; right: 6px; bottom: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; pointer-events: none; }
+/* O <input type=date> real fica invisível POR CIMA do ícone: o clique abre o calendário nativo direto
+   (funciona também dentro de moldura de outro site, onde showPicker() é bloqueado). */
+.entrada-data .data-iso { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 36px; height: 34px; min-height: 0; padding: 0; margin: 0; border: 0; opacity: 0; cursor: pointer; z-index: 1; color: transparent; background: none; }
+.entrada-data .data-iso::-webkit-calendar-picker-indicator { position: absolute; inset: 0; width: auto; height: auto; margin: 0; padding: 0; opacity: 0; cursor: pointer; }
+.entrada-data .data-iso::-webkit-datetime-edit { display: none; }
 .data-cal { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 36px; height: 34px; border: 0; background: none; color: var(--cinza-2); border-radius: 8px; display: grid; place-items: center; }
-.data-cal:hover { color: var(--texto); background: var(--fundo); }
+.data-cal:hover, .data-iso:hover + .data-cal { color: var(--texto); background: var(--fundo); }
 .painel-registro .data-cal { color: var(--cinza); }
-.painel-registro .data-cal:hover { color: #fff; background: var(--noite-3); }
+.painel-registro .data-cal:hover, .painel-registro .data-iso:hover + .data-cal { color: #fff; background: var(--noite-3); }
 
 /* Checkbox */
 .check { display: inline-flex; align-items: center; gap: 9px; cursor: pointer; user-select: none; font-size: 13.5px; color: var(--texto-2); width: fit-content; }
@@ -771,3 +775,18 @@ button.tabela-linha:hover .mov-seta { color: var(--noite); transform: translateX
 .limite-passos { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 .limite-passo { display: flex; align-items: flex-start; gap: 10px; }
 .limite-num { flex: none; width: 24px; height: 24px; border-radius: 50%; background: var(--noite); color: #fff; font-size: 12.5px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
+
+/* Tela: 3 computadores já usando a conta */
+.limite-uso-cartao { width: min(520px, 100%); background: #fff; border: 1px solid var(--borda-2); border-radius: 18px; box-shadow: var(--sombra); padding: 30px 32px 26px; text-align: left; }
+.limite-uso-ic { width: 56px; height: 56px; border-radius: 16px; background: var(--noite); color: #fff; display: grid; place-items: center; margin-bottom: 16px; }
+.limite-uso-cartao h1 { font-size: 22px; margin: 0 0 6px; letter-spacing: -.01em; }
+.limite-uso-sub { margin: 0 0 18px; color: var(--texto-2); }
+.limite-uso-usando { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--borda-2); }
+.limite-uso-usando > strong { display: block; font-size: 12.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--cinza-2); margin-bottom: 8px; }
+.limite-uso-lista { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.limite-uso-lista li { display: flex; align-items: center; gap: 9px; padding: 8px 10px; border-radius: 10px; background: var(--fundo); font-size: 14px; color: var(--texto); }
+.limite-uso-nome { font-weight: 600; flex: 1; }
+.limite-uso-quando { color: var(--cinza-2); font-size: 12.5px; }
+.limite-uso-lista li.limite-uso-vazio { color: var(--texto-2); font-size: 13.5px; }
+.limite-uso-acoes { display: flex; justify-content: flex-end; margin-top: 20px; }
+.aparelho-usando { display: inline-flex; align-items: center; margin-left: 8px; height: 20px; padding: 0 8px; border-radius: 10px; background: var(--verde-bg); color: var(--verde); font-size: 11.5px; font-weight: 650; vertical-align: 2px; }

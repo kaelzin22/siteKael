@@ -153,6 +153,13 @@ if (!app.requestSingleInstanceLock()) {
     wc.setWindowOpenHandler(() => ({ action: 'deny' }));
   });
 
-  app.on('before-quit', () => { if (nucleo) nucleo.encerrar(); });
+  // Ao fechar: avisa a nuvem que este computador parou de usar a conta (libera a vaga dos 3) e só então sai.
+  let saindo = false;
+  app.on('before-quit', (ev) => {
+    if (saindo || !nucleo) return;
+    saindo = true;
+    ev.preventDefault();
+    Promise.resolve(nucleo.encerrar()).catch(() => {}).finally(() => app.quit());
+  });
   app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
 }

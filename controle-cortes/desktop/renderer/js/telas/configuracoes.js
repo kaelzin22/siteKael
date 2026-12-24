@@ -205,13 +205,14 @@
   async function computadores(alvo) {
     const lista = h('div', { class: 'aparelhos' }, carregando());
     const cont = h('span', { class: 'contador' });
-    alvo.append(cartao('Computadores conectados', 'A conta pode ficar conectada em até 3 computadores. Remova um que você não usa mais para liberar a vaga.', cont, lista));
+    alvo.append(cartao('Computadores conectados', 'A conta pode estar em até 5 computadores, e até 3 podem usar ao mesmo tempo. Remova um computador que você não usa mais para liberar a vaga.', cont, lista));
     async function carregar() {
       let l;
       try { l = await cc().aparelhos.listar(); }
       catch (err) { limpar(lista).appendChild(estadoVazio({ icone: 'alerta', titulo: 'Não foi possível carregar', texto: err.message })); return; }
-      cont.textContent = `${l.length} de 3 computadores em uso`;
-      cont.classList.toggle('cheio', l.length >= 3);
+      const usando = l.filter((a) => a.em_uso).length;
+      cont.textContent = `${l.length} de 5 computadores · ${usando} de 3 usando agora`;
+      cont.classList.toggle('cheio', l.length >= 5);
       limpar(lista);
       if (!l.length) { lista.appendChild(estadoVazio({ icone: 'notebook', titulo: 'Nenhum computador' })); return; }
       l.forEach((a) => {
@@ -219,7 +220,9 @@
         const bRem = este ? null : botao({ texto: 'Remover', icone: 'lixo', classe: 'btn-perigo-sec btn-peq' });
         lista.appendChild(h('div', { class: ['aparelho', este && 'atual'] },
           h('span', { class: 'aparelho-ic' }, icone('notebook', 22)),
-          h('div', { class: 'aparelho-txt' }, h('strong', { text: a.nome || 'Computador' }), h('span', { text: 'Último acesso: ' + (a.ultimo_acesso ? `${fmtDataHora(a.ultimo_acesso)}` : '—') })),
+          h('div', { class: 'aparelho-txt' },
+            h('strong', null, a.nome || 'Computador', a.em_uso ? h('span', { class: 'aparelho-usando', text: 'Usando agora' }) : null),
+            h('span', { text: 'Último acesso: ' + (a.ultimo_acesso ? `${fmtDataHora(a.ultimo_acesso)}` : '—') })),
           este ? selo('Este computador', 'escuro') : bRem));
         if (bRem) bRem.addEventListener('click', async () => {
           const ok = await confirmar({ titulo: 'Desconectar computador?', mensagem: `"${a.nome}" vai sair da conta e precisará do usuário e da senha da conta para entrar de novo.`, textoOk: 'Desconectar', perigo: true });

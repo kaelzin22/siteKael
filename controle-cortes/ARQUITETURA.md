@@ -89,9 +89,17 @@ Dados locais: `userData/contas/<usuario>/dados.json`; backup em `Documentos/Cont
 ### Decisões do dono do produto (dez/2026)
 - Conta **bloqueada pelo admin** volta a funcionar **sozinha** quando um pagamento correto cai (o bloqueio é
   para casos críticos, ex.: pagamento que não caiu). Bloqueio pelo admin trava o app do cliente em até ~30 s (ok).
-- **3 computadores conectados ao mesmo tempo, no máximo.** O 4º computador recebe, depois da senha certa, um aviso
-  com o passo a passo: remover um dos computadores em Configurações → Computadores de outro PC. Remover a conta de
-  um computador (engrenagem da tela inicial) também libera a vaga dele.
+- **Até 5 computadores com a conta; no máximo 3 USANDO ao mesmo tempo** (dez/2026, substitui "3 conectados").
+  - Cadastro: `aparelhos` por conta, limite 5 (`LIMITE_APARELHOS`). O 6º recebe, depois da senha certa, 403
+    `LIMITE_APARELHOS` e o app mostra o passo a passo (remover um em Configurações → Computadores de outro PC).
+    Remover a conta de um computador (engrenagem da tela inicial) também libera a vaga dele.
+  - Uso simultâneo: `aparelhos.em_uso_ate` (ms). Toda sincronização (`GET/POST /v1/sync`, a cada 30 s) renova a vaga
+    por 3 min (`USO_TTL_MS`). Quem não tem vaga e já há 3 OUTROS com `em_uso_ate > agora` recebe 409
+    `LIMITE_EM_USO`. `DELETE /v1/uso` (programa fechado / sair da conta) e `POST /v1/sair` liberam na hora;
+    computador que some libera sozinho em 3 min. Assinatura vencida não ocupa vaga (402 vem antes). Super admin: sem limite.
+  - App: `dados.limiteEmUso` (gravado) trava cortes (`LIMITE_EM_USO`) e mostra a tela de espera, que libera sozinha
+    na próxima sincronização com vaga. Continua travado se abrir sem internet depois de um "sem vaga".
+  - Limite conhecido: um computador que nunca conecta (sempre sem internet) não é contado — mas também não sincroniza.
 - **Aviso de vencimento**: só nos **últimos 2 dias** ("2 dias para vencer", "1 dia para vencer", "Vence hoje"), pequeno,
   vermelho claro, no canto inferior direito; clicar abre o pagamento (pagar antes soma +1 mês ao período já pago).
 - Nome do programa: **BN ESTOQUE**. Dentro do app aparece **bem pequeno e discreto** no topo (à direita); maior nas

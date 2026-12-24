@@ -179,6 +179,7 @@ function criarNucleo({
       // Só a licença ASSINADA decide. Não usar super_admin/status aqui: o arquivo local é editável
       // e um servidor falso (CC_NUVEM_URL) poderia responder super_admin: true.
       precisaPagar: !lic.valida,
+      limiteEmUso: !!conta.dados.limiteEmUso,
       offline: !!(a && a.offline),
     };
   }
@@ -240,7 +241,22 @@ function criarNucleo({
     const lic = situacaoLicenca(a.conta);
     a.precisaPagarAnterior = !lic.valida;
     // `conta` (nome, pago_ate, dias...) vai junto: pagou/renomeou em outro computador → a tela se atualiza.
-    emitir('sync', { ...st, licencaValida: lic.valida, precisaPagar: !lic.valida, perfilAtual: a.perfilAtual ? { ...a.perfilAtual } : null, conta: contaParaTela(a.conta, lic.valida) });
+    emitir('sync', { ...st, licencaValida: lic.valida, precisaPagar: !lic.valida, limiteEmUso: !!a.conta.dados.limiteEmUso, perfilAtual: a.perfilAtual ? { ...a.perfilAtual } : null, conta: contaParaTela(a.conta, lic.valida) });
+  }
+
+  /**
+   * Limite de 3 computadores USANDO a conta ao mesmo tempo. A nuvem decide (409 LIMITE_EM_USO na
+   * sincronização). Fica gravado: este computador continua travado até uma sincronização dar certo
+   * (inclusive se fechar e abrir o programa sem internet).
+   */
+  function atualizarLimiteEmUso(a, st) {
+    const antes = !!a.conta.dados.limiteEmUso;
+    let agora = antes;
+    if (st.erro === 'LIMITE_EM_USO') agora = true;
+    else if (!st.erro && st.online) agora = false; // sincronizou: tem vaga
+    if (agora === antes) return;
+    a.conta.dados.limiteEmUso = agora;
+    a.conta.salvar();
   }
 
   /**
@@ -335,6 +351,7 @@ function criarNucleo({
       relogio,
       aoMudar: () => {
         const st = a.sync.estado();
+        if (!st.sincronizando) atualizarLimiteEmUso(a, st);
         if (!st.sincronizando && st.recebidos > 0) a.backup.agendar(); // o que veio de outro computador entra no backup
         if (!reavaliar(a)) eventoSync(a);
       },
@@ -354,13 +371,21 @@ function criarNucleo({
   }
 
   function desativar() {
-    if (!ativo) return;
+    if (!ativo) return Promise.resolve();
     const a = ativo;
     ativo = null;
     if (a.timerVencimento) temporizador.clearTimeout(a.timerVencimento);
     pararConsultaPagamento(a);
     a.sync.parar();
     a.backup.parar();
+    return liberarVaga(a);
+  }
+
+  /** Avisa a nuvem que este computador parou de usar a conta (libera a vaga dos 3 na hora). Melhor esforço. */
+  function liberarVaga(a) {
+    if (a.conta.removida || !a.conta.lerRefresh()) return Promise.resolve();
+    const pedido = a.sessao.chamar('DELETE', '/v1/uso').catch(() => {});
+    return Promise.race([pedido, new Promise((ok) => temporizador.setTimeout(ok, 2000))]);
   }
 
   function exigirConta() {
@@ -378,6 +403,10 @@ function criarNucleo({
   /** Cortes/estoque: licença válida e um perfil escolhido. */
   function exigirUso() {
     const a = exigirLicenca();
+    if (a.conta.dados.limiteEmUso) {
+      a.sync.agendar(); // tenta de novo logo (pode ter liberado uma vaga)
+      throw new ErroApp('A conta já está sendo usada em 3 computadores ao mesmo tempo. Feche o programa em um deles para usar aqui.', 'LIMITE_EM_USO');
+    }
     if (!a.perfilAtual) throw new ErroApp('Escolha um perfil para continuar.', 'PERFIL_NAO_ESCOLHIDO');
     return a;
   }
@@ -480,7 +509,7 @@ function criarNucleo({
   }
 
   async function sairDaConta() {
-    desativar();
+    await desativar();
     return { ok: true };
   }
 
@@ -609,7 +638,7 @@ function criarNucleo({
     async estado() {
       const a = exigirConta();
       const lic = situacaoLicenca(a.conta);
-      return { ...a.sync.estado(), licencaValida: lic.valida, precisaPagar: !lic.valida, perfilAtual: a.perfilAtual ? { ...a.perfilAtual } : null };
+      return { ...a.sync.estado(), licencaValida: lic.valida, precisaPagar: !lic.valida, limiteEmUso: !!a.conta.dados.limiteEmUso, perfilAtual: a.perfilAtual ? { ...a.perfilAtual } : null };
     },
     async agora() {
       const a = exigirConta();
@@ -678,7 +707,7 @@ function criarNucleo({
     pagamento,
     aparelhos,
     admin,
-    /** Para o main.js ao fechar o app. */
+    /** Para o main.js ao fechar o app (libera a vaga na nuvem; espera no máximo ~2 s). */
     encerrar: () => desativar(),
     /** Só para testes. */
     _ativo: () => ativo,

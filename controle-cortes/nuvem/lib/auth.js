@@ -13,7 +13,9 @@ const {
 const ACCESS_TTL_S = 15 * 60;                   // 15 minutos
 const REFRESH_TTL_MS = 60 * 24 * 3600 * 1000;   // 60 dias
 const GRACA_REUSO_MS = 30 * 1000;               // reenvio do mesmo refresh logo após rotação (rede caiu na resposta)
-const LIMITE_APARELHOS = 3;
+const LIMITE_APARELHOS = 5;   // computadores com a conta (cadastrados)
+const LIMITE_EM_USO = 3;      // computadores USANDO a conta ao mesmo tempo
+const USO_TTL_MS = 3 * 60_000; // sem sincronizar por 3 min (desligou, caiu a internet) = deixou de usar
 const LICENCA_ADMIN_MS = 30 * 86400_000;
 
 // Hash "de mentira" para conferir senha mesmo quando o usuário não existe (tempo parecido).
@@ -110,7 +112,7 @@ function abrirSessao(ctx, conta, aparelho) {
 
 const revogarFamilia = (ctx, familia) => ctx.db.prepare('UPDATE sessoes SET revogado = 1 WHERE familia = ?').run(familia);
 
-/** Encontra ou cria o aparelho da conta, respeitando o limite de 3 (super admin não tem limite). */
+/** Encontra ou cria o aparelho da conta, respeitando o limite de 5 (super admin não tem limite). */
 function garantirAparelho(ctx, conta, deviceId, deviceNome) {
   const db = ctx.db;
   const agoraIso = ctx.agora().toISOString();
@@ -121,7 +123,7 @@ function garantirAparelho(ctx, conta, deviceId, deviceNome) {
   }
   const total = db.prepare('SELECT COUNT(*) AS n FROM aparelhos WHERE conta_id = ?').get(conta.id).n;
   if (total >= LIMITE_APARELHOS && !conta.super_admin) {
-    falha(403, `Esta conta já está conectada em ${LIMITE_APARELHOS} computadores. Desconecte um deles nas Configurações de outro computador.`, 'LIMITE_APARELHOS');
+    falha(403, `Esta conta já está em ${LIMITE_APARELHOS} computadores. Remova um deles em Configurações → Computadores, em um dos outros computadores.`, 'LIMITE_APARELHOS');
   }
   const aparelho = { id: crypto.randomUUID(), conta_id: conta.id, device_id: deviceId, nome: deviceNome, criado_em: agoraIso, ultimo_acesso: agoraIso };
   db.prepare('INSERT INTO aparelhos (id, conta_id, device_id, nome, criado_em, ultimo_acesso) VALUES (?, ?, ?, ?, ?, ?)')
@@ -214,11 +216,45 @@ function renovar(ctx, corpo) {
 /** Revoga a sessão atual (pelo access token ou pelo refresh token enviado no corpo). */
 function sair(ctx, req, corpo) {
   const eu = tentarAutenticar(ctx, req);
-  if (eu) revogarFamilia(ctx, eu.familia);
+  if (eu) { revogarFamilia(ctx, eu.familia); liberarUsoDoAparelho(ctx, eu.aparelho.id); }
   else if (typeof corpo.refresh_token === 'string' && corpo.refresh_token.length <= 128) {
-    const s = ctx.db.prepare('SELECT familia FROM sessoes WHERE token_hash = ?').get(cripto.hashToken(corpo.refresh_token));
-    if (s) revogarFamilia(ctx, s.familia);
+    const s = ctx.db.prepare('SELECT familia, aparelho_id FROM sessoes WHERE token_hash = ?').get(cripto.hashToken(corpo.refresh_token));
+    if (s) { revogarFamilia(ctx, s.familia); liberarUsoDoAparelho(ctx, s.aparelho_id); }
   }
+  return { ok: true };
+}
+
+// ---------- computadores usando a conta ao mesmo tempo ----------
+
+const liberarUsoDoAparelho = (ctx, aparelhoId) => ctx.db.prepare('UPDATE aparelhos SET em_uso_ate = NULL WHERE id = ?').run(aparelhoId);
+
+/**
+ * Marca este computador como "usando a conta agora" (por USO_TTL_MS). Quem já está usando só renova.
+ * Quem não estava só entra se houver menos de LIMITE_EM_USO OUTROS usando; senão 409 LIMITE_EM_USO.
+ * Chamado em toda sincronização (GET/POST /v1/sync), que o programa faz a cada 30 s.
+ */
+function reservarUso(ctx, eu) {
+  if (eu.conta.super_admin) return;
+  const db = ctx.db;
+  const agoraMs = ctx.agora().getTime();
+  transacao(db, () => {
+    const ap = db.prepare('SELECT em_uso_ate FROM aparelhos WHERE id = ? AND conta_id = ?').get(eu.aparelho.id, eu.conta.id);
+    if (!ap) falha(401, 'Este computador foi desconectado da conta. Entre novamente.', 'NAO_AUTENTICADO');
+    if (!(ap.em_uso_ate > agoraMs)) {
+      const outros = db.prepare('SELECT COUNT(*) AS n FROM aparelhos WHERE conta_id = ? AND id <> ? AND em_uso_ate > ?')
+        .get(eu.conta.id, eu.aparelho.id, agoraMs).n;
+      if (outros >= LIMITE_EM_USO) {
+        falha(409, `A conta já está sendo usada em ${LIMITE_EM_USO} computadores ao mesmo tempo. Feche o programa em um deles para usar aqui.`, 'LIMITE_EM_USO');
+      }
+    }
+    db.prepare('UPDATE aparelhos SET em_uso_ate = ?, ultimo_acesso = ? WHERE id = ?')
+      .run(agoraMs + USO_TTL_MS, new Date(agoraMs).toISOString(), eu.aparelho.id);
+  });
+}
+
+/** DELETE /v1/uso: o programa foi fechado (ou saiu da conta) — libera a vaga na hora. */
+function liberarUso(ctx, eu) {
+  liberarUsoDoAparelho(ctx, eu.aparelho.id);
   return { ok: true };
 }
 
@@ -272,7 +308,7 @@ function criarSuperAdmin(ctx, usuario, senha) {
 }
 
 module.exports = {
-  ACCESS_TTL_S, LIMITE_APARELHOS,
+  ACCESS_TTL_S, LIMITE_APARELHOS, LIMITE_EM_USO, USO_TTL_MS, reservarUso, liberarUso,
   licencaAtiva, statusEfetivo, diasRestantes, emitirLicencaPara, contaPublica, perfisDaConta,
   registrar, entrar, renovar, sair, autenticar, tentarAutenticar, exigirLicenca,
   abrirSessao, revogarFamilia, criarSuperAdmin, marcarAcesso,

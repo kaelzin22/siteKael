@@ -41,7 +41,7 @@ test('autenticação, sessões e limites', async (t) => {
     assert.equal(r.status, 413);
   });
 
-  await t.test('entrar: senha errada, usuário inexistente, limite de 3 aparelhos', async () => {
+  await t.test('entrar: senha errada, usuário inexistente, limite de 5 aparelhos', async () => {
     const s = await n.registrar();
     const usuario = s.conta.usuario;
     let r = await n.chamar('POST', '/v1/entrar', { corpo: { usuario, senha: 'errada', device_id: n.novoDevice() } });
@@ -49,9 +49,9 @@ test('autenticação, sessões e limites', async (t) => {
     assert.equal(r.dados.codigo, 'SENHA_INCORRETA');
     r = await n.chamar('POST', '/v1/entrar', { corpo: { usuario: 'naoexiste', senha: 'segredo123', device_id: n.novoDevice() } });
     assert.equal(r.dados.codigo, 'SENHA_INCORRETA');
-    // já tem 1 aparelho (do registro); mais 2 cabem, o 4º não
+    // já tem 1 aparelho (do registro); mais 4 cabem (5 no total), o 6º não
     const d2 = n.novoDevice();
-    for (const d of [d2, n.novoDevice()]) {
+    for (const d of [d2, n.novoDevice(), n.novoDevice(), n.novoDevice()]) {
       r = await n.chamar('POST', '/v1/entrar', { corpo: { usuario, senha: 'segredo123', device_id: d } });
       assert.equal(r.status, 200);
     }
@@ -63,7 +63,7 @@ test('autenticação, sessões e limites', async (t) => {
     assert.equal(r.status, 200);
     // desconectar um computador libera a vaga e derruba a sessão dele
     const lista = await n.chamar('GET', '/v1/aparelhos', { token: r.dados.access_token });
-    assert.equal(lista.dados.length, 3);
+    assert.equal(lista.dados.length, 5);
     const outro = lista.dados.find((a) => !a.este);
     const del = await n.chamar('DELETE', '/v1/aparelhos/' + outro.id, { token: r.dados.access_token });
     assert.equal(del.status, 200);

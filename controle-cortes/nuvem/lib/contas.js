@@ -108,9 +108,10 @@ function excluirPerfil(ctx, euAuth, id) {
 // ---------- aparelhos ----------
 
 function listarAparelhos(ctx, euAuth) {
-  return ctx.db.prepare('SELECT id, nome, criado_em, ultimo_acesso FROM aparelhos WHERE conta_id = ? ORDER BY criado_em')
+  const agoraMs = ctx.agora().getTime();
+  return ctx.db.prepare('SELECT id, nome, criado_em, ultimo_acesso, em_uso_ate FROM aparelhos WHERE conta_id = ? ORDER BY criado_em')
     .all(euAuth.conta.id)
-    .map((a) => ({ ...a, este: a.id === euAuth.aparelho.id }));
+    .map(({ em_uso_ate, ...a }) => ({ ...a, este: a.id === euAuth.aparelho.id, em_uso: em_uso_ate > agoraMs }));
 }
 
 /** Desconecta um computador da conta: apaga o aparelho e (em cascata) as sessões dele. */

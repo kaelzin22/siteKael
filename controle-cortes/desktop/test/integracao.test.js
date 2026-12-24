@@ -59,7 +59,7 @@ test('dois computadores, mesma conta, perfis diferentes, sincronizando pela nuve
   await t.test('registro: conta nova (sem perfis) precisa pagar e não mexe em cortes nem perfis', async () => {
     assert.deepEqual(await A.nucleo.contasSalvas(), []);
     const est = await A.nucleo.registrar({ nome: 'Lavanderia Boa Esperança', usuario, senha });
-    assert.deepEqual(Object.keys(est).sort(), ['conta', 'licencaValida', 'offline', 'perfilAtual', 'perfis', 'precisaPagar', 'ultimoPerfilId']);
+    assert.deepEqual(Object.keys(est).sort(), ['conta', 'licencaValida', 'limiteEmUso', 'offline', 'perfilAtual', 'perfis', 'precisaPagar', 'ultimoPerfilId']);
     assert.equal(est.conta.nome, 'Lavanderia Boa Esperança');
     assert.equal(est.conta.usuario, usuario);
     assert.equal(est.conta.super_admin, false);
@@ -266,18 +266,18 @@ test('dois computadores, mesma conta, perfis diferentes, sincronizando pela nuve
     C.nucleo.encerrar();
   });
 
-  await t.test('computadores: limite de 3 e desconectar', async () => {
-    const C = computador(nuvem, 'PC-C');
+  await t.test('computadores: limite de 5 com a conta e desconectar', async () => {
+    const C = computador(nuvem, 'PC-C'), E = computador(nuvem, 'PC-E'), F = computador(nuvem, 'PC-F');
     const D = computador(nuvem, 'PC-D');
-    await C.nucleo.entrar({ usuario, senha: 'novasenha1' });
+    for (const X of [C, E, F]) await X.nucleo.entrar({ usuario, senha: 'novasenha1' });
     await rejeita(D.nucleo.entrar({ usuario, senha: 'novasenha1' }), 'LIMITE_APARELHOS');
     const lista = await A.nucleo.aparelhos.listar();
-    assert.equal(lista.length, 3);
+    assert.equal(lista.length, 5);
     const c = lista.find((x) => x.nome === 'PC-C');
     await A.nucleo.aparelhos.remover(c.id);
     const est = await D.nucleo.entrar({ usuario, senha: 'novasenha1' });
     assert.equal(est.licencaValida, true);
-    C.nucleo.encerrar(); D.nucleo.encerrar();
+    await Promise.all([C, D, E, F].map((X) => X.nucleo.encerrar()));
   });
 
   await t.test('super admin: não paga, vê os clientes e toda ação exige a senha dele', async () => {

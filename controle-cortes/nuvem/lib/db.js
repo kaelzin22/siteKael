@@ -48,6 +48,7 @@ const ESQUEMA = `
       nome TEXT NOT NULL,
       criado_em TEXT NOT NULL,
       ultimo_acesso TEXT,
+      em_uso_ate INTEGER,                -- ms Unix: computador usando a conta agora até este instante (renovado a cada sincronização)
       UNIQUE (conta_id, device_id)
     );
 
@@ -147,7 +148,14 @@ function abrirBanco(dataDir) {
   if (guardarBancoAntigo(arquivo)) console.warn('AVISO: banco da versão 2 encontrado; foi guardado como nuvem-v2-*.db.bak e um banco v3 novo foi criado.');
   const db = new DatabaseSync(arquivo);
   db.exec(ESQUEMA);
+  migrar(db);
   return db;
+}
+
+/** Colunas novas em bancos que já existiam (ALTER TABLE só acrescenta; nada é apagado). */
+function migrar(db) {
+  const colunas = db.prepare("SELECT name FROM pragma_table_info('aparelhos')").all().map((c) => c.name);
+  if (!colunas.includes('em_uso_ate')) db.exec('ALTER TABLE aparelhos ADD COLUMN em_uso_ate INTEGER');
 }
 
 /** Executa fn dentro de uma transação (BEGIN IMMEDIATE), com rollback em caso de erro. */
