@@ -132,3 +132,22 @@ test('painel do admin mostra quantos computadores estão usando agora', async (t
   assert.equal(c.aparelhos, 5);
   assert.equal(c.aparelhos_em_uso, 2);
 });
+
+test('o 4º computador (sem vaga) não muda o nome da conta nem os perfis; listar continua', async (t) => {
+  const n = await subirNuvem();
+  t.after(() => n.fechar());
+  const [a, b, c, d] = await contaCom5(n);
+  for (const s of [a, b, c]) assert.equal((await usar(n, s)).status, 200);
+  const tk = { token: d.access_token };
+  let r = await n.chamar('POST', '/v1/perfis', { ...tk, corpo: { nome: 'Intruso' } });
+  assert.equal(r.status, 409); assert.equal(r.dados.codigo, 'LIMITE_EM_USO');
+  r = await n.chamar('PUT', '/v1/conta', { ...tk, corpo: { nome: 'Outro nome' } });
+  assert.equal(r.status, 409);
+  assert.equal((await n.chamar('GET', '/v1/perfis', tk)).status, 200);
+  assert.equal((await n.chamar('GET', '/v1/aparelhos', tk)).status, 200);
+  // quem está usando continua podendo
+  r = await n.chamar('POST', '/v1/perfis', { token: a.access_token, corpo: { nome: 'Ana' } });
+  assert.equal(r.status, 200);
+  assert.equal((await n.chamar('PUT', '/v1/perfis/' + r.dados.id, { ...tk, corpo: { nome: 'X' } })).status, 409);
+  assert.equal((await n.chamar('DELETE', '/v1/perfis/' + r.dados.id, tk)).status, 409);
+});

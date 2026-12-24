@@ -9,6 +9,7 @@ const { falha, texto, dataValida, hojeBrasil } = require('./util');
 const { licencaAtiva, statusEfetivo, diasRestantes } = require('./auth');
 const { creditarMes } = require('./pagamento');
 
+const VENCIMENTO_MAXIMO = '2999-12-31';
 const ACOES = new Set(['mais_um_mes', 'bloquear', 'desbloquear', 'definir_vencimento', 'observacao']);
 
 /** Rotas de admin exigem super_admin = 1 lido do banco (não do token). */
@@ -84,7 +85,8 @@ function acao(ctx, euAuth, contaId, corpo, { antesDeConferir = () => {}, aoErrar
       const status = conta.pago_ate && conta.pago_ate >= hoje ? 'ativa' : conta.pago_ate ? 'atrasada' : 'pendente';
       db.prepare('UPDATE contas SET status = ? WHERE id = ?').run(status, conta.id);
     } else if (tipo === 'definir_vencimento') {
-      if (!dataValida(corpo.pago_ate)) falha(400, 'Data de vencimento inválida (use AAAA-MM-DD).', 'DADOS_INVALIDOS');
+      // Teto de ano: perto de 9999, somar +1 mês (pagamento/mais_um_mes) gera "+010000-01" e a conta paga trava.
+      if (!dataValida(corpo.pago_ate) || corpo.pago_ate > VENCIMENTO_MAXIMO) falha(400, 'Data de vencimento inválida (use AAAA-MM-DD).', 'DADOS_INVALIDOS');
       let status = conta.status;
       if (status !== 'cancelada') {
         if (corpo.pago_ate >= hoje) status = 'ativa';

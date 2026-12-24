@@ -89,14 +89,14 @@
               h('strong', { text: x.nome || '—' }),
               h('span', { text: '@' + (x.usuario || '—') }),
               h('span', { class: 'conta-perfis', title: perfis.join(', ') }, icone('pessoas', 13), h('span', { text: perfis.length ? `${perfis.join(', ')} (${perfis.length} de 3)` : 'Nenhum perfil ainda' })),
-              h('span', { class: 'conta-uso', text: `${fmtNum(numCortes(x))} cortes · ${numAparelhos(x)} de 3 PCs · acesso ${tempoAtras(x.ultimo_acesso)}` }),
+              h('span', { class: 'conta-uso', text: `${fmtNum(numCortes(x))} cortes · ${numAparelhos(x)} de 5 PCs · acesso ${tempoAtras(x.ultimo_acesso)}` }),
               x.observacao ? h('span', { class: 'conta-obs', title: x.observacao }, icone('documento', 13), h('span', { text: x.observacao })) : null)),
           h('span', null, selo(NOMES[sit], TIPOS[sit])),
           h('span', { class: 'cel-2l' }, h('strong', { class: sit === 'vencida' ? 'txt-perigo' : '', text: x.pago_ate ? fmtData(x.pago_ate) : '—' }), dias ? h('span', { class: sit === 'vencida' ? 'txt-perigo' : '', text: dias }) : null),
           h('span', { class: 'cel-2l' }, h('strong', { text: up.data }), up.det ? h('span', { text: up.det }) : null),
           h('span', { class: 'cel-2l', title: 'Último acesso: ' + fmtDataHora(x.ultimo_acesso) },
             h('strong', { text: `${fmtNum(numCortes(x))} cortes` }),
-            h('span', { text: `${numAparelhos(x)} de 3 PCs · acesso ${tempoAtras(x.ultimo_acesso)}` })),
+            h('span', { text: `${numAparelhos(x)} de 5 PCs · acesso ${tempoAtras(x.ultimo_acesso)}` })),
           h('span', { class: 'acoes-cel' }, bMes, bBloq, bMais)));
         bMes.addEventListener('click', () => {
           const base = x.pago_ate && x.pago_ate > hoje() ? x.pago_ate : hoje();
@@ -113,7 +113,7 @@
               sucesso: `${x.nome} desbloqueada.` });
           } else {
             acao(x, { acao: 'bloquear', titulo: 'Bloquear conta', icone: 'bloquear', textoOk: 'Bloquear', perigo: true,
-              mensagem: `${x.nome} perde o acesso ao sistema. Os dados continuam guardados e podem ser liberados depois.`,
+              mensagem: `${x.nome} perde o acesso ao sistema (em até 30 segundos). Os dados continuam guardados. Volta sozinha quando um pagamento cair (ou quando você desbloquear).`,
               sucesso: `${x.nome} bloqueada.` });
           }
         });

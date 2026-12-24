@@ -41,7 +41,11 @@ function criarSessao({ api, conta, deviceId, aoAtualizar, aoEncerrar = () => {},
         aoAtualizar(r);
         return r;
       } catch (e) {
-        if (e.status === 401) {
+        // RESPOSTA_INVALIDA: um 401 que não veio da nuvem (proxy/portal de wi-fi respondendo HTML) não encerra nada.
+        // Refresh guardado já trocou (entrou de novo com a senha enquanto este pedido andava): a sessão
+        // encerrada é a antiga — não apaga a nova nem fecha a conta.
+        if (e.status === 401 && e.codigo !== 'RESPOSTA_INVALIDA' && conta.lerRefresh() !== refresh) throw e;
+        if (e.status === 401 && e.codigo !== 'RESPOSTA_INVALIDA') {
           // A nuvem encerrou a sessão (computador desconectado, senha trocada em outro computador...):
           // apaga também a licença local, senão o computador continuaria usando a conta (e abrindo sem
           // internet com a senha antiga) até o vencimento. Para voltar: entrar de novo, com internet.
@@ -376,15 +380,28 @@ function criarNucleo({
     ativo = null;
     if (a.timerVencimento) temporizador.clearTimeout(a.timerVencimento);
     pararConsultaPagamento(a);
-    a.sync.parar();
+    const rodada = a.sync.parar();
     a.backup.parar();
-    return liberarVaga(a);
+    return liberarVaga(a, rodada);
   }
 
   /** Avisa a nuvem que este computador parou de usar a conta (libera a vaga dos 3 na hora). Melhor esforço. */
-  function liberarVaga(a) {
+  function liberarVaga(a, rodada = Promise.resolve()) {
     if (a.conta.removida || !a.conta.lerRefresh()) return Promise.resolve();
-    const pedido = a.sessao.chamar('DELETE', '/v1/uso').catch(() => {});
+    // Espera a sincronização que já estava a caminho: se ela chegasse à nuvem depois do DELETE, ocuparia a vaga de novo.
+    // Não manda se, nesse meio tempo, a conta foi removida deste computador (a remoção do aparelho já libera)
+    // ou aberta de novo aqui (a abertura nova está usando a vaga).
+    const mandar = () => (a.conta.removida || (ativo && ativo.conta === a.conta) ? null : a.sessao.chamar('DELETE', '/v1/uso'));
+    let rodadaAcabou = false;
+    const fimRodada = Promise.resolve(rodada).catch(() => {}).then(() => { rodadaAcabou = true; });
+    // Rede lenta: espera a rodada no máximo 1 s e manda assim mesmo (o fechamento inteiro fica em ~2 s). Se a
+    // rodada ainda estava a caminho, manda de novo quando ela terminar (se o programa ainda estiver aberto).
+    const pedido = Promise.race([fimRodada, new Promise((ok) => temporizador.setTimeout(ok, 1000))])
+      .then(() => {
+        if (!rodadaAcabou) fimRodada.then(mandar).catch(() => {});
+        return mandar();
+      })
+      .catch(() => {});
     return Promise.race([pedido, new Promise((ok) => temporizador.setTimeout(ok, 2000))]);
   }
 
@@ -400,13 +417,20 @@ function criarNucleo({
     }
     return a;
   }
-  /** Cortes/estoque: licença válida e um perfil escolhido. */
-  function exigirUso() {
-    const a = exigirLicenca();
+  /**
+   * Sem vaga entre os 3 computadores em uso: nada que altere a conta (cortes, perfis, nome). Continuam
+   * liberados o que serve para sair da espera: perfis.listar/escolher, computadores, senha, pagamento, sync, sair.
+   */
+  function exigirVaga(a) {
     if (a.conta.dados.limiteEmUso) {
       a.sync.agendar(); // tenta de novo logo (pode ter liberado uma vaga)
       throw new ErroApp('A conta já está sendo usada em 3 computadores ao mesmo tempo. Feche o programa em um deles para usar aqui.', 'LIMITE_EM_USO');
     }
+    return a;
+  }
+  /** Cortes/estoque: licença válida, vaga de uso e um perfil escolhido. */
+  function exigirUso() {
+    const a = exigirVaga(exigirLicenca());
     if (!a.perfilAtual) throw new ErroApp('Escolha um perfil para continuar.', 'PERFIL_NAO_ESCOLHIDO');
     return a;
   }
@@ -422,7 +446,7 @@ function criarNucleo({
     usuario = validarUsuario(usuario);
     validarSenhaInformada(senha);
     const r = await api.chamar('POST', '/v1/registrar', { corpo: { nome, usuario, senha, device_id: deviceId, device_nome: deviceNome } });
-    if (ativo) desativar();
+    if (ativo) await desativar(); // espera o "parei de usar" da abertura anterior chegar antes da nova
     const conta = store.abrir(r.conta.usuario) || store.criar(r.conta.usuario);
     aplicarRespostaNuvem(conta, r);
     conta.definirSenha(senha);
@@ -440,20 +464,22 @@ function criarNucleo({
     } catch (e) {
       // MUITAS_TENTATIVAS: alguém errando a senha de propósito não pode trancar o dono para fora — nas
       // contas já abertas neste computador a senha é conferida aqui (hash local), como sem internet.
-      if (e.codigo !== 'SEM_INTERNET' && e.codigo !== 'MUITAS_TENTATIVAS') throw e;
+      // Erro no servidor (5xx): também abre como sem internet (offline-first: nuvem com defeito não trava ninguém).
+      const semInternet = e.codigo === 'SEM_INTERNET';
+      if (!semInternet && e.codigo !== 'MUITAS_TENTATIVAS' && !(e.status >= 500)) throw e;
       // ---- sem internet: só contas já abertas neste computador, com a senha local e licença válida
       const conta = abrirLocal(usuario);
-      if (!conta && e.codigo === 'MUITAS_TENTATIVAS') throw e;
+      if (!conta && !semInternet) throw e;
       if (!conta) throw new ErroApp('Sem internet. Para abrir a conta pela primeira vez neste computador é preciso estar conectado.', 'SEM_INTERNET');
       if (!conta.conferirSenha(senha)) throw new ErroApp('Usuário ou senha incorretos.', 'SENHA_INCORRETA');
       if (!situacaoLicenca(conta).valida) {
-        if (e.codigo === 'MUITAS_TENTATIVAS') throw e;
+        if (!semInternet) throw e;
         throw new ErroApp('Sem internet e a licença deste computador venceu. Conecte-se à internet para continuar.', 'SEM_INTERNET');
       }
-      if (ativo) desativar();
+      if (ativo) await desativar();
       return ativar(conta, { offline: true });
     }
-    if (ativo) desativar();
+    if (ativo) await desativar();
     const conta = store.abrir(r.conta.usuario) || store.criar(r.conta.usuario);
     aplicarRespostaNuvem(conta, r);
     if (!conta.conferirSenha(senha)) conta.definirSenha(senha);
@@ -548,21 +574,21 @@ function criarNucleo({
       return a.conta.dados.perfis.map((p) => ({ id: p.id, nome: p.nome }));
     },
     async criar(nome) {
-      const a = exigirLicenca();
+      const a = exigirVaga(exigirLicenca());
       const p = await a.sessao.chamar('POST', '/v1/perfis', { nome: nomePerfilValido(nome) });
       const lista = a.conta.dados.perfis.filter((x) => x.id !== p.id).concat({ id: p.id, nome: p.nome });
       aplicarRespostaNuvem(a.conta, { perfis: lista });
       return { id: p.id, nome: p.nome };
     },
     async renomear(id, nome) {
-      const a = exigirLicenca();
+      const a = exigirVaga(exigirLicenca());
       id = validarId(id, 'Perfil');
       const p = await a.sessao.chamar('PUT', '/v1/perfis/' + id, { nome: nomePerfilValido(nome) });
       aplicarRespostaNuvem(a.conta, { perfis: a.conta.dados.perfis.map((x) => (x.id === p.id ? { id: p.id, nome: p.nome } : x)) });
       return { id: p.id, nome: p.nome };
     },
     async excluir(id) {
-      const a = exigirLicenca();
+      const a = exigirVaga(exigirLicenca());
       id = validarId(id, 'Perfil');
       await a.sessao.chamar('DELETE', '/v1/perfis/' + id);
       if (a.conta.dados.ultimoPerfilId === id) a.conta.dados.ultimoPerfilId = null;
@@ -589,7 +615,7 @@ function criarNucleo({
 
   const conta = {
     async mudarNome(nome) {
-      const a = exigirConta();
+      const a = exigirVaga(exigirConta());
       const r = await a.sessao.chamar('PUT', '/v1/conta', { nome });
       aplicarRespostaNuvem(a.conta, { conta: r.conta });
       return { nome: a.conta.dados.conta.nome };

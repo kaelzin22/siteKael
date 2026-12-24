@@ -7,7 +7,10 @@
   const LIMITE = 300;
   const memoria = { cliente: '', referencia: '', status: 'todos' };
 
-  function render(alvo) {
+  function render(alvo, ctx) {
+    // A busca digitada é de uma conta: ao abrir outra conta, começa limpa.
+    const contaId = ctx && ctx.login && ctx.login.conta ? ctx.login.conta.id : null;
+    if (memoria.conta !== contaId) Object.assign(memoria, { conta: contaId, cliente: '', referencia: '', status: 'todos' });
     const cCli = campo({ rotulo: 'Cliente', nome: 'cliente', valor: memoria.cliente, placeholder: 'Buscar por cliente', icone: 'lupa' });
     const cRef = campo({ rotulo: 'Referência', nome: 'referencia', valor: memoria.referencia, placeholder: 'Buscar por referência', icone: 'etiqueta' });
     const filtros = [['todos', 'Todos'], ['estoque', 'Em estoque'], ['saiu', 'Saíram']].map(([v, t]) =>

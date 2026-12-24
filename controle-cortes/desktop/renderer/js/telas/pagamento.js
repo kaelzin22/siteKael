@@ -11,7 +11,7 @@
   const BENEFICIOS = [
     'Lançamentos e retiradas ilimitados',
     'Até 3 usuários (perfis)',
-    'Até 3 computadores conectados',
+    'Até 5 computadores (3 usando ao mesmo tempo)',
     'Nuvem',
     'Backup automático',
     'Funciona sem internet',

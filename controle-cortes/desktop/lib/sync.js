@@ -22,6 +22,11 @@ function criarSincronizador({ chamar, conta, aoMudar = () => {}, antesDeSincroni
   let timerIntervalo = null;
   let timerAgendado = null;
   let parado = true;
+  // Conta fechada (parar): a rodada em andamento não segue para o próximo pedido — senão uma
+  // sincronização chegaria à nuvem DEPOIS do "parei de usar" (DELETE /v1/uso) e ocuparia a vaga de novo.
+  let encerrado = false;
+  const PARADO = Symbol('parado');
+  const seguir = () => { if (encerrado) throw PARADO; };
 
   const publico = () => ({
     online: estado.online === true,
@@ -41,6 +46,7 @@ function criarSincronizador({ chamar, conta, aoMudar = () => {}, antesDeSincroni
         lote = lote.slice(0, Math.ceil(lote.length / 2));
       }
       if (!lote.length) { conta.dados.outbox = conta.dados.outbox.filter((id) => conta.dados.cortes[id]); continue; } // ids sem corte (arquivo editado à mão): tira só eles
+      seguir();
       const antes = conta.dados.outbox.length;
       const resp = await chamar('POST', '/v1/sync', { mudancas: lote });
       conta.confirmarEnvio(resp, lote);
@@ -51,6 +57,7 @@ function criarSincronizador({ chamar, conta, aoMudar = () => {}, antesDeSincroni
   async function baixarNovidades() {
     let recebidos = 0;
     for (let pagina = 0; pagina < 1000; pagina++) {
+      seguir();
       const resp = await chamar('GET', `/v1/sync?desde=${Number(conta.dados.ultimo_rev) || 0}`);
       recebidos += conta.aplicarDoServidor(Array.isArray(resp.cortes) ? resp.cortes : [], { reset: !!resp.reset });
       if (Number.isSafeInteger(resp.rev_atual)) conta.dados.ultimo_rev = resp.rev_atual;
@@ -64,6 +71,7 @@ function criarSincronizador({ chamar, conta, aoMudar = () => {}, antesDeSincroni
     estado.sincronizando = true;
     avisar();
     try {
+      seguir();
       if (antesDeSincronizar) await antesDeSincronizar();
       await enviarPendentes();
       estado.recebidos = await baixarNovidades();
@@ -76,10 +84,12 @@ function criarSincronizador({ chamar, conta, aoMudar = () => {}, antesDeSincroni
       conta.salvar();
     } catch (e) {
       estado.recebidos = 0;
-      estado.erro = e && e.codigo ? e.codigo : 'ERRO';
-      estado.online = estado.erro !== 'SEM_INTERNET';
-      if (estado.erro === 'ASSINATURA_INATIVA' && aoAssinaturaInativa) {
-        try { await aoAssinaturaInativa(e); } catch { /* sem internet de novo, tenta no próximo ciclo */ }
+      if (e !== PARADO) { // PARADO: conta fechada no meio da rodada (não é erro)
+        estado.erro = e && e.codigo ? e.codigo : 'ERRO';
+        estado.online = estado.erro !== 'SEM_INTERNET';
+        if (estado.erro === 'ASSINATURA_INATIVA' && aoAssinaturaInativa) {
+          try { await aoAssinaturaInativa(e); } catch { /* sem internet de novo, tenta no próximo ciclo */ }
+        }
       }
     } finally {
       estado.sincronizando = false;
@@ -109,14 +119,17 @@ function criarSincronizador({ chamar, conta, aoMudar = () => {}, antesDeSincroni
     },
     iniciar() {
       parado = false;
+      encerrado = false;
       if (!timerIntervalo) {
         timerIntervalo = setInterval(() => { agora(); }, intervaloMs);
         timerIntervalo.unref?.();
       }
       return agora();
     },
+    /** Para e devolve a rodada em andamento (que não faz mais nenhum pedido novo). */
     parar() {
       parado = true;
+      encerrado = true;
       clearInterval(timerIntervalo); timerIntervalo = null;
       clearTimeout(timerAgendado); timerAgendado = null;
       return emAndamento || Promise.resolve();

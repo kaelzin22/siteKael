@@ -7,7 +7,10 @@
   // ordemDias: 'mais' = há mais tempo em estoque primeiro (padrão); 'menos' = há menos tempo primeiro.
   const memoria = { aberto: true, cliente: null, ordemDias: 'mais' };
 
-  function render(alvo) {
+  function render(alvo, ctx) {
+    // Filtro de cliente é de uma conta: ao abrir outra conta, começa sem filtro.
+    const contaId = ctx && ctx.login && ctx.login.conta ? ctx.login.conta.id : null;
+    if (memoria.conta !== contaId) { memoria.conta = contaId; memoria.cliente = null; }
     const cards = h('div', { class: 'stats' }, [0, 1, 2].map(() => h('div', { class: 'stat carregando-stat' })));
     const porCliCorpo = h('div', { class: 'porcli-corpo', hidden: !memoria.aberto });
     const porCliCont = h('span', { class: 'porcli-cont' });
@@ -100,11 +103,14 @@
         h('button', { class: 'filtro-x', type: 'button', title: 'Mostrar todos os clientes', on: { click: () => { memoria.cliente = null; desenharPorCliente(); carregarLista(); } } }, icone('x', 15), h('span', { text: 'Ver todos' })));
     }
 
+    let seq = 0;
     async function carregarLista() {
       desenharFiltro();
+      const meu = ++seq;
       let l;
       try { l = await cc().estoque.listar(memoria.cliente ? { cliente: memoria.cliente } : {}); }
-      catch (err) { if (UI.app.tratarErro(err, true)) return; limpar(corpo).appendChild(estadoVazio({ icone: 'alerta', titulo: 'Não foi possível carregar', texto: err.message })); return; }
+      catch (err) { if (UI.app.tratarErro(err, true)) return; if (meu === seq) limpar(corpo).appendChild(estadoVazio({ icone: 'alerta', titulo: 'Não foi possível carregar', texto: err.message })); return; }
+      if (meu !== seq) return; // cliques rápidos em clientes: vale só a última lista pedida
       // Ordem por dias em estoque (data de entrada; empate pela hora do lançamento).
       // 'mais': entrada mais antiga primeiro; 'menos': entrada mais recente primeiro.
       const recentePrimeiro = (a, b) => (b.data_entrada || '').localeCompare(a.data_entrada || '') || String(b.criado_em || '').localeCompare(String(a.criado_em || ''));

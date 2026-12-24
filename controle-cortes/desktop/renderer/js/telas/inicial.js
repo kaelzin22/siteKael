@@ -48,7 +48,7 @@
         h('h1', { text: 'Seus cortes organizados, do lançamento à retirada.' }),
         h('ul', { class: 'marca-lista' },
           item('pessoas', 'Até 3 pessoas na mesma conta', 'Cada uma com seu perfil. Fica registrado quem lançou e quem deu baixa.'),
-          item('nuvem', 'Salvo na nuvem', 'Os mesmos registros em até 3 computadores.'),
+          item('nuvem', 'Salvo na nuvem', 'Os mesmos registros em até 5 computadores (3 usando ao mesmo tempo).'),
           item('nuvemOff', 'Funciona sem internet', 'Continue lançando; tudo sincroniza quando a conexão voltar.'),
           item('escudo', 'Backup automático', 'Uma cópia de segurança é gravada neste computador a cada alteração.'))),
       h('p', { class: 'auth-lado-rodape', text: 'Versão para computador' }));

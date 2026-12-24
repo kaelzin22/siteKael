@@ -81,16 +81,39 @@ test('autenticação, sessões e limites', async (t) => {
     // device diferente não serve
     r = await n.chamar('POST', '/v1/renovar', { corpo: { refresh_token: 'f'.repeat(64), device_id: device } });
     assert.equal(r.dados.codigo, 'SESSAO_INVALIDA');
-    // reuso do antigo depois da janela de graça => revoga tudo
+    // o dono segue com a sessão (usa o token novo)...
+    r = await n.chamar('POST', '/v1/renovar', { corpo: { refresh_token: novo.refresh_token, device_id: device } });
+    assert.equal(r.status, 200);
+    const novo2 = r.dados;
+    // ...e alguém reusa o antigo depois da janela de graça => roubo: revoga tudo
     n.relogio.deslocamentoMs = 60_000;
     r = await n.chamar('POST', '/v1/renovar', { corpo: { refresh_token: s.refresh_token, device_id: device } });
     assert.equal(r.status, 401);
     assert.equal(r.dados.codigo, 'SESSAO_REVOGADA');
-    r = await n.chamar('POST', '/v1/renovar', { corpo: { refresh_token: novo.refresh_token, device_id: device } });
+    r = await n.chamar('POST', '/v1/renovar', { corpo: { refresh_token: novo2.refresh_token, device_id: device } });
     assert.equal(r.dados.codigo, 'SESSAO_INVALIDA');
     // o access token da família revogada também para de valer
-    r = await n.chamar('GET', '/v1/eu', { token: novo.access_token });
+    r = await n.chamar('GET', '/v1/eu', { token: novo2.access_token });
     assert.equal(r.status, 401);
+    n.relogio.deslocamentoMs = 0;
+  });
+
+  await t.test('resposta da renovação perdida: tentar de novo minutos depois NÃO desloga', async () => {
+    const device = n.novoDevice();
+    const s = await n.registrar({ device_id: device });
+    let r = await n.chamar('POST', '/v1/renovar', { corpo: { refresh_token: s.refresh_token, device_id: device } });
+    assert.equal(r.status, 200); // esta resposta "se perdeu": o computador nunca recebeu o token novo
+    n.relogio.deslocamentoMs = 5 * 60_000; // tenta de novo no próximo ciclo, bem depois da janela de 30 s
+    r = await n.chamar('POST', '/v1/renovar', { corpo: { refresh_token: s.refresh_token, device_id: device } });
+    assert.equal(r.status, 200);
+    assert.equal((await n.chamar('GET', '/v1/eu', { token: r.dados.access_token })).status, 200);
+    // segue normalmente com o token recebido
+    r = await n.chamar('POST', '/v1/renovar', { corpo: { refresh_token: r.dados.refresh_token, device_id: device } });
+    assert.equal(r.status, 200);
+    // e o token antigo de novo, agora que o sucessor foi usado, é roubo
+    n.relogio.deslocamentoMs = 10 * 60_000;
+    r = await n.chamar('POST', '/v1/renovar', { corpo: { refresh_token: s.refresh_token, device_id: device } });
+    assert.equal(r.dados.codigo, 'SESSAO_REVOGADA');
     n.relogio.deslocamentoMs = 0;
   });
 

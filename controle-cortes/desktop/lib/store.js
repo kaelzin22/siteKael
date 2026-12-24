@@ -117,7 +117,9 @@ class ContaLocal {
 
   // ---- cortes ----
   _vivo(id) {
-    const c = typeof id === 'string' ? this.dados.cortes[id.toLowerCase()] : null;
+    // Só chaves próprias: "__proto__"/"constructor" vindos da tela não podem virar um "corte" (poluiria Object.prototype).
+    const chave = typeof id === 'string' ? id.toLowerCase() : null;
+    const c = chave !== null && Object.hasOwn(this.dados.cortes, chave) ? this.dados.cortes[chave] : null;
     if (!c || c.excluido) throw new ErroApp('Corte não encontrado.', 'NAO_ENCONTRADO');
     return c;
   }
@@ -330,9 +332,12 @@ class ContaLocal {
   /** Mescla cortes de um backup: entra o que não existe ou é mais novo; vai para a fila de envio. */
   importar(cortes) {
     let importados = 0, ignorados = 0;
+    // Retenção: o que saiu há mais de 12 meses já foi apagado (aqui e na nuvem) e não volta por um backup antigo.
+    const limite = somarMeses(hojeLocal(this.agora()), -RETENCAO_MESES);
     for (const b of cortes) {
       const atual = this.dados.cortes[b.id];
       if (atual && (atual.excluido || atual.alterado_em >= b.alterado_em)) { ignorados++; continue; }
+      if (b.data_saida && b.data_saida < limite) { ignorados++; continue; }
       this.dados.cortes[b.id] = { ...b, excluido: 0, rev: atual ? atual.rev : null };
       if (!this.dados.outbox.includes(b.id)) this.dados.outbox.push(b.id);
       importados++;

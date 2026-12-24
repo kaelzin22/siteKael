@@ -69,7 +69,9 @@ function baixar(ctx, euAuth, query) {
   const desde = Number(desdeTxt);
   const conta = ctx.db.prepare('SELECT rev_atual, rev_minimo FROM contas WHERE id = ?').get(euAuth.conta.id);
   // Se o app ficou tanto tempo sem sincronizar que perdeu lápides já apagadas, manda refazer tudo.
-  const reset = desde < conta.rev_minimo;
+  // O mesmo se o app está À FRENTE da nuvem (ex.: banco restaurado de um backup): sem reset, ele ficaria
+  // preso no rev antigo e nunca receberia as alterações gravadas com revs abaixo dele.
+  const reset = desde < conta.rev_minimo || desde > conta.rev_atual;
   const aPartir = reset ? 0 : desde;
   // Reset vem completo numa resposta só (paginar aqui faria o próximo pedido cair em reset de novo).
   const limite = reset ? -1 : PAGINA_SYNC + 1;

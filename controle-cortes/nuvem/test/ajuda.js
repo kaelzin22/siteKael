@@ -17,7 +17,7 @@ async function subirNuvem(opcoes = {}) {
       dataDir,
       adminUsuario: 'admin.teste', adminSenha: 'senha-admin', adminPadrao: false,
       asaasWebhookToken: 'token-webhook-teste',
-      limiteEntrar: 1000, limiteEntrarErrosIp: 1000, limiteRegistrar: 1000, limiteRenovar: 1000, limiteEntrarUsuario: 1000, limitePagamento: 1000, limiteSenhaAdmin: 1000,
+      limiteEntrar: 1000, limiteEntrarErrosIp: 1000, limiteRegistrar: 1000, limiteRenovar: 1000, limiteEntrarUsuario: 1000, limitePagamento: 1000, limiteSenhaAdmin: 1000, limiteSenhaConta: 1000,
       agora: () => new Date(Date.now() + relogio.deslocamentoMs),
       ...opcoes,
     });

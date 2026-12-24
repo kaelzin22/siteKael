@@ -187,9 +187,12 @@ function renovar(ctx, corpo) {
     if (!s || s.revogado) falha(401, 'Sessão encerrada. Entre novamente.', 'SESSAO_INVALIDA');
     const agoraMs = ctx.agora().getTime();
     if (s.substituido_em != null) {
-      // Token antigo usado de novo. Logo após a rotação aceitamos (a resposta pode ter se perdido na rede);
-      // fora disso é sinal de roubo: revoga a família inteira.
-      if (agoraMs - s.substituido_em > GRACA_REUSO_MS) {
+      // Token antigo usado de novo. Logo após a rotação aceitamos (a resposta pode ter se perdido na rede).
+      // Depois disso, só é sinal de roubo se o token que o substituiu JÁ FOI USADO (alguém seguiu com a
+      // sessão): aí revoga a família inteira. Se ninguém usou o sucessor, a resposta da renovação se perdeu
+      // e o computador está tentando de novo no próximo ciclo (30 s ou mais depois) — não pode ser deslogado.
+      const sucessorUsado = db.prepare('SELECT 1 FROM sessoes WHERE familia = ? AND substituido_em > ? LIMIT 1').get(s.familia, s.substituido_em);
+      if (agoraMs - s.substituido_em > GRACA_REUSO_MS && sucessorUsado) {
         revogarFamilia(ctx, s.familia);
         return { erroDepois: ['Sessão encerrada por segurança. Entre novamente.', 'SESSAO_REVOGADA'] };
       }

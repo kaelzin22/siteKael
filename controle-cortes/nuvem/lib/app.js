@@ -38,6 +38,7 @@ function lerConfig(sobrescrever = {}) {
     limiteEntrarUsuario: 20, // por usuário a cada 15 min (ataque distribuído contra uma senha)
     limitePagamento: 10,   // cobranças geradas por conta a cada hora
     limiteSenhaAdmin: 5,   // senhas erradas nas ações da aba Clientes, por conta admin, a cada 15 min
+    limiteSenhaConta: 10,  // senhas atuais erradas ao trocar a senha, por sessão (família), a cada 15 min
     // Atrás de proxy reverso (Caddy/Nginx) o IP real vem no X-Forwarded-For. Só ligue se o Node
     // NÃO estiver exposto direto na internet (senão o cliente forja o cabeçalho).
     confiarProxy: env.CONFIAR_PROXY === '1',
@@ -80,6 +81,7 @@ function criarNuvem(sobrescrever = {}) {
     entrarUsuario: criarLimitador({ maximo: config.limiteEntrarUsuario, janelaMs: 15 * 60_000 }),
     pagamento: criarLimitador({ maximo: config.limitePagamento, janelaMs: 60 * 60_000 }),
     senhaAdmin: criarLimitador({ maximo: config.limiteSenhaAdmin, janelaMs: 15 * 60_000 }),
+    senhaConta: criarLimitador({ maximo: config.limiteSenhaConta, janelaMs: 15 * 60_000 }),
   };
 
   // Cada rota: [método, regex, handler(req, params, url) -> dados, opções]
@@ -119,16 +121,38 @@ function criarNuvem(sobrescrever = {}) {
     ['POST', /^\/v1\/renovar$/, async (req) => { limites.renovar('n:' + ip(req)); return auth.renovar(ctx, await corpo(req)); }],
     ['POST', /^\/v1\/sair$/, async (req) => auth.sair(ctx, req, await corpo(req))],
     ['GET', /^\/v1\/eu$/, async (req) => contas.eu(ctx, logado(req))],
-    ['PUT', /^\/v1\/conta$/, async (req) => { const eu = logado(req); return contas.mudarConta(ctx, eu, await corpo(req)); }],
-    ['POST', /^\/v1\/conta\/senha$/, async (req) => { const eu = logado(req); return contas.mudarSenha(ctx, eu, await corpo(req)); }],
+    // Mexer nos dados da conta também é "usar": o 4º computador (sem vaga entre os 3) não altera nome nem perfis.
+    ['PUT', /^\/v1\/conta$/, async (req) => { const c = await corpo(req); const eu = logado(req); auth.reservarUso(ctx, eu); return contas.mudarConta(ctx, eu, c); }],
+    ['POST', /^\/v1\/conta\/senha$/, async (req) => {
+      const c = await corpo(req);
+      // Sessão conferida DEPOIS do corpo: quem foi derrubado (senha trocada no outro computador) enquanto o
+      // pedido chegava não troca a senha com a senha antiga nem derruba o dono.
+      const eu = logado(req);
+      // Sem limite, quem rouba um token adivinharia a senha da conta (inclusive a do admin, furando o limite
+      // da aba Clientes) e cada tentativa trava o servidor no scrypt. Por sessão: o atacante não tranca o dono.
+      const chave = 'cs:' + eu.familia;
+      limites.senhaConta.conferir(chave);
+      try {
+        return contas.mudarSenha(ctx, eu, c);
+      } catch (e) {
+        if (e && e.codigo === 'SENHA_INCORRETA') limites.senhaConta(chave);
+        throw e;
+      }
+    }],
     ['GET', /^\/v1\/perfis$/, async (req) => contas.listarPerfis(ctx, logado(req))],
-    ['POST', /^\/v1\/perfis$/, async (req) => { const eu = logado(req); return contas.criarPerfil(ctx, eu, await corpo(req)); }],
-    ['PUT', /^\/v1\/perfis\/([0-9a-fA-F-]{36})$/, async (req, p) => { const eu = logado(req); return contas.renomearPerfil(ctx, eu, p[1], await corpo(req)); }],
-    ['DELETE', /^\/v1\/perfis\/([0-9a-fA-F-]{36})$/, async (req, p) => contas.excluirPerfil(ctx, logado(req), p[1])],
+    ['POST', /^\/v1\/perfis$/, async (req) => { const c = await corpo(req); return contas.criarPerfil(ctx, emUso(req), c); }],
+    ['PUT', /^\/v1\/perfis\/([0-9a-fA-F-]{36})$/, async (req, p) => { const c = await corpo(req); return contas.renomearPerfil(ctx, emUso(req), p[1], c); }],
+    ['DELETE', /^\/v1\/perfis\/([0-9a-fA-F-]{36})$/, async (req, p) => contas.excluirPerfil(ctx, emUso(req), p[1])],
     ['GET', /^\/v1\/aparelhos$/, async (req) => contas.listarAparelhos(ctx, logado(req))],
     ['DELETE', /^\/v1\/aparelhos\/([0-9a-fA-F-]{36})$/, async (req, p) => contas.removerAparelho(ctx, logado(req), p[1])],
     ['GET', /^\/v1\/sync$/, async (req, p, url) => sync.baixar(ctx, emUso(req), url.searchParams)],
-    ['POST', /^\/v1\/sync$/, async (req) => { const eu = emUso(req); return sync.enviar(ctx, eu, await corpo(req, LIMITE_CORPO_SYNC)); }],
+    ['POST', /^\/v1\/sync$/, async (req) => {
+      emUso(req); // antes de ler o corpo: quem não pode sincronizar nem chega a mandar 1 MB
+      const c = await corpo(req, LIMITE_CORPO_SYNC);
+      // Confere de novo depois do corpo (que pode levar até 30 s): computador removido, senha trocada ou
+      // conta bloqueada nesse meio-tempo não grava nada.
+      return sync.enviar(ctx, emUso(req), c);
+    }],
     ['DELETE', /^\/v1\/uso$/, async (req) => auth.liberarUso(ctx, logado(req))],
     ['GET', /^\/v1\/pagamento$/, async (req) => pagamento.estado(ctx, logado(req))],
     ['POST', /^\/v1\/pagamento$/, async (req) => {
@@ -145,8 +169,8 @@ function criarNuvem(sobrescrever = {}) {
     ['POST', /^\/v1\/webhooks\/asaas$/, async (req) => pagamento.webhook(ctx, req, await corpo(req))],
     ['GET', /^\/v1\/admin\/clientes$/, async (req) => admin.listar(ctx, logado(req))],
     ['PUT', /^\/v1\/admin\/clientes\/([0-9a-fA-F-]{36})$/, async (req, p) => {
-      const eu = logado(req);
       const c = await corpo(req);
+      const eu = logado(req); // depois do corpo, como na troca de senha (sessão derrubada no meio não age)
       const chave = 'adm:' + eu.conta.id;
       return admin.acao(ctx, eu, p[1], c, {
         antesDeConferir: () => limites.senhaAdmin.conferir(chave),
@@ -157,7 +181,8 @@ function criarNuvem(sobrescrever = {}) {
 
   async function tratar(req, res) {
     try {
-      const url = new URL(req.url, 'http://localhost');
+      let url;
+      try { url = new URL(req.url, 'http://localhost'); } catch { falha(400, 'Endereço inválido.', 'DADOS_INVALIDOS'); }
       const caminho = url.pathname.replace(/\/+$/, '') || '/';
       if (caminho === '/' || caminho === '/v1') return enviarJson(res, 200, { app: 'controle-cortes-nuvem', versao: 3, ok: true });
       let achouCaminho = false;

@@ -41,7 +41,8 @@
   function aposAbrirConta(est, opcoes = {}) {
     estado.login = est;
     estado.aba = 'home';
-    if (est.precisaPagar && !ehAdmin()) return mostrarPagamento({ novaConta: !!opcoes.novaConta });
+    // Já pagou antes (tem pago_ate): é vencimento ("Sua assinatura venceu"), não ativação.
+    if (est.precisaPagar && !ehAdmin()) return mostrarPagamento({ novaConta: !!opcoes.novaConta, venceu: !opcoes.novaConta && !!(est.conta && est.conta.pago_ate) });
     if (est.limiteEmUso && !ehAdmin()) return mostrarLimiteUso();
     mostrarEscolherPerfil();
   }
@@ -184,7 +185,7 @@
     els.conteudo = h('main', { class: 'conteudo', id: 'conteudo' });
 
     limpar(raiz).append(
-      h('header', { class: 'barra' },
+      h('header', { class: ['barra', admin && 'barra-admin'] },
         h('div', { class: 'barra-esq' }, els.perfilBtn, els.menu),
         h('nav', { class: 'abas', attrs: { 'aria-label': 'Abas' } }, els.abas),
         h('div', { class: 'barra-dir' }, h('span', { class: 'barra-marca', title: UI.NOME_APP }, UI.logo(15), h('span', { class: 'barra-nome', text: UI.NOME_APP })), els.sync, els.config)),

@@ -36,6 +36,8 @@ function mudarSenha(ctx, euAuth, corpo) {
   transacao(ctx.db, () => {
     ctx.db.prepare('UPDATE contas SET senha_hash = ? WHERE id = ?').run(hash, euAuth.conta.id);
     ctx.db.prepare('UPDATE sessoes SET revogado = 1 WHERE conta_id = ? AND familia <> ?').run(euAuth.conta.id, euAuth.familia);
+    // Os computadores derrubados param de usar a conta agora: liberam a vaga dos 3 em uso na hora.
+    ctx.db.prepare('UPDATE aparelhos SET em_uso_ate = NULL WHERE conta_id = ? AND id <> ?').run(euAuth.conta.id, euAuth.aparelho.id);
   });
   return { ok: true };
 }

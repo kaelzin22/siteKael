@@ -100,6 +100,13 @@ Dados locais: `userData/contas/<usuario>/dados.json`; backup em `Documentos/Cont
   - App: `dados.limiteEmUso` (gravado) trava cortes (`LIMITE_EM_USO`) e mostra a tela de espera, que libera sozinha
     na próxima sincronização com vaga. Continua travado se abrir sem internet depois de um "sem vaga".
   - Limite conhecido: um computador que nunca conecta (sempre sem internet) não é contado — mas também não sincroniza.
+  - Mexer em perfis (`POST/PUT/DELETE /v1/perfis`) e no nome da conta (`PUT /v1/conta`) também exige a vaga (409 para o 4º).
+- **Ajustes de contrato da rodada de QA (dez/2026)**:
+  - `POST /v1/conta/senha`: 10 senhas atuais erradas por sessão em 15 min → 429 `MUITAS_TENTATIVAS`. Trocar a senha também libera as vagas de uso dos computadores derrubados.
+  - `GET /v1/sync?desde=N` com N maior que o `rev_atual` da conta (banco restaurado de backup) → `reset: true`.
+  - Admin "Definir vencimento" aceita no máximo 2999-12-31.
+  - Pedidos com corpo conferem sessão/assinatura/vaga DEPOIS de ler o corpo (computador removido no meio do envio não grava).
+  - Refresh token antigo reusado depois de 30 s só revoga a família se o token sucessor JÁ foi usado (resposta perdida numa rede instável não desloga o computador).
 - **Aviso de vencimento**: só nos **últimos 2 dias** ("2 dias para vencer", "1 dia para vencer", "Vence hoje"), pequeno,
   vermelho claro, no canto inferior direito; clicar abre o pagamento (pagar antes soma +1 mês ao período já pago).
 - Nome do programa: **BN ESTOQUE**. Dentro do app aparece **bem pequeno e discreto** no topo (à direita); maior nas

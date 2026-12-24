@@ -94,7 +94,7 @@
       const campoSaida = campoData({ rotulo: 'Data de saída', nome: 'data_saida', valor: hoje(), classe: 'campo-inline', min: c.data_entrada, max: hoje() });
       const data = campoSaida.querySelector('.data-iso');
       const erro = caixaErro();
-      const bBaixa = botao({ texto: 'Dar baixa', icone: 'saida', classe: 'btn-pri', attrs: { 'data-foco': '' } });
+      const bBaixa = botao({ texto: 'Dar baixa', icone: 'saida', classe: 'btn-pri' });
       bBaixa.addEventListener('click', async () => {
         if (!data.value) return mostrarErro(erro, 'Data de saída inválida. Use dd/mm/aaaa.');
         if (data.value < c.data_entrada) return mostrarErro(erro, 'A data de saída não pode ser antes da entrada.');
@@ -104,6 +104,8 @@
         catch (err) { mostrarErro(erro, err.message); UI.app.tratarErro(err, true); }
         finally { ocupado(bBaixa, false); }
       });
+      // Enter na data de saída dá baixa (não há <form> aqui).
+      campoSaida.querySelector('.data-txt').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); if (!bBaixa.disabled) bBaixa.click(); } });
       corpo.appendChild(h('div', { class: 'caixa-baixa' },
         h('div', { class: 'caixa-baixa-txt' }, h('strong', { text: 'Dar baixa (saída do corte)' }), h('span', { text: 'Registra que o corte saiu do estoque nesta data.' })),
         campoSaida,
@@ -114,7 +116,8 @@
     const bExcluir = botao({ texto: 'Excluir', icone: 'lixo', classe: 'btn-perigo-sec' });
     const bEditar = botao({ texto: 'Editar', icone: 'lapis', classe: 'btn-sec' });
     const bDesfazer = saiu ? botao({ texto: 'Desfazer baixa', icone: 'desfazer', classe: 'btn-sec' }) : null;
-    const bFechar = botao({ texto: 'Fechar', classe: 'btn-escuro' });
+    // Foco inicial em "Fechar" (não em "Dar baixa"): Enter duas vezes numa linha não pode dar baixa sem querer.
+    const bFechar = botao({ texto: 'Fechar', classe: 'btn-escuro', attrs: { 'data-foco': '' } });
 
     m = abrirModal({
       titulo: 'Ref. ' + c.referencia, subtitulo: c.cliente, icone: 'etiqueta', largura: 'g', corpo,
