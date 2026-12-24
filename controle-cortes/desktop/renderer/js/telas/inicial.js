@@ -192,7 +192,7 @@
   // ---------- Gerenciar contas deste computador ----------
   function gerenciarContas() {
     const lista = h('div', { class: 'gerenciar-lista' });
-    let mudou = false;
+    let mudou = false, fechado = false;
     function desenhar() {
       limpar(lista);
       if (!contas.length) { lista.appendChild(estadoVazio({ icone: 'predio', titulo: 'Nenhuma conta neste computador' })); return; }
@@ -208,7 +208,9 @@
                 mensagem: 'A conta sai só deste computador: os dados continuam na nuvem e o backup em Documentos é mantido. Digite a senha da conta para confirmar.',
                 acao: (senha) => cc().removerContaDoComputador({ usuario: c.usuario, senha }),
               });
-              if (ok) { contas = contas.filter((x) => x !== c); mudou = true; toast('Conta removida deste computador.'); desenhar(); }
+              if (!ok) return;
+              contas = contas.filter((x) => x !== c); mudou = true; toast('Conta removida deste computador.'); desenhar();
+              if (fechado && UI.app.estado.fase === 'inicial') mostrar(raiz); // esta lista já foi fechada (Esc durante a remoção)
             },
           })));
       });
@@ -217,7 +219,7 @@
     abrirModal({
       titulo: 'Contas deste computador', subtitulo: 'Remova uma conta que não é mais usada aqui. A senha da conta é pedida.',
       icone: 'engrenagem', largura: 'm', corpo: lista,
-      aoFechar: () => { if (mudou && UI.app.estado.fase === 'inicial') mostrar(raiz); },
+      aoFechar: () => { fechado = true; if (mudou && UI.app.estado.fase === 'inicial') mostrar(raiz); },
     });
   }
 

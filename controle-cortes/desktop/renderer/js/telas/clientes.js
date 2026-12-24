@@ -73,6 +73,8 @@
       const q = norm(inBusca.value);
       const l = contas.filter((x) => (memoria.filtro === 'todos' || situacao(x) === memoria.filtro)
         && (!q || norm([x.nome, x.usuario, ...perfisDe(x)].join(' ')).includes(q)));
+      // Redesenho depois de uma ação (+1 mês, bloquear...): o foco volta para o mesmo botão da mesma conta.
+      const devolverFoco = UI.guardarFocoLinha(corpo);
       limpar(corpo);
       if (!l.length) { corpo.appendChild(estadoVazio({ icone: 'pessoas', titulo: contas.length ? 'Nenhuma conta com esse filtro' : 'Nenhuma conta ainda' })); return; }
       l.forEach((x) => {
@@ -80,11 +82,12 @@
         const perfis = perfisDe(x);
         const up = ultimoPagamento(x);
         const dias = textoDias(x);
-        const bMes = botao({ texto: '+1 mês', icone: 'calendarioMais', classe: 'btn-sec btn-peq', titulo: 'Dar mais um mês de acesso' });
+        const ch = (a) => ({ 'data-chave': idDe(x) + ':' + a });
+        const bMes = botao({ texto: '+1 mês', icone: 'calendarioMais', classe: 'btn-sec btn-peq', titulo: 'Dar mais um mês de acesso', attrs: ch('mes') });
         const bBloq = sit === 'bloqueada'
-          ? botao({ texto: 'Desbloquear', icone: 'cadeadoAberto', classe: 'btn-sec btn-peq', titulo: 'Desbloquear conta' })
-          : botao({ texto: 'Bloquear', icone: 'bloquear', classe: 'btn-perigo-sec btn-peq', titulo: 'Bloquear acesso' });
-        const bMais = h('button', { class: 'btn-icone', type: 'button', title: 'Vencimento e observação', attrs: { 'aria-label': 'Mais ações: vencimento e observação' } }, icone('lapis', 16));
+          ? botao({ texto: 'Desbloquear', icone: 'cadeadoAberto', classe: 'btn-sec btn-peq', titulo: 'Desbloquear conta', attrs: ch('bloq') })
+          : botao({ texto: 'Bloquear', icone: 'bloquear', classe: 'btn-perigo-sec btn-peq', titulo: 'Bloquear acesso', attrs: ch('bloq') });
+        const bMais = h('button', { class: 'btn-icone', type: 'button', title: 'Vencimento e observação', attrs: { 'aria-label': 'Mais ações: vencimento e observação', ...ch('mais') } }, icone('lapis', 16));
         corpo.appendChild(h('div', { class: 'tabela-linha linha-estatica', data: { conta: idDe(x) } },
           h('span', { class: 'conta-cel' }, avatar(x.nome, 'avatar-p avatar-conta'),
             h('span', { class: 'conta-txt' },
@@ -122,6 +125,7 @@
         });
         bMais.addEventListener('click', () => maisAcoes(x));
       });
+      devolverFoco();
     }
 
     // Modal genérico de ação do admin: campos extras (opcional) + senha do admin obrigatória.

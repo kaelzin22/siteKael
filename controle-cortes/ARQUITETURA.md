@@ -108,6 +108,9 @@ Dados locais: `userData/contas/<usuario>/dados.json`; backup em `Documentos/Cont
   nova inteira; exclusão sempre vence. Resposta `{id, rev, mesclada: true, atual}` (o app aplica `atual`). Sem `base`
   (ou inválida) vale a regra antiga (última escrita vence). Motivo: computador sem internet editando com cópia antiga
   desfazia a baixa dada em outro computador.
+  O app também manda o `rev` da base: se ele é MAIOR que o rev atual do corte na nuvem (nuvem restaurada de backup), a base
+  é ignorada (última escrita vence). Alteração local pendente com `base` não é descartada por versão mais nova da nuvem
+  (a mescla resolve no próximo envio); editada de novo durante o envio, é "rebaseada" no que a nuvem gravou.
 - **Ajustes de contrato da rodada de QA (dez/2026)**:
   - `POST /v1/conta/senha`: 10 senhas atuais erradas por sessão em 15 min → 429 `MUITAS_TENTATIVAS`. Trocar a senha também libera as vagas de uso dos computadores derrubados.
   - `GET /v1/sync?desde=N` com N maior que o `rev_atual` da conta (banco restaurado de backup) → `reset: true` e

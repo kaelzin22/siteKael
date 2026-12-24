@@ -107,7 +107,10 @@ function validarCorte(c, agora) {
   if (dataSaida !== null && dataSaida < dataEntrada) throw new ErroHttp(400, 'A data de saída não pode ser antes da entrada.', 'DADOS_INVALIDOS');
   return {
     ...base,
+    // `rev` = versão da nuvem de onde veio a base. Maior que o rev atual do corte na nuvem = a nuvem voltou
+    // para um backup e não conhece essa base: a mescla trataria o que ela perdeu como "mudado na nuvem".
     base: lerBase(c.base),
+    rev_base: Number.isSafeInteger(c.rev) && c.rev > 0 ? c.rev : null,
     cliente: textoCorte(c.cliente, 'o cliente', 120, true),
     referencia: textoCorte(c.referencia, 'a referência', 60, true),
     total_pecas: inteiro(c.total_pecas, 'total de peças', 1, 10_000_000),
@@ -190,7 +193,8 @@ function enviar(ctx, euAuth, corpo) {
 
     for (const c of validas) {
       const atual = buscar.get(contaId, c.id);
-      if (atual && !atual.excluido && !c.excluido && c.base) {
+      // Base que a nuvem não conhece (rev dela maior que o do corte aqui: banco voltou para um backup) = regra antiga.
+      if (atual && !atual.excluido && !c.excluido && c.base && !(c.rev_base > atual.rev)) {
         const m = mesclar(atual, c);
         if (!m) { aplicadas.push({ id: c.id, rev: atual.rev, ignorada: true, atual }); continue; }
         const rev = proximoRev.get(contaId).rev_atual;

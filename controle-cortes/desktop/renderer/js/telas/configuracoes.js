@@ -110,11 +110,12 @@
       UI.app.estado.login.perfis = l.map((p) => ({ id: p.id, nome: p.nome }));
       cont.textContent = `${l.length} de ${LIM} perfis`;
       cont.classList.toggle('cheio', l.length >= LIM);
+      const devolverFoco = UI.guardarFocoLinha(lista); // renomeou: o foco volta para o "Renomear" do mesmo perfil
       limpar(lista);
       if (!l.length) lista.appendChild(estadoVazio({ icone: 'usuario', titulo: 'Nenhum perfil ainda' }));
       l.forEach((p) => {
         const eu = p.id === atualId;
-        const bRen = botao({ texto: 'Renomear', icone: 'lapis', classe: 'btn-sec btn-peq' });
+        const bRen = botao({ texto: 'Renomear', icone: 'lapis', classe: 'btn-sec btn-peq', attrs: { 'data-chave': p.id + ':ren' } });
         const bExc = botao({ texto: 'Excluir', icone: 'lixo', classe: 'btn-perigo-sec btn-peq', titulo: eu ? 'Para excluir este perfil, entre com outro perfil.' : 'Excluir perfil' });
         if (eu) bExc.disabled = true;
         lista.appendChild(h('div', { class: ['perfil-linha', eu && 'perfil-eu'] }, avatar(p.nome),
@@ -139,6 +140,7 @@
           catch (err) { UI.app.tratarErro(err); }
         });
       });
+      devolverFoco();
       limpar(area);
       if (l.length < LIM) {
         area.appendChild(botao({

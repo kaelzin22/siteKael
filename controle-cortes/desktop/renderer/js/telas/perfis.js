@@ -10,7 +10,8 @@
   // Modal que pede só o nome do perfil. acao(nome) → Promise. Retorna Promise<boolean>.
   function pedirNomePerfil({ titulo = 'Novo perfil', valor = '', textoOk = 'Criar perfil', icone: ic = 'usuarioMais', subtitulo, acao }) {
     return new Promise((resolve) => {
-      let ok = false;
+      // tarefa: ação em andamento. Fechou (Esc) antes de ela terminar: responde só quando terminar (a lista atualiza).
+      let ok = false, tarefa = null, fechado = false;
       const erro = caixaErro();
       const form = h('form', { class: 'form-modal', attrs: { novalidate: true } },
         campo({ rotulo: 'Nome', nome: 'nome', valor, placeholder: 'Ex.: Moacir', dica: 'Só o nome da pessoa. Perfil não tem senha.', attrs: { maxlength: 40, autocomplete: 'off' } }),
@@ -18,7 +19,8 @@
       form.id = 'f-perfil-' + Date.now();
       const bOk = botao({ texto: textoOk, icone: 'check', classe: 'btn-pri', tipo: 'submit', attrs: { form: form.id } });
       const bNao = botao({ texto: 'Cancelar' });
-      const m = abrirModal({ titulo, subtitulo, icone: ic, largura: 'p', corpo: form, rodape: [bNao, bOk], aoFechar: () => resolve(ok) });
+      const m = abrirModal({ titulo, subtitulo, icone: ic, largura: 'p', corpo: form, rodape: [bNao, bOk],
+        aoFechar: () => { fechado = true; Promise.resolve(tarefa).catch(() => {}).then(() => resolve(ok)); } });
       bNao.addEventListener('click', () => m.fechar());
       form.addEventListener('submit', async (e) => {
         e.preventDefault();
@@ -26,8 +28,9 @@
         if (!nome) { mostrarErro(erro, 'Informe o nome do perfil.'); return form.nome.focus(); }
         if (nome.length > 40) return mostrarErro(erro, 'O nome pode ter no máximo 40 caracteres.');
         mostrarErro(erro, ''); ocupado(bOk, true);
-        try { await acao(nome); ok = true; m.fechar(); }
-        catch (err) { if (!UI.app.tratarErro(err, true)) { mostrarErro(erro, err.message); form.nome.select(); } }
+        tarefa = (async () => { await acao(nome); ok = true; })();
+        try { await tarefa; m.fechar(); }
+        catch (err) { if (!UI.app.tratarErro(err, true)) { if (fechado) toast(err.message, 'erro'); else { mostrarErro(erro, err.message); form.nome.select(); } } }
         finally { ocupado(bOk, false); }
       });
     });

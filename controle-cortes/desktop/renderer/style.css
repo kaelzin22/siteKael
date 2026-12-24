@@ -330,6 +330,8 @@ select { appearance: none; padding-right: 38px; cursor: pointer; background-imag
 .faixa { position: fixed; right: 18px; bottom: 18px; z-index: 15; display: inline-flex; align-items: center; gap: 7px; padding: 8px 12px 8px 11px; border-radius: 20px; border: 1px solid #f3c4c4; background: #fde8e8; color: #a82a2a; font: inherit; font-size: 13px; font-weight: 650; cursor: pointer; box-shadow: 0 6px 18px rgba(168, 42, 42, .16); transition: .15s; }
 .faixa:hover { background: #fbdada; border-color: #eaa9a9; transform: translateY(-1px); }
 .faixa:focus-visible { outline: 2px solid #c0392b; outline-offset: 2px; }
+/* Com o aviso na tela, o fim da página tem espaço para ele não cobrir a última linha ou o "Mostrar mais". */
+.faixa:not([hidden]) + .rolagem .conteudo { padding-bottom: 72px; }
 .rolagem { position: fixed; top: var(--barra-h); left: 0; right: 0; bottom: 0; overflow-y: auto; overflow-x: hidden; }
 .conteudo { max-width: 1240px; margin: 0 auto; padding: 28px 32px 56px; display: flex; flex-direction: column; gap: 20px; }
 

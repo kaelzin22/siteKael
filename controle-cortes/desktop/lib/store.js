@@ -89,6 +89,9 @@ function dadosVazios(usuario) {
 
 // Campos mesclados pela nuvem quando dois computadores mexem no mesmo corte (ver nuvem/lib/sync.js).
 const CAMPOS_MESCLA = ['cliente', 'referencia', 'total_pecas', 'valor_peca_centavos', 'data_entrada', 'data_saida', 'saida_por', 'observacao', 'entrada_por'];
+// Mesmos grupos da nuvem: data de saída e quem deu baixa andam juntos.
+const GRUPOS_MESCLA = [['cliente'], ['referencia'], ['total_pecas'], ['valor_peca_centavos'], ['data_entrada'],
+  ['data_saida', 'saida_por'], ['observacao'], ['entrada_por']];
 
 class ContaLocal {
   constructor(arquivo, dados, cofre, relogio) {
@@ -141,6 +144,27 @@ class ContaLocal {
     if (c.rev == null || c.base) return;
     c.base = {};
     for (const k of CAMPOS_MESCLA) c.base[k] = c[k] ?? null;
+  }
+
+  /**
+   * O corte mudou aqui enquanto `enviado` subia e a nuvem respondeu com `s` (o que ela gravou: o enviado, a
+   * mescla ou a versão que venceu). Refaz a cópia local em cima de `s` só com o que mudou aqui DEPOIS do envio,
+   * e `s` vira a nova base. Sem isso o próximo envio levava a base antiga e trazia de volta um campo que a
+   * nuvem tinha dado ao outro computador (alteração dele mais nova). Exclusão na nuvem: fica como está (vence lá).
+   */
+  _rebasear(atual, enviado, s) {
+    if (!s || s.excluido || typeof s.id !== 'string' || s.id.toLowerCase() !== atual.id) return;
+    const novo = { ...atual };
+    for (const g of GRUPOS_MESCLA) {
+      if (g.every((k) => (atual[k] ?? null) === (enviado[k] ?? null))) for (const k of g) novo[k] = s[k] ?? (k === 'data_saida' ? null : '');
+    }
+    // Combinação impossível (saída antes da entrada): fica a versão local inteira, que é a mais nova.
+    if (!(novo.data_saida && novo.data_saida < novo.data_entrada)) Object.assign(atual, novo);
+    atual.base = {};
+    for (const k of CAMPOS_MESCLA) atual.base[k] = s[k] ?? null;
+    atual.rev = Number.isSafeInteger(s.rev) ? s.rev : atual.rev;
+    // Depois da versão da nuvem, senão o próximo GET apagaria a alteração local ainda não enviada.
+    if (typeof s.alterado_em === 'string' && !(atual.alterado_em > s.alterado_em)) atual.alterado_em = proximoCarimbo(s.alterado_em, new Date(0));
   }
 
   criar(campos, nomePerfil = '') {
@@ -277,7 +301,11 @@ class ContaLocal {
       const enviado = porId.get(a.id);
       const atual = this.dados.cortes[a.id];
       if (!enviado) continue;
-      if (!atual || atual.alterado_em !== enviado.alterado_em) continue; // mudou de novo: continua pendente
+      if (!atual || atual.alterado_em !== enviado.alterado_em) {
+        // Mudou de novo enquanto subia: continua pendente, mas em cima do que a nuvem gravou.
+        if (atual && !atual.excluido) this._rebasear(atual, enviado, a.atual || (a.ignorada ? null : { ...enviado, rev: a.rev }));
+        continue;
+      }
       tirar.add(a.id);
       if (a.mesclada && a.atual) versoesDaNuvem.push(a.atual); // a nuvem juntou com o que outro computador mudou
       else if (a.ignorada) {
@@ -325,7 +353,9 @@ class ContaLocal {
       const id = s.id.toLowerCase();
       const local = this.dados.cortes[id];
       // Pendente local preservado se for exclusão (sempre vence) ou alteração mais nova que a da nuvem.
-      if (local && pend.has(id) && !s.excluido && (local.excluido || local.alterado_em > s.alterado_em)) continue;
+      // Com `base` também: ao subir, a nuvem mescla campo a campo (o que só um lado mudou fica) — apagar aqui
+      // perderia a alteração local de outro campo só porque o outro computador mexeu no corte depois.
+      if (local && pend.has(id) && !s.excluido && (local.excluido || local.alterado_em > s.alterado_em || local.base)) continue;
       if (pend.has(id)) { saiDaFila.add(id); pend.delete(id); }
       if (s.excluido) {
         if (local) { delete this.dados.cortes[id]; mudou++; }

@@ -159,9 +159,14 @@
       e.preventDefault();
       const r = lerCorte(form);
       if (r.erro) { mostrarErro(erro, r.erro); UI.focar(form, r.campo); return; }
+      // Só o que a pessoa mudou: o detalhe pode ser uma cópia velha (outro computador mexeu no corte enquanto
+      // ele estava aberto) e mandar os outros campos desfaria a mudança do outro computador.
+      const mudou = {};
+      for (const [k, v] of Object.entries(r.dados)) if (String(v ?? '') !== String(c[k] ?? '')) mudou[k] = v;
+      if (!Object.keys(mudou).length) { toast('Nada foi alterado.', 'info'); m.fechar(); abrir(c, aoMudar); return; }
       mostrarErro(erro, ''); ocupado(bSalvar, true);
       try {
-        const novo = await cc().cortes.editar(c.id, r.dados);
+        const novo = await cc().cortes.editar(c.id, mudou);
         toast('Alterações salvas.'); m.fechar(); aoMudar(); abrir(novo, aoMudar);
       } catch (err) { mostrarErro(erro, err.message); UI.app.tratarErro(err, true); }
       finally { ocupado(bSalvar, false); }

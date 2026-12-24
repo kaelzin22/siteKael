@@ -215,8 +215,14 @@
         fundo.classList.remove('visivel'); setTimeout(() => fundo.remove(), 160);
         // Devolve o foco a quem abriu (se ainda existe); senão, ao modal que ficou por baixo.
         const baixo = modaisAbertos[modaisAbertos.length - 1];
+        // A lista foi redesenhada com o modal aberto (ex.: salvou a edição, chegou sincronização): a linha que
+        // abriu o modal não existe mais — volta para a linha nova do mesmo corte (data-chave).
+        let volta = anterior;
+        if (volta && !volta.isConnected && volta.dataset && volta.dataset.chave) {
+          volta = [...document.querySelectorAll('#raiz [data-chave]')].find((x) => x.dataset.chave === anterior.dataset.chave) || null;
+        }
         if (fundo.contains(document.activeElement) || document.activeElement === document.body) {
-          if (anterior && anterior.isConnected && anterior !== document.body && (!baixo || baixo.fundo.contains(anterior))) anterior.focus();
+          if (volta && volta.isConnected && volta !== document.body && (!baixo || baixo.fundo.contains(volta))) volta.focus();
           else if (baixo) baixo.el.focus();
           else if (fundo.contains(document.activeElement)) document.activeElement.blur();
         }
@@ -267,22 +273,25 @@
   // pedirSenha({titulo, mensagem, textoOk, perigo, acao: async(senha)=>{}}) → Promise<boolean>
   function pedirSenha({ titulo, mensagem, textoOk = 'Confirmar', perigo = false, acao }) {
     return new Promise((resolve) => {
-      let ok = false;
+      // tarefa: ação em andamento. Fechou (Esc) antes de ela terminar: responde só quando terminar.
+      let ok = false, tarefa = null, fechado = false;
       const cs = campoSenha({ rotulo: 'Senha', nome: 'senha', placeholder: 'Digite a senha' });
       const erro = caixaErro();
       const form = h('form', { class: 'form-modal' }, mensagem ? h('p', { class: 'texto-modal', text: mensagem }) : null, cs, erro);
       const bOk = botao({ texto: textoOk, classe: perigo ? 'btn-perigo' : 'btn-pri', tipo: 'submit' });
       bOk.setAttribute('form', 'f-senha-' + Date.now()); form.id = bOk.getAttribute('form');
       const bNao = botao({ texto: 'Cancelar' });
-      const m = abrirModal({ titulo, icone: 'cadeado', largura: 'p', corpo: form, rodape: [bNao, bOk], aoFechar: () => resolve(ok) });
+      const m = abrirModal({ titulo, icone: 'cadeado', largura: 'p', corpo: form, rodape: [bNao, bOk],
+        aoFechar: () => { fechado = true; Promise.resolve(tarefa).catch(() => {}).then(() => resolve(ok)); } });
       bNao.addEventListener('click', () => m.fechar());
       form.addEventListener('submit', async (e) => {
         e.preventDefault();
         const senha = form.senha.value;
         if (!senha) return mostrarErro(erro, 'Digite a senha.');
         mostrarErro(erro, ''); ocupado(bOk, true);
-        try { await acao(senha); ok = true; m.fechar(); }
-        catch (err) { mostrarErro(erro, err.message); form.senha.select(); }
+        tarefa = (async () => { await acao(senha); ok = true; })();
+        try { await tarefa; m.fechar(); }
+        catch (err) { if (fechado) toast(err.message, 'erro'); else { mostrarErro(erro, err.message); form.senha.select(); } }
         finally { ocupado(bOk, false); }
       });
     });
