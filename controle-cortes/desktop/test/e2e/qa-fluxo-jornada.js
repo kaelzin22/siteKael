@@ -66,7 +66,7 @@ const ok = (t) => { passos.push('OK  ' + t); console.log('OK  ' + t); };
     const pix = await w.inputValue('textarea.codigo');
     assert.ok(pix.length > 20, 'código pix');
     await w.click('.cob-acoes button:has-text("Copiar")');
-    await w.waitForSelector('.toast');
+    await w.waitForSelector('.toast:has-text("copiad"), .toast:has-text("copiar")'); // não o aviso anterior ("Conta criada")
     console.log('   copiar Pix →', await w.textContent('.toast:last-child'));
     const clip = await app.evaluate(({ clipboard }) => clipboard.readText());
     assert.strictEqual(clip, pix, 'área de transferência = código Pix');

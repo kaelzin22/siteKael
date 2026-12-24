@@ -59,7 +59,7 @@ function criarSincronizador({ chamar, conta, aoMudar = () => {}, antesDeSincroni
     for (let pagina = 0; pagina < 1000; pagina++) {
       seguir();
       const resp = await chamar('GET', `/v1/sync?desde=${Number(conta.dados.ultimo_rev) || 0}`);
-      recebidos += conta.aplicarDoServidor(Array.isArray(resp.cortes) ? resp.cortes : [], { reset: !!resp.reset });
+      recebidos += conta.aplicarDoServidor(Array.isArray(resp.cortes) ? resp.cortes : [], { reset: !!resp.reset, reenviar: !!resp.reenviar });
       if (Number.isSafeInteger(resp.rev_atual)) conta.dados.ultimo_rev = resp.rev_atual;
       conta.salvar();
       if (!resp.mais) break;

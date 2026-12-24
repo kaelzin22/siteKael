@@ -83,11 +83,12 @@ const perfisDaConta = (ctx, contaId) =>
 
 // ---------- sessão ----------
 
-function novoRefresh(ctx, familia, contaId, aparelhoId) {
+/** `pai` = hash do refresh apresentado na renovação que criou este (null no login). */
+function novoRefresh(ctx, familia, contaId, aparelhoId, pai = null) {
   const token = cripto.gerarTokenOpaco();
-  ctx.db.prepare(`INSERT INTO sessoes (token_hash, familia, conta_id, aparelho_id, criado_em, expira_em)
-                  VALUES (?, ?, ?, ?, ?, ?)`)
-    .run(cripto.hashToken(token), familia, contaId, aparelhoId, ctx.agora().toISOString(), ctx.agora().getTime() + REFRESH_TTL_MS);
+  ctx.db.prepare(`INSERT INTO sessoes (token_hash, familia, conta_id, aparelho_id, criado_em, expira_em, pai)
+                  VALUES (?, ?, ?, ?, ?, ?, ?)`)
+    .run(cripto.hashToken(token), familia, contaId, aparelhoId, ctx.agora().toISOString(), ctx.agora().getTime() + REFRESH_TTL_MS, pai);
   return token;
 }
 
@@ -188,11 +189,18 @@ function renovar(ctx, corpo) {
     const agoraMs = ctx.agora().getTime();
     if (s.substituido_em != null) {
       // Token antigo usado de novo. Logo após a rotação aceitamos (a resposta pode ter se perdido na rede).
-      // Depois disso, só é sinal de roubo se o token que o substituiu JÁ FOI USADO (alguém seguiu com a
-      // sessão): aí revoga a família inteira. Se ninguém usou o sucessor, a resposta da renovação se perdeu
-      // e o computador está tentando de novo no próximo ciclo (30 s ou mais depois) — não pode ser deslogado.
-      const sucessorUsado = db.prepare('SELECT 1 FROM sessoes WHERE familia = ? AND substituido_em > ? LIMIT 1').get(s.familia, s.substituido_em);
-      if (agoraMs - s.substituido_em > GRACA_REUSO_MS && sucessorUsado) {
+      // Depois disso, só é aceito se o token ATUAL da família foi criado apresentando ESTE token e ainda não
+      // foi usado: a resposta da renovação se perdeu e o computador está tentando de novo (quantas vezes for).
+      // Qualquer outro caso é roubo e revoga a família inteira — inclusive um token que foi substituído sem
+      // nunca ter sido apresentado (o ladrão renovou com um token anterior e o dono chega com o dele): sem
+      // isso, ladrão e dono alternando renovações nunca seriam detectados.
+      // Exceção: "irmão" criado na janela de graça (o mesmo token foi apresentado duas vezes quase juntas e o
+      // computador guardou a resposta da primeira) — o atual é filho do mesmo pai e nasceu logo depois deste.
+      const atual = db.prepare('SELECT pai, criado_em FROM sessoes WHERE familia = ? AND substituido_em IS NULL AND revogado = 0 LIMIT 1').get(s.familia);
+      const respostaPerdida = !!atual && atual.pai === s.token_hash;
+      const irmao = !!atual && s.pai != null && atual.pai === s.pai
+        && Date.parse(atual.criado_em) - Date.parse(s.criado_em) <= GRACA_REUSO_MS;
+      if (agoraMs - s.substituido_em > GRACA_REUSO_MS && !respostaPerdida && !irmao) {
         revogarFamilia(ctx, s.familia);
         return { erroDepois: ['Sessão encerrada por segurança. Entre novamente.', 'SESSAO_REVOGADA'] };
       }
@@ -206,7 +214,7 @@ function renovar(ctx, corpo) {
     const conta = db.prepare('SELECT * FROM contas WHERE id = ?').get(s.conta_id);
     // Marca todos os tokens ainda atuais da família como substituídos e cria o novo.
     db.prepare('UPDATE sessoes SET substituido_em = ? WHERE familia = ? AND substituido_em IS NULL').run(agoraMs, s.familia);
-    const refreshToken = novoRefresh(ctx, s.familia, conta.id, aparelho.id);
+    const refreshToken = novoRefresh(ctx, s.familia, conta.id, aparelho.id, s.token_hash);
     db.prepare('UPDATE aparelhos SET ultimo_acesso = ? WHERE id = ?').run(ctx.agora().toISOString(), aparelho.id);
     marcarAcesso(ctx, conta);
     return montarSessao(ctx, { conta, aparelho, familia: s.familia, refreshToken });

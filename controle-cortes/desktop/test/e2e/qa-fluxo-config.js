@@ -151,7 +151,7 @@ async function abrirConta(w, senha = SENHA) {
     console.log('   backup baixado:', Object.keys(bk).join(','), '| cortes:', (bk.cortes || []).length);
     await w.click('button:has-text("Carregar backup")');
     await w.click('.modal button:has-text("Escolher arquivo")');
-    await w.waitForSelector('.toast:has-text("Backup restaurado")', { timeout: 8000 });
+    await w.waitForSelector('.toast:has-text("Backup carregado")', { timeout: 8000 });
     console.log('   carregar →', await toastTxt(w));
     // arquivo inválido
     fs.writeFileSync(destino + '.ruim.json', '{"nada":1}');

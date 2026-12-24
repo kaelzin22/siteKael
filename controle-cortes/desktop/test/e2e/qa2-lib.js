@@ -158,6 +158,8 @@ async function registrarUI(pc, nome, usuario, senha) {
 async function escolherPerfil(pc, nomePerfil) {
   const w = pc.w;
   await esperarFase(pc, 'perfis');
+  // A lista de perfis carrega depois da fase mudar: sem esperar, "existe" dava falso e o "+" tentava criar de novo.
+  await w.waitForSelector('.perfis-lista, form.primeiro-perfil');
   const existe = await w.$(`.perfil-circulo:has-text("${nomePerfil}")`);
   if (!existe) {
     if (await w.$('form.primeiro-perfil')) {

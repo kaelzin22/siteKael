@@ -167,19 +167,39 @@
     const t = h('div', { class: ['toast', 'toast-' + tipo] }, icone(ic, 18), h('span', { text: msg }));
     pilha.appendChild(t);
     requestAnimationFrame(() => t.classList.add('visivel'));
-    setTimeout(() => { t.classList.remove('visivel'); setTimeout(() => t.remove(), 300); }, tipo === 'erro' ? 5000 : 3200);
+    // Mensagem longa fica mais tempo na tela (dá tempo de ler).
+    const ms = Math.min(9000, Math.max(tipo === 'erro' ? 5000 : 3200, String(msg).length * 55));
+    setTimeout(() => { t.classList.remove('visivel'); setTimeout(() => t.remove(), 300); }, ms);
   }
 
   // ---------- Modais ----------
   const modaisAbertos = [];
+  const focaveis = (el) => [...el.querySelectorAll('button, input, textarea, select, a[href], [tabindex]')]
+    .filter((x) => x.tabIndex >= 0 && !x.disabled && x.getClientRects().length);
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && modaisAbertos.length) { const m = modaisAbertos[modaisAbertos.length - 1]; if (m.fecharComEsc) m.fechar(); }
+    if (!modaisAbertos.length) return;
+    const m = modaisAbertos[modaisAbertos.length - 1];
+    if (e.key === 'Escape') { if (m.fecharComEsc) m.fechar(); return; }
+    // Tab fica dentro do modal de cima (não chega aos botões e campos por trás dele).
+    if (e.key === 'Tab') {
+      const l = focaveis(m.el);
+      const i = l.indexOf(document.activeElement);
+      if (!l.length) { e.preventDefault(); m.el.focus(); }
+      else if (e.shiftKey && i <= 0) { e.preventDefault(); l[l.length - 1].focus(); }
+      else if (!e.shiftKey && (i < 0 || i === l.length - 1)) { e.preventDefault(); l[0].focus(); }
+    }
+  });
+  // Foco que vai parar atrás do modal (clique, timer de uma tela por trás) volta para o modal: Enter não age por trás.
+  document.addEventListener('focusin', (e) => {
+    const m = modaisAbertos[modaisAbertos.length - 1];
+    if (m && !m.fundo.contains(e.target)) m.el.focus();
   });
   // abrirModal({titulo, subtitulo, icone, corpo: Node, rodape: Node[], largura:'p'|'m'|'g', aoFechar})
   function abrirModal({ titulo, subtitulo, icone: ic, corpo, rodape, largura = 'm', aoFechar, fecharComEsc = true, classe }) {
     const fundo = h('div', { class: 'modal-fundo' });
     const btnX = h('button', { class: 'modal-x', type: 'button', title: 'Fechar', attrs: { 'aria-label': 'Fechar' } }, icone('x', 18));
-    const caixa = h('div', { class: ['modal', 'modal-' + largura, classe], attrs: { role: 'dialog', 'aria-modal': 'true' } },
+    const anterior = document.activeElement; // o foco volta para cá ao fechar
+    const caixa = h('div', { class: ['modal', 'modal-' + largura, classe], attrs: { role: 'dialog', 'aria-modal': 'true', tabindex: '-1' } },
       h('div', { class: 'modal-topo' },
         ic ? h('div', { class: 'modal-ic' }, icone(ic, 20)) : null,
         h('div', { class: 'modal-titulos' }, h('h2', { text: titulo }), subtitulo ? h('p', { text: subtitulo }) : null),
@@ -188,12 +208,20 @@
       rodape && rodape.length ? h('div', { class: 'modal-rodape' }, rodape) : null);
     fundo.appendChild(caixa);
     const m = {
-      el: caixa, fecharComEsc,
+      el: caixa, fundo, fecharComEsc,
       fechar() {
         const i = modaisAbertos.indexOf(m); if (i < 0) return;
         modaisAbertos.splice(i, 1);
         fundo.classList.remove('visivel'); setTimeout(() => fundo.remove(), 160);
+        // Devolve o foco a quem abriu (se ainda existe); senão, ao modal que ficou por baixo.
+        const baixo = modaisAbertos[modaisAbertos.length - 1];
+        if (fundo.contains(document.activeElement) || document.activeElement === document.body) {
+          if (anterior && anterior.isConnected && anterior !== document.body && (!baixo || baixo.fundo.contains(anterior))) anterior.focus();
+          else if (baixo) baixo.el.focus();
+          else if (fundo.contains(document.activeElement)) document.activeElement.blur();
+        }
         if (aoFechar) aoFechar();
+        if (!modaisAbertos.length) ouvintesFechou.forEach((fn) => { try { fn(); } catch (e) { console.error(e); } });
       },
     };
     btnX.addEventListener('click', () => m.fechar());
@@ -202,12 +230,21 @@
     fundo.addEventListener('click', (e) => { if (e.target === fundo && apertouFora && fecharComEsc) m.fechar(); });
     document.body.appendChild(fundo);
     modaisAbertos.push(m);
-    requestAnimationFrame(() => {
-      fundo.classList.add('visivel');
-      const foco = caixa.querySelector('[data-foco]') || caixa.querySelector('.modal-corpo input:not([type=checkbox]):not([readonly]), .modal-corpo textarea');
-      if (foco) foco.focus();
-    });
+    // Foco já na abertura (um Enter logo em seguida não pode agir na tela por trás).
+    const foco = caixa.querySelector('[data-foco]') || caixa.querySelector('.modal-corpo input:not([type=checkbox]):not([readonly]):not([tabindex="-1"]), .modal-corpo textarea');
+    // Sem campo: o foco fica no próprio modal (Enter não age em nada por trás; Tab vai para o 1º botão).
+    (foco || caixa).focus();
+    requestAnimationFrame(() => fundo.classList.add('visivel'));
     return m;
+  }
+  const ouvintesFechou = [];
+  const aoFecharModais = (fn) => ouvintesFechou.push(fn); // chamado quando o último modal aberto fecha
+  const temModalAberto = () => modaisAbertos.length > 0;
+  // Lista redesenhada (sincronização) com o foco numa linha: devolve o foco à mesma linha (data-chave) depois.
+  function guardarFocoLinha(container) {
+    const a = document.activeElement;
+    const chave = a && a !== container && container.contains(a) && a.dataset ? a.dataset.chave : null;
+    return () => { if (!chave) return; const el = [...container.querySelectorAll('[data-chave]')].find((x) => x.dataset.chave === chave); if (el) el.focus(); };
   }
   function fecharTodosModais() { [...modaisAbertos].reverse().forEach((m) => m.fechar()); }
 
@@ -285,8 +322,13 @@
   }
 
   async function copiarTexto(texto) {
-    try { await navigator.clipboard.writeText(texto); return true; }
-    catch {
+    // Num iframe de outra origem (demonstração) a área de transferência é bloqueada pela política da página:
+    // nem tenta (o navegador registraria um erro no console) e vai direto para o modo antigo.
+    const politica = document.permissionsPolicy || document.featurePolicy;
+    try {
+      if (!navigator.clipboard || (politica && politica.allowsFeature && !politica.allowsFeature('clipboard-write'))) throw new Error('sem clipboard');
+      await navigator.clipboard.writeText(texto); return true;
+    } catch {
       const t = h('textarea', { class: 'fora-da-tela' }); t.value = texto; document.body.appendChild(t); t.select();
       let ok = false; try { ok = document.execCommand('copy'); } catch {} t.remove(); return ok;
     }
@@ -295,7 +337,7 @@
   Object.assign(UI, {
     h, anexar, $, $$, limpar, esc, hoje, fmtData, fmtDataHora, fmtNum, fmtReal, lerValor, paraCentavos, valorParaCampo,
     diasEntre, diasEmEstoque, totalCorte, iniciais, somarMeses, tempoAtras, debounce, botao, ocupado, campo, campoSenha,
-    campoData, definirData, focar, caixaErro, mostrarErro, selo, seloCorte, avatar, estadoVazio, carregando, chave, toast, abrirModal, fecharTodosModais,
+    campoData, definirData, focar, caixaErro, mostrarErro, selo, seloCorte, avatar, estadoVazio, carregando, chave, toast, abrirModal, fecharTodosModais, aoFecharModais, temModalAberto, guardarFocoLinha,
     confirmar, pedirSenha, autocompletar, copiarTexto, norm,
   });
 })();

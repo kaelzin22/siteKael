@@ -46,7 +46,7 @@ const hojeBr = () => new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10
       await L.foto(w, `x${tag}-menu-perfil`);
       relatorio[`${tag} menu`] = await L.problemasLayout(w);
       await w.keyboard.press('Escape');
-      await w.click('.faixa button:has-text("Pagar agora")');
+      await w.click('.faixa'); // aviso pequeno (últimos 2 dias): clicar abre o pagamento
       await L.esperarFase(w, 'pagamento');
       await w.waitForSelector('.pag-status');
       await L.foto(w, `x${tag}-pagamento-antecipado`);

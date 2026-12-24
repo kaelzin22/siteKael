@@ -41,11 +41,13 @@ function criarSessao({ api, conta, deviceId, aoAtualizar, aoEncerrar = () => {},
         aoAtualizar(r);
         return r;
       } catch (e) {
-        // RESPOSTA_INVALIDA: um 401 que não veio da nuvem (proxy/portal de wi-fi respondendo HTML) não encerra nada.
+        // Só os códigos da própria nuvem encerram a sessão: um 401 que não veio dela (proxy/portal de wi-fi
+        // respondendo HTML ou um JSON qualquer sem esses códigos) não apaga nada.
+        const encerrada = e.status === 401 && (e.codigo === 'SESSAO_INVALIDA' || e.codigo === 'SESSAO_REVOGADA');
         // Refresh guardado já trocou (entrou de novo com a senha enquanto este pedido andava): a sessão
         // encerrada é a antiga — não apaga a nova nem fecha a conta.
-        if (e.status === 401 && e.codigo !== 'RESPOSTA_INVALIDA' && conta.lerRefresh() !== refresh) throw e;
-        if (e.status === 401 && e.codigo !== 'RESPOSTA_INVALIDA') {
+        if (encerrada && conta.lerRefresh() !== refresh) throw e;
+        if (encerrada) {
           // A nuvem encerrou a sessão (computador desconectado, senha trocada em outro computador...):
           // apaga também a licença local, senão o computador continuaria usando a conta (e abrindo sem
           // internet com a senha antiga) até o vencimento. Para voltar: entrar de novo, com internet.

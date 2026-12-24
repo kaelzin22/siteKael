@@ -71,6 +71,7 @@ function validarCampos(c) {
 const novoId = () => crypto.randomUUID();
 
 /** Cópia "pública" do corte para a tela, com o valor total calculado. */
-const paraTela = (c) => ({ ...c, valor_total_centavos: c.total_pecas * c.valor_peca_centavos });
+// `base` (versão da nuvem antes da alteração local, para a mescla) é interno: não vai para a tela nem para o backup.
+const paraTela = ({ base, ...c }) => ({ ...c, valor_total_centavos: c.total_pecas * c.valor_peca_centavos });
 
 module.exports = { REGEX_UUID, RETENCAO_MESES, normalizar, dataValida, hojeLocal, hojeBrasil, diasEntre, somarMeses, texto, validarCampos, novoId, paraTela };

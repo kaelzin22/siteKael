@@ -295,3 +295,36 @@ test('sair da conta libera a vaga de uso na hora', async (t) => {
   await C.nucleo.entrar({ usuario: 'contasair', senha: 'segredo1' });
   assert.equal((await C.nucleo.sync.agora()).erro, 'LIMITE_EM_USO');
 });
+
+test('dois computadores no mesmo corte: o que estava sem internet não desfaz a baixa do outro', async (t) => {
+  const nuvem = await subir();
+  t.after(() => nuvem.fechar());
+  const A = computador(nuvem, 'A'), B = computador(nuvem, 'B');
+  t.after(() => [A, B].forEach((x) => x.nucleo.encerrar()));
+  const p = await contaPronta(nuvem, A, 'contamescla');
+  await B.nucleo.entrar({ usuario: 'contamescla', senha: 'segredo1' });
+  await B.nucleo.perfis.escolher(p.id);
+  const c = await A.nucleo.cortes.criar(CORTE('REF-M'));
+  await A.nucleo.sync.agora(); await B.nucleo.sync.agora();
+  // A fica sem internet e corrige a referência (com a cópia antiga, sem a baixa)
+  A.rede.offline = true;
+  await esperar(5);
+  // B dá baixa e sincroniza
+  await B.nucleo.cortes.darBaixa(c.id, '2026-12-05');
+  assert.equal((await B.nucleo.sync.agora()).erro, null);
+  await esperar(5);
+  await A.nucleo.cortes.editar(c.id, { referencia: 'REF-M2' });
+  // A volta: as duas alterações ficam
+  A.rede.offline = false;
+  assert.equal((await A.nucleo.sync.agora()).erro, null);
+  const emA = (await A.nucleo.cortes.pesquisar({ referencia: 'REF-M' }))[0];
+  assert.equal(emA.referencia, 'REF-M2');
+  assert.equal(emA.data_saida, '2026-12-05', 'a baixa dada em B continua em A');
+  assert.equal(emA.base, undefined, 'campo interno não vai para a tela');
+  await B.nucleo.sync.agora();
+  const emB = (await B.nucleo.cortes.pesquisar({ referencia: 'REF-M' }))[0];
+  assert.equal(emB.referencia, 'REF-M2');
+  assert.equal(emB.data_saida, '2026-12-05');
+  assert.equal(A.nucleo._ativo().conta.dados.cortes[c.id].base, undefined, 'base some depois de confirmada');
+  assert.equal(A.nucleo._ativo().conta.dados.outbox.length, 0);
+});

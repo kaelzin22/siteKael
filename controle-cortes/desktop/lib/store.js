@@ -87,6 +87,9 @@ function dadosVazios(usuario) {
   };
 }
 
+// Campos mesclados pela nuvem quando dois computadores mexem no mesmo corte (ver nuvem/lib/sync.js).
+const CAMPOS_MESCLA = ['cliente', 'referencia', 'total_pecas', 'valor_peca_centavos', 'data_entrada', 'data_saida', 'saida_por', 'observacao', 'entrada_por'];
+
 class ContaLocal {
   constructor(arquivo, dados, cofre, relogio) {
     this.arquivo = arquivo;
@@ -129,6 +132,16 @@ class ContaLocal {
     return paraTela(c);
   }
   _vivos() { return Object.values(this.dados.cortes).filter((c) => !c.excluido); }
+  /**
+   * Antes da primeira alteração local de um corte que já está na nuvem, guarda a versão da nuvem (`base`).
+   * Ela sobe junto e a nuvem mescla campo a campo: o que só o outro computador mudou (ex.: a baixa) não
+   * é desfeito por quem estava com a cópia desatualizada (sem internet, por exemplo).
+   */
+  _guardarBase(c) {
+    if (c.rev == null || c.base) return;
+    c.base = {};
+    for (const k of CAMPOS_MESCLA) c.base[k] = c[k] ?? null;
+  }
 
   criar(campos, nomePerfil = '') {
     const v = validarCampos({ ...campos, data_saida: null });
@@ -140,6 +153,7 @@ class ContaLocal {
 
   editar(id, campos, nomePerfil = '') {
     const c = this._vivo(id);
+    this._guardarBase(c);
     const permitido = ['cliente', 'referencia', 'total_pecas', 'valor_peca_centavos', 'data_entrada', 'observacao'];
     const mesclado = { ...c };
     for (const k of permitido) if (campos && campos[k] !== undefined) mesclado[k] = campos[k];
@@ -153,6 +167,7 @@ class ContaLocal {
 
   darBaixa(id, dataSaida, nomePerfil = '') {
     const c = this._vivo(id);
+    this._guardarBase(c);
     if (c.data_saida) throw new ErroApp('Este corte já saiu (baixa em ' + c.data_saida.split('-').reverse().join('/') + ').', 'JA_SAIU');
     if (!dataValida(dataSaida)) throw new ErroApp('Data de saída inválida.', 'DADOS_INVALIDOS');
     if (dataSaida < c.data_entrada) throw new ErroApp('A data de saída não pode ser antes da entrada.', 'DADOS_INVALIDOS');
@@ -162,6 +177,7 @@ class ContaLocal {
 
   desfazerBaixa(id, nomePerfil = '') {
     const c = this._vivo(id);
+    this._guardarBase(c);
     Object.assign(c, { data_saida: null, saida_por: '', alterado_por: nomePerfil, alterado_em: proximoCarimbo(c.alterado_em, this.agora()) });
     return this._marcar(c);
   }
@@ -245,7 +261,7 @@ class ContaLocal {
   }
 
   /** Cortes guardados (sem lápides) — usado pelo backup. */
-  todosVivos() { return this._vivos().map((c) => ({ ...c })); }
+  todosVivos() { return this._vivos().map(({ base, ...c }) => ({ ...c })); }
 
   // ---- sincronização ----
   pendentes(max = 500) {
@@ -263,11 +279,12 @@ class ContaLocal {
       if (!enviado) continue;
       if (!atual || atual.alterado_em !== enviado.alterado_em) continue; // mudou de novo: continua pendente
       tirar.add(a.id);
-      if (a.ignorada) {
+      if (a.mesclada && a.atual) versoesDaNuvem.push(a.atual); // a nuvem juntou com o que outro computador mudou
+      else if (a.ignorada) {
         // A nuvem tinha versão mais nova (ou o corte foi excluído lá): fica valendo a da nuvem.
         if (a.atual) versoesDaNuvem.push(a.atual);
       } else if (atual.excluido) delete this.dados.cortes[a.id];
-      else atual.rev = a.rev;
+      else { atual.rev = a.rev; delete atual.base; }
     }
     for (const r of resposta.rejeitadas || []) {
       if (r && typeof r.id === 'string') tirar.add(r.id.toLowerCase());
@@ -278,13 +295,29 @@ class ContaLocal {
     return { rejeitadas: (resposta.rejeitadas || []).length };
   }
 
-  /** Aplica o que veio do GET /v1/sync. Alterações locais mais novas ainda não enviadas são preservadas. */
-  aplicarDoServidor(cortes, { reset = false } = {}) {
+  /**
+   * Aplica o que veio do GET /v1/sync. Alterações locais mais novas ainda não enviadas são preservadas.
+   * `reenviar` (só com reset): a nuvem voltou para um backup e perdeu o que este computador já tinha enviado —
+   * o que ela não tem (ou tem mais antigo) volta para a fila em vez de ser apagado.
+   */
+  aplicarDoServidor(cortes, { reset = false, reenviar = false } = {}) {
     const pend = new Set(this.dados.outbox);
+    const saiDaFila = new Set(); // tirados da fila de uma vez no fim (filtrar a cada corte travava contas grandes)
     let mudou = 0;
     if (reset) {
+      const daNuvem = new Map();
+      if (reenviar) for (const s of cortes) if (s && typeof s.id === 'string') daNuvem.set(s.id.toLowerCase(), s);
       // Conta os que somem (purgados na nuvem) para a tela e o backup automático se atualizarem.
-      for (const id of Object.keys(this.dados.cortes)) if (!pend.has(id)) { if (!this.dados.cortes[id].excluido) mudou++; delete this.dados.cortes[id]; }
+      for (const id of Object.keys(this.dados.cortes)) {
+        if (pend.has(id)) continue;
+        const local = this.dados.cortes[id];
+        if (reenviar && !local.excluido) {
+          const s = daNuvem.get(id);
+          if (!s || (!s.excluido && local.alterado_em > s.alterado_em)) { this.dados.outbox.push(id); pend.add(id); continue; }
+        }
+        if (!local.excluido) mudou++;
+        delete this.dados.cortes[id];
+      }
       this.dados.ultimo_rev = 0;
     }
     for (const s of cortes) {
@@ -293,7 +326,7 @@ class ContaLocal {
       const local = this.dados.cortes[id];
       // Pendente local preservado se for exclusão (sempre vence) ou alteração mais nova que a da nuvem.
       if (local && pend.has(id) && !s.excluido && (local.excluido || local.alterado_em > s.alterado_em)) continue;
-      if (pend.has(id)) { this.dados.outbox = this.dados.outbox.filter((x) => x !== id); pend.delete(id); }
+      if (pend.has(id)) { saiDaFila.add(id); pend.delete(id); }
       if (s.excluido) {
         if (local) { delete this.dados.cortes[id]; mudou++; }
         continue;
@@ -309,6 +342,7 @@ class ContaLocal {
       this.dados.cortes[id] = limpo;
       mudou++;
     }
+    if (saiDaFila.size) this.dados.outbox = this.dados.outbox.filter((x) => !saiDaFila.has(x));
     return mudou;
   }
 
@@ -334,12 +368,15 @@ class ContaLocal {
     let importados = 0, ignorados = 0;
     // Retenção: o que saiu há mais de 12 meses já foi apagado (aqui e na nuvem) e não volta por um backup antigo.
     const limite = somarMeses(hojeLocal(this.agora()), -RETENCAO_MESES);
+    const naFila = new Set(this.dados.outbox); // backup grande: includes() a cada corte travava o programa
     for (const b of cortes) {
       const atual = this.dados.cortes[b.id];
       if (atual && (atual.excluido || atual.alterado_em >= b.alterado_em)) { ignorados++; continue; }
       if (b.data_saida && b.data_saida < limite) { ignorados++; continue; }
-      this.dados.cortes[b.id] = { ...b, excluido: 0, rev: atual ? atual.rev : null };
-      if (!this.dados.outbox.includes(b.id)) this.dados.outbox.push(b.id);
+      if (atual) this._guardarBase(atual);
+      const { base: _b, ...semBase } = b;
+      this.dados.cortes[b.id] = { ...semBase, excluido: 0, rev: atual ? atual.rev : null, ...(atual && atual.base ? { base: atual.base } : {}) };
+      if (!naFila.has(b.id)) { naFila.add(b.id); this.dados.outbox.push(b.id); }
       importados++;
     }
     this.salvar();

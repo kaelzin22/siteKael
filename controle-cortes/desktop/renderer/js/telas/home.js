@@ -51,10 +51,12 @@
       h('div', { class: 'mov-cab' }, ['Movimento', 'Data', 'Cliente', 'Referência', 'Peças', 'Valor', ''].map((t) => h('span', { text: t }))),
       lista, rodapeMov);
 
+    const olaEl = h('h1', { text: `Olá, ${primeiroNome}` });
+    const quemEl = h('strong', { text: perfil.nome });
     limpar(alvo).append(
       h('div', { class: 'pagina-topo' },
-        h('div', null, h('h1', { text: `Olá, ${primeiroNome}` }), h('p', { class: 'sub data-hoje', text: dataLonga })),
-        h('span', { class: 'quem-lanca', title: 'Os lançamentos e baixas ficam registrados com o nome deste perfil.' }, icone('usuario', 15), h('span', { text: 'Lançando como ' }), h('strong', { text: perfil.nome }))),
+        h('div', null, olaEl, h('p', { class: 'sub data-hoje', text: dataLonga })),
+        h('span', { class: 'quem-lanca', title: 'Os lançamentos e baixas ficam registrados com o nome deste perfil.' }, icone('usuario', 15), h('span', { text: 'Lançando como ' }), quemEl)),
       painel, movCard);
 
     // ----- Comportamento -----
@@ -110,6 +112,7 @@
       let movs;
       try { movs = await cc().cortes.ultimosMovimentos({ limite }); }
       catch (err) { if (UI.app.tratarErro(err, true)) return; limpar(lista).appendChild(estadoVazio({ icone: 'alerta', titulo: 'Não foi possível carregar', texto: err.message })); return; }
+      const devolverFoco = UI.guardarFocoLinha(lista);
       limpar(lista);
       if (!movs.length) {
         lista.appendChild(estadoVazio({ icone: 'vazio', titulo: 'Nenhum lançamento ainda', texto: 'Registre o primeiro corte no painel acima. As entradas e saídas aparecem aqui.' }));
@@ -117,7 +120,7 @@
       }
       movs.forEach((m) => {
         const c = m.corte; const ent = m.tipo === 'entrada';
-        const linha = h('button', { class: ['mov-linha', destacarId && c.id === destacarId && ent && 'novo'], type: 'button', title: 'Abrir corte' },
+        const linha = h('button', { class: ['mov-linha', destacarId && c.id === destacarId && ent && 'novo'], type: 'button', title: 'Abrir corte', data: { chave: m.tipo + ':' + c.id } },
           h('span', { class: 'mov-tipo' }, h('span', { class: ['mov-chip', ent ? 'entrada' : 'saida'] }, icone(ent ? 'entrada' : 'saida', 15)), h('span', { text: ent ? 'Entrada' : 'Saída' })),
           h('span', { class: 'mov-data', text: fmtData(m.data) }),
           h('span', { class: 'mov-cliente', text: c.cliente }),
@@ -128,6 +131,7 @@
         linha.addEventListener('click', () => UI.corte.abrir(c, () => carregarMovs()));
         lista.appendChild(linha);
       });
+      devolverFoco();
       bMais.hidden = movs.length < limite;
       bMenos.hidden = limite <= PASSO;
       rodapeMov.hidden = bMais.hidden && bMenos.hidden;
@@ -135,7 +139,9 @@
     carregarMovs();
     setTimeout(() => form.cliente.focus(), 50);
 
-    return { atualizar: () => carregarMovs() };
+    // Perfil renomeado (aqui ou em outro computador): o formulário em andamento não é apagado.
+    function perfilMudou(nome) { olaEl.textContent = `Olá, ${String(nome || '').split(' ')[0]}`; quemEl.textContent = nome; }
+    return { atualizar: () => carregarMovs(), perfilMudou };
   }
 
   UI.telas.home = { render };

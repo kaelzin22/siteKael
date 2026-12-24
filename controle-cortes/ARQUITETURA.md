@@ -101,12 +101,24 @@ Dados locais: `userData/contas/<usuario>/dados.json`; backup em `Documentos/Cont
     na próxima sincronização com vaga. Continua travado se abrir sem internet depois de um "sem vaga".
   - Limite conhecido: um computador que nunca conecta (sempre sem internet) não é contado — mas também não sincroniza.
   - Mexer em perfis (`POST/PUT/DELETE /v1/perfis`) e no nome da conta (`PUT /v1/conta`) também exige a vaga (409 para o 4º).
+- **Mescla campo a campo (dez/2026)**: na primeira alteração local de um corte que já está na nuvem o app guarda
+  `base` (a versão da nuvem: cliente, referencia, total_pecas, valor_peca_centavos, data_entrada, data_saida+saida_por,
+  observacao, entrada_por) e envia junto no `POST /v1/sync`. A nuvem faz mescla de 3 vias: o que só um lado mudou fica;
+  o que os dois mudaram, vence o `alterado_em` mais novo; combinação impossível (saída antes da entrada) = versão mais
+  nova inteira; exclusão sempre vence. Resposta `{id, rev, mesclada: true, atual}` (o app aplica `atual`). Sem `base`
+  (ou inválida) vale a regra antiga (última escrita vence). Motivo: computador sem internet editando com cópia antiga
+  desfazia a baixa dada em outro computador.
 - **Ajustes de contrato da rodada de QA (dez/2026)**:
   - `POST /v1/conta/senha`: 10 senhas atuais erradas por sessão em 15 min → 429 `MUITAS_TENTATIVAS`. Trocar a senha também libera as vagas de uso dos computadores derrubados.
-  - `GET /v1/sync?desde=N` com N maior que o `rev_atual` da conta (banco restaurado de backup) → `reset: true`.
+  - `GET /v1/sync?desde=N` com N maior que o `rev_atual` da conta (banco restaurado de backup) → `reset: true` e
+    `reenviar: true`: o app põe de volta na fila (em vez de apagar) o que a nuvem não tem ou tem mais antigo. Reset por
+    retenção (`0 < desde < rev_minimo`) continua sem `reenviar`. `desde=0` nunca é reset (vem paginado).
   - Admin "Definir vencimento" aceita no máximo 2999-12-31.
   - Pedidos com corpo conferem sessão/assinatura/vaga DEPOIS de ler o corpo (computador removido no meio do envio não grava).
-  - Refresh token antigo reusado depois de 30 s só revoga a família se o token sucessor JÁ foi usado (resposta perdida numa rede instável não desloga o computador).
+  - Refresh token antigo reusado depois de 30 s só é aceito se o token atual da família foi criado apresentando
+    ESTE token (resposta perdida, quantas vezes for) ou é um "irmão" criado na janela de 30 s (o mesmo token
+    apresentado duas vezes juntas); qualquer outro reuso revoga a família (`SESSAO_REVOGADA`) — inclusive dono e
+    ladrão alternando renovações. O app só encerra a sessão com 401 `SESSAO_INVALIDA`/`SESSAO_REVOGADA`.
 - **Aviso de vencimento**: só nos **últimos 2 dias** ("2 dias para vencer", "1 dia para vencer", "Vence hoje"), pequeno,
   vermelho claro, no canto inferior direito; clicar abre o pagamento (pagar antes soma +1 mês ao período já pago).
 - Nome do programa: **BN ESTOQUE**. Dentro do app aparece **bem pequeno e discreto** no topo (à direita); maior nas

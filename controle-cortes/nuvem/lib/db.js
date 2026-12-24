@@ -62,7 +62,8 @@ const ESQUEMA = `
       criado_em TEXT NOT NULL,
       expira_em INTEGER NOT NULL,
       substituido_em INTEGER,            -- ms Unix; NULL = token ainda é o atual da família
-      revogado INTEGER NOT NULL DEFAULT 0
+      revogado INTEGER NOT NULL DEFAULT 0,
+      pai TEXT                           -- token_hash do refresh apresentado para criar este (NULL = login)
     );
     CREATE INDEX IF NOT EXISTS idx_sessoes_familia ON sessoes(familia);
     CREATE INDEX IF NOT EXISTS idx_sessoes_conta ON sessoes(conta_id);
@@ -156,6 +157,8 @@ function abrirBanco(dataDir) {
 function migrar(db) {
   const colunas = db.prepare("SELECT name FROM pragma_table_info('aparelhos')").all().map((c) => c.name);
   if (!colunas.includes('em_uso_ate')) db.exec('ALTER TABLE aparelhos ADD COLUMN em_uso_ate INTEGER');
+  const colSessoes = db.prepare("SELECT name FROM pragma_table_info('sessoes')").all().map((c) => c.name);
+  if (!colSessoes.includes('pai')) db.exec('ALTER TABLE sessoes ADD COLUMN pai TEXT');
 }
 
 /** Executa fn dentro de uma transação (BEGIN IMMEDIATE), com rollback em caso de erro. */

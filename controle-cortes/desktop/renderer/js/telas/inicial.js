@@ -24,7 +24,7 @@
   function avisoLimiteComputadores() {
     const passo = (n, t) => h('li', { class: 'limite-passo' }, h('span', { class: 'limite-num', text: String(n) }), h('span', { text: t }));
     let m;
-    const bOk = botao({ texto: 'Entendi', classe: 'btn-pri', aoClicar: () => m.fechar() });
+    const bOk = botao({ texto: 'Entendi', classe: 'btn-pri', aoClicar: () => m.fechar(), attrs: { 'data-foco': '' } });
     m = abrirModal({
       titulo: 'Limite de 5 computadores', icone: 'notebook', largura: 'p',
       subtitulo: 'Esta conta já está em 5 computadores.',

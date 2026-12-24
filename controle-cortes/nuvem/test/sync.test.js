@@ -152,7 +152,7 @@ test('sincronização de cortes', async (t) => {
     n.nuvem.rodarRetencao();
     let r = await n.chamar('GET', '/v1/sync?desde=0', { token: tk });
     assert.deepEqual(r.dados.cortes.map((k) => k.id).sort(), [estoque.id, recente.id].sort());
-    assert.equal(r.dados.reset, true); // desde=0 < rev_minimo=3
+    assert.equal(r.dados.reset, false); // desde=0 já é "baixar tudo" (paginado), mesmo com rev_minimo=3
     r = await n.chamar('GET', '/v1/sync?desde=2', { token: tk });
     assert.equal(r.dados.reset, true);
     r = await n.chamar('GET', '/v1/sync?desde=3', { token: tk });

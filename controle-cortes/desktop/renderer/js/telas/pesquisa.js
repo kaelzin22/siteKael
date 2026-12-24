@@ -9,7 +9,8 @@
 
   function render(alvo, ctx) {
     // A busca digitada é de uma conta: ao abrir outra conta, começa limpa.
-    const contaId = ctx && ctx.login && ctx.login.conta ? ctx.login.conta.id : null;
+    // A conta do app não traz id (EstadoLogin): o usuário (único) identifica a conta.
+    const contaId = ctx && ctx.login && ctx.login.conta ? ctx.login.conta.id || ctx.login.conta.usuario : null;
     if (memoria.conta !== contaId) Object.assign(memoria, { conta: contaId, cliente: '', referencia: '', status: 'todos' });
     const cCli = campo({ rotulo: 'Cliente', nome: 'cliente', valor: memoria.cliente, placeholder: 'Buscar por cliente', icone: 'lupa' });
     const cRef = campo({ rotulo: 'Referência', nome: 'referencia', valor: memoria.referencia, placeholder: 'Buscar por referência', icone: 'etiqueta' });
@@ -54,6 +55,7 @@
       info.textContent = !l.length ? ''
         : l.length >= LIMITE ? `Mostrando os ${fmtNum(LIMITE)} mais recentes · digite o cliente ou a referência para achar os outros`
           : `${fmtNum(l.length)} resultado(s) · ${fmtNum(est)} em estoque · ${fmtNum(l.length - est)} já saíram`;
+      const devolverFoco = UI.guardarFocoLinha(corpo);
       limpar(corpo);
       if (!l.length) {
         const filtrando = inCli.value.trim() || inRef.value.trim();
@@ -61,7 +63,7 @@
         return;
       }
       l.forEach((c) => {
-        const linha = h('button', { class: ['tabela-linha', c.data_saida && 'linha-saiu'], type: 'button', title: 'Abrir corte' },
+        const linha = h('button', { class: ['tabela-linha', c.data_saida && 'linha-saiu'], type: 'button', title: 'Abrir corte', data: { chave: c.id } },
           h('span', null, seloCorte(c)),
           h('span', { class: 'forte', text: c.cliente }),
           h('span', { text: c.referencia }),
@@ -73,6 +75,7 @@
         linha.addEventListener('click', () => UI.corte.abrir(c, buscar));
         corpo.appendChild(linha);
       });
+      devolverFoco();
     }
     const buscarDepois = debounce(buscar, 250);
     inCli.addEventListener('input', buscarDepois);

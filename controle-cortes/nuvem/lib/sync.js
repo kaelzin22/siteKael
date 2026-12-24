@@ -29,6 +29,64 @@ const inteiro = (v, campo, min, max) => {
 };
 
 /** Normaliza e valida um corte vindo do app (cliente não confiável). */
+/**
+ * Versão da nuvem que o computador tinha antes de alterar o corte (opcional). Inválida = ignorada
+ * (cai na regra antiga: última escrita vence).
+ */
+function lerBase(b) {
+  if (!b || typeof b !== 'object' || Array.isArray(b)) return null;
+  try {
+    const saida = b.data_saida == null || b.data_saida === '' ? null : b.data_saida;
+    if (!dataValida(b.data_entrada) || (saida !== null && !dataValida(saida))) return null;
+    return {
+      cliente: textoCorte(b.cliente, 'o cliente', 120, true),
+      referencia: textoCorte(b.referencia, 'a referência', 60, true),
+      total_pecas: inteiro(b.total_pecas, 'total de peças', 1, 10_000_000),
+      valor_peca_centavos: inteiro(b.valor_peca_centavos ?? 0, 'valor por peça', 0, 100_000_000),
+      data_entrada: b.data_entrada,
+      data_saida: saida,
+      saida_por: saida ? textoCorte(b.saida_por, 'saída por', NOME_PERFIL_MAX, false) : '',
+      observacao: textoCorte(b.observacao, 'a observação', 500, false),
+      entrada_por: textoCorte(b.entrada_por, 'entrada por', NOME_PERFIL_MAX, false),
+    };
+  } catch (e) {
+    if (e instanceof ErroHttp) return null;
+    throw e;
+  }
+}
+
+// Grupos mesclados juntos (data de saída e quem deu baixa andam juntos).
+const GRUPOS_MESCLA = [['cliente'], ['referencia'], ['total_pecas'], ['valor_peca_centavos'], ['data_entrada'],
+  ['data_saida', 'saida_por'], ['observacao'], ['entrada_por']];
+const igual = (a, b, g) => g.every((k) => (a[k] ?? null) === (b[k] ?? null));
+
+/**
+ * Mescla campo a campo (3 vias) a alteração do computador (`c`, com a `base` que ele tinha) com a versão
+ * atual da nuvem: o que só um lado mudou fica; o que os dois mudaram, vence o mais novo. Assim quem estava
+ * com a cópia desatualizada (sem internet) não desfaz a baixa dada em outro computador — e a alteração dele
+ * não se perde só porque a baixa foi depois. Retorna null se nada muda na nuvem.
+ */
+function mesclar(atual, c) {
+  const clienteMaisNovo = c.alterado_em > atual.alterado_em;
+  const m = {};
+  for (const g of GRUPOS_MESCLA) {
+    const mudouCliente = !igual(c, c.base, g);
+    const mudouNuvem = !igual(atual, c.base, g);
+    const fonte = mudouCliente && (!mudouNuvem || clienteMaisNovo) ? c : atual;
+    for (const k of g) m[k] = fonte[k] ?? (k === 'data_saida' ? null : '');
+  }
+  if (!m.data_saida) m.saida_por = '';
+  // Combinação impossível (ex.: entrada mudada para depois da baixa feita no outro): vale a versão mais nova inteira.
+  if (m.data_saida && m.data_saida < m.data_entrada) return clienteMaisNovo ? { ...c } : null;
+  if (GRUPOS_MESCLA.every((g) => igual(m, atual, g))) return null;
+  return {
+    ...m,
+    alterado_por: clienteMaisNovo ? c.alterado_por : atual.alterado_por,
+    // Sempre depois da versão atual, para os outros computadores aceitarem a mescla.
+    alterado_em: clienteMaisNovo ? c.alterado_em : new Date(Date.parse(atual.alterado_em) + 1).toISOString(),
+  };
+}
+
 function validarCorte(c, agora) {
   if (!c || typeof c !== 'object' || Array.isArray(c)) throw new ErroHttp(400, 'Corte inválido.', 'DADOS_INVALIDOS');
   if (typeof c.id !== 'string' || !REGEX_UUID.test(c.id)) throw new ErroHttp(400, 'Identificador do corte inválido.', 'DADOS_INVALIDOS');
@@ -49,6 +107,7 @@ function validarCorte(c, agora) {
   if (dataSaida !== null && dataSaida < dataEntrada) throw new ErroHttp(400, 'A data de saída não pode ser antes da entrada.', 'DADOS_INVALIDOS');
   return {
     ...base,
+    base: lerBase(c.base),
     cliente: textoCorte(c.cliente, 'o cliente', 120, true),
     referencia: textoCorte(c.referencia, 'a referência', 60, true),
     total_pecas: inteiro(c.total_pecas, 'total de peças', 1, 10_000_000),
@@ -71,7 +130,10 @@ function baixar(ctx, euAuth, query) {
   // Se o app ficou tanto tempo sem sincronizar que perdeu lápides já apagadas, manda refazer tudo.
   // O mesmo se o app está À FRENTE da nuvem (ex.: banco restaurado de um backup): sem reset, ele ficaria
   // preso no rev antigo e nunca receberia as alterações gravadas com revs abaixo dele.
-  const reset = desde < conta.rev_minimo || desde > conta.rev_atual;
+  const aFrente = desde > conta.rev_atual;
+  // desde=0 (computador novo / cópia local nova) já baixa tudo o que existe: não precisa de reset — e assim
+  // vem paginado. Com reset viria numa resposta só (MBs em conta grande) e estourava o tempo do app em rede lenta.
+  const reset = (desde > 0 && desde < conta.rev_minimo) || aFrente;
   const aPartir = reset ? 0 : desde;
   // Reset vem completo numa resposta só (paginar aqui faria o próximo pedido cair em reset de novo).
   const limite = reset ? -1 : PAGINA_SYNC + 1;
@@ -81,7 +143,9 @@ function baixar(ctx, euAuth, query) {
   if (mais) cortes.length = PAGINA_SYNC;
   // Se há mais páginas, rev_atual = último rev entregue; o app pede de novo a partir dele.
   const revAtual = mais ? cortes[cortes.length - 1].rev : Math.max(conta.rev_atual, aPartir);
-  return { cortes, rev_atual: revAtual, reset, mais };
+  // reenviar: a nuvem perdeu alterações que o app já tinha confirmado (voltou para um backup). O app sobe de novo
+  // o que a nuvem não tem (ou tem mais antigo) em vez de apagar — num reset por retenção o que sumiu deve sumir.
+  return { cortes, rev_atual: revAtual, reset, mais, ...(aFrente ? { reenviar: true } : {}) };
 }
 
 function enviar(ctx, euAuth, corpo) {
@@ -126,6 +190,15 @@ function enviar(ctx, euAuth, corpo) {
 
     for (const c of validas) {
       const atual = buscar.get(contaId, c.id);
+      if (atual && !atual.excluido && !c.excluido && c.base) {
+        const m = mesclar(atual, c);
+        if (!m) { aplicadas.push({ id: c.id, rev: atual.rev, ignorada: true, atual }); continue; }
+        const rev = proximoRev.get(contaId).rev_atual;
+        gravarCompleto.run(contaId, c.id, m.cliente, m.referencia, m.total_pecas, m.valor_peca_centavos, m.data_entrada,
+          m.data_saida, m.observacao, m.entrada_por, m.saida_por, m.alterado_por, atual.criado_em, m.alterado_em, rev);
+        aplicadas.push({ id: c.id, rev, mesclada: true, atual: buscar.get(contaId, c.id) });
+        continue;
+      }
       if (atual) {
         // Exclusão sempre vence e é definitiva; entre edições vence a mais nova ("última escrita vence").
         const perde = atual.excluido ? true : (!c.excluido && c.alterado_em <= atual.alterado_em);

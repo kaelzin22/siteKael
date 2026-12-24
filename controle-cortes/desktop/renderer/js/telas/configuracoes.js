@@ -192,7 +192,11 @@
       try {
         const r = await cc().backup.carregar();
         if (r && !r.cancelado) {
-          toast(r.importados != null ? `Backup restaurado: ${r.importados} corte(s) importado(s)${r.ignorados ? `, ${r.ignorados} já estavam iguais` : ''}.` : 'Backup restaurado.');
+          // "ignorados" inclui os que já estão iguais ou mais novos aqui, os excluídos e as baixas de mais de 12 meses.
+          const partes = r.importados == null ? [] : [r.importados ? `${r.importados} corte(s) restaurado(s)` : 'nenhum corte precisou ser restaurado'];
+          if (r.ignorados) partes.push(`${r.ignorados} ignorado(s) (já atualizados aqui, excluídos ou com saída há mais de 12 meses)`);
+          if (r.invalidos) partes.push(`${r.invalidos} com dados inválidos não puderam ser lidos`);
+          toast(partes.length ? `Backup carregado: ${partes.join('; ')}.` : 'Backup carregado.', r.invalidos ? 'info' : 'ok');
           atualizarInfo();
         }
       } catch (err) { if (!UI.app.tratarErro(err, true)) toast(err.message, 'erro'); }
@@ -211,8 +215,9 @@
       try { l = await cc().aparelhos.listar(); }
       catch (err) { limpar(lista).appendChild(estadoVazio({ icone: 'alerta', titulo: 'Não foi possível carregar', texto: err.message })); return; }
       const usando = l.filter((a) => a.em_uso).length;
-      cont.textContent = `${l.length} de 5 computadores · ${usando} de 3 usando agora`;
-      cont.classList.toggle('cheio', l.length >= 5);
+      const admin = !!(UI.app.estado.login && UI.app.estado.login.conta && UI.app.estado.login.conta.super_admin);
+      cont.textContent = admin ? `${l.length} computador${l.length === 1 ? '' : 'es'} · sem limite (administrador)` : `${l.length} de 5 computadores · ${usando} de 3 usando agora`;
+      cont.classList.toggle('cheio', !admin && l.length >= 5);
       limpar(lista);
       if (!l.length) { lista.appendChild(estadoVazio({ icone: 'notebook', titulo: 'Nenhum computador' })); return; }
       l.forEach((a) => {

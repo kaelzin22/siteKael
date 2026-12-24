@@ -497,7 +497,7 @@
     }
     return {
       conta_id: x.id, nome: x.nome, usuario: x.usuario, perfis: x.perfis.map((p) => p.nome), status: statusEfetivo(x), pago_ate: x.pago_ate,
-      dias_restantes: diasRestantes(x), licenca_ativa: ativa(x), aparelhos: x.aparelhos.length, cortes: x.cortes.filter((c) => !c.excluido).length,
+      dias_restantes: diasRestantes(x), licenca_ativa: ativa(x), aparelhos: x.aparelhos.length, aparelhos_em_uso: x.aparelhos.filter((a) => a.em_uso).length, cortes: x.cortes.filter((c) => !c.excluido).length,
       ultimo_pagamento: x.historico[0] ? x.historico[0].pago_em : null, criado_em: x.criado_em, ultimo_acesso: x.ultimo_acesso, observacao: x.observacao,
     };
   }

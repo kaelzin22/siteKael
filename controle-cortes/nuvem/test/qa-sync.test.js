@@ -24,7 +24,7 @@ test('QA sync na nuvem', async (t) => {
     try { n.nuvem.rodarRetencao(); } finally { n.relogio.deslocamentoMs = 0; }
     const r = await n.chamar('GET', '/v1/sync?desde=0', { token: tk });
     assert.deepEqual(r.dados.cortes.map((c) => c.id).sort(), [noLimite.id, estoque.id].sort());
-    assert.equal(r.dados.reset, true);
+    assert.equal(r.dados.reset, false); // desde=0 já baixa tudo (paginado)
     assert.equal(contar(s.conta.id), 2);
   });
 

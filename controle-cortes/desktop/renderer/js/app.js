@@ -25,13 +25,14 @@
     if (estado.telaCheia && estado.telaCheia.desmontar) { try { estado.telaCheia.desmontar(); } catch (e) { console.error(e); } }
     estado.telaCheia = controle || null;
     estado.fase = fase;
+    estado.atualizarAoFecharModal = false; // a tela anterior sai: nada a redesenhar nela
     fecharMenu();
     fecharTodosModais();
   }
 
   // ---------- Fluxo ----------
   function mostrarInicial() {
-    estado.login = null; estado.tela = null; estado.aba = 'home';
+    estado.login = null; estado.tela = null; estado.aba = 'home'; estado.sync = null; // a próxima conta começa sem o estado de sincronização desta
     trocarFase('inicial');
     document.body.className = 'fora';
     UI.telas.inicial.mostrar(raiz);
@@ -156,13 +157,19 @@
         toast(`O perfil "${atual.nome}" foi excluído em outro computador. Escolha um perfil.`, 'info');
         mostrarEscolherPerfil(); return;
       }
-      if (s.perfilAtual && atual && s.perfilAtual.id === atual.id && s.perfilAtual.nome !== atual.nome) { atual.nome = s.perfilAtual.nome; atualizarBarra(); }
+      if (s.perfilAtual && atual && s.perfilAtual.id === atual.id && s.perfilAtual.nome !== atual.nome) {
+        atual.nome = s.perfilAtual.nome; atualizarBarra();
+        if (estado.tela && estado.tela.perfilMudou) estado.tela.perfilMudou(atual.nome);
+      }
     }
     // Pagou (ou o admin mudou o vencimento / renomearam a conta) em outro lugar: faixa e barra se atualizam.
     const ca = estado.login.conta;
     if (s.conta && ca && ['nome', 'status', 'pago_ate', 'dias_restantes'].some((k) => s.conta[k] !== ca[k])) { Object.assign(ca, s.conta); atualizarBarra(); desenharFaixa(); }
     desenharSync();
-    if ((s.recebidos > 0 || s.recebidas > 0) && estado.tela && estado.tela.atualizar && !document.querySelector('.modal-fundo')) estado.tela.atualizar();
+    // Com um modal aberto (ex.: detalhe de um corte) a lista não é redesenhada agora: fica para quando ele fechar.
+    if ((s.recebidos > 0 || s.recebidas > 0) && estado.tela && estado.tela.atualizar) {
+      if (UI.temModalAberto()) estado.atualizarAoFecharModal = true; else estado.tela.atualizar();
+    }
     if (antes && typeof antes.online === 'boolean' && typeof s.online === 'boolean' && antes.online !== s.online) {
       toast(s.online ? 'Conexão restabelecida. Sincronizando...' : 'Sem internet. Você pode continuar usando; as alterações sobem depois.', s.online ? 'ok' : 'info');
     }
@@ -278,6 +285,7 @@
     if (estado.fase !== 'app') return;
     if (aba === 'clientes' && !ehAdmin()) aba = 'home';
     estado.aba = aba;
+    estado.atualizarAoFecharModal = false; // a tela nova já carrega tudo
     fecharMenu();
     [...els.abas, els.config].forEach((b) => { const sim = b.dataset.aba === aba; b.classList.toggle('ativa', sim); if (sim) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
     const ctx = { login: estado.login, irPara };
@@ -286,6 +294,12 @@
     estado.tela = r || null;
     els.conteudo.parentNode.scrollTop = 0;
   }
+
+  UI.aoFecharModais(() => {
+    if (!estado.atualizarAoFecharModal) return;
+    estado.atualizarAoFecharModal = false;
+    if (estado.fase === 'app' && estado.tela && estado.tela.atualizar) estado.tela.atualizar();
+  });
 
   // Atalhos de teclado: Ctrl+1..4 trocam de aba.
   document.addEventListener('keydown', (e) => {

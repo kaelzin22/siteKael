@@ -259,6 +259,7 @@ select { appearance: none; padding-right: 38px; cursor: pointer; background-imag
 .modal-fundo.visivel { opacity: 1; }
 .modal { background: #fff; border-radius: 18px; box-shadow: var(--sombra-forte); width: 100%; max-height: calc(100vh - 60px); display: flex; flex-direction: column; transform: translateY(8px) scale(.985); transition: transform .16s; }
 .modal-fundo.visivel .modal { transform: none; }
+.modal:focus { outline: none; }
 .modal-p { max-width: 440px; }
 .modal-m { max-width: 620px; }
 .modal-g { max-width: 780px; }

@@ -9,7 +9,8 @@
 
   function render(alvo, ctx) {
     // Filtro de cliente é de uma conta: ao abrir outra conta, começa sem filtro.
-    const contaId = ctx && ctx.login && ctx.login.conta ? ctx.login.conta.id : null;
+    // A conta do app não traz id (EstadoLogin): o usuário (único) identifica a conta.
+    const contaId = ctx && ctx.login && ctx.login.conta ? ctx.login.conta.id || ctx.login.conta.usuario : null;
     if (memoria.conta !== contaId) { memoria.conta = contaId; memoria.cliente = null; }
     const cards = h('div', { class: 'stats' }, [0, 1, 2].map(() => h('div', { class: 'stat carregando-stat' })));
     const porCliCorpo = h('div', { class: 'porcli-corpo', hidden: !memoria.aberto });
@@ -115,12 +116,13 @@
       // 'mais': entrada mais antiga primeiro; 'menos': entrada mais recente primeiro.
       const recentePrimeiro = (a, b) => (b.data_entrada || '').localeCompare(a.data_entrada || '') || String(b.criado_em || '').localeCompare(String(a.criado_em || ''));
       l = l.slice().sort(memoria.ordemDias === 'mais' ? (a, b) => recentePrimeiro(b, a) : recentePrimeiro);
+      const devolverFoco = UI.guardarFocoLinha(corpo);
       limpar(corpo);
       subLista.textContent = l.length ? `${fmtNum(l.length)} corte(s) · ${ordemTxt()}.` : `${ordemTxt()[0].toUpperCase()}${ordemTxt().slice(1)}.`;
       if (!l.length) { corpo.appendChild(estadoVazio({ icone: 'caixa', titulo: 'Estoque vazio', texto: 'Nenhum corte em estoque no momento. Registre entradas na Home.' })); return; }
       l.forEach((c) => {
         const dias = diasEmEstoque(c);
-        const linha = h('button', { class: 'tabela-linha', type: 'button', title: 'Abrir corte' },
+        const linha = h('button', { class: 'tabela-linha', type: 'button', title: 'Abrir corte', data: { chave: c.id } },
           h('span', { class: 'forte', text: c.cliente }),
           h('span', { text: c.referencia }),
           h('span', { text: fmtData(c.data_entrada) }),
@@ -132,6 +134,7 @@
         linha.addEventListener('click', () => UI.corte.abrir(c, atualizar));
         corpo.appendChild(linha);
       });
+      devolverFoco();
     }
 
     async function atualizar() {

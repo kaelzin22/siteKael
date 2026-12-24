@@ -20,6 +20,8 @@
   const perfisDe = (x) => (Array.isArray(x.perfis) ? x.perfis.map((p) => (typeof p === 'string' ? p : p.nome)).filter(Boolean) : []);
   const numAparelhos = (x) => (Array.isArray(x.aparelhos) ? x.aparelhos.length : Number(x.aparelhos || 0));
   const numCortes = (x) => Number(x.cortes ?? x.num_cortes ?? 0);
+  // "2 de 5 PCs · 1 usando" (até 5 computadores com a conta, 3 usando ao mesmo tempo).
+  const textoPcs = (x) => `${numAparelhos(x)} de 5 PCs` + (typeof x.aparelhos_em_uso === 'number' ? ` · ${x.aparelhos_em_uso} usando` : '');
   const FORMAS = { PIX: 'Pix', BOLETO: 'Boleto' };
   function textoDias(x) {
     // dias_restantes do back-end nunca é negativo; com pago_ate calculamos aqui para mostrar "venceu há N dias".
@@ -89,14 +91,15 @@
               h('strong', { text: x.nome || '—' }),
               h('span', { text: '@' + (x.usuario || '—') }),
               h('span', { class: 'conta-perfis', title: perfis.join(', ') }, icone('pessoas', 13), h('span', { text: perfis.length ? `${perfis.join(', ')} (${perfis.length} de 3)` : 'Nenhum perfil ainda' })),
-              h('span', { class: 'conta-uso', text: `${fmtNum(numCortes(x))} cortes · ${numAparelhos(x)} de 5 PCs · acesso ${tempoAtras(x.ultimo_acesso)}` }),
+              h('span', { class: 'conta-uso', text: `${fmtNum(numCortes(x))} cortes · ${textoPcs(x)} · acesso ${tempoAtras(x.ultimo_acesso)}` }),
               x.observacao ? h('span', { class: 'conta-obs', title: x.observacao }, icone('documento', 13), h('span', { text: x.observacao })) : null)),
           h('span', null, selo(NOMES[sit], TIPOS[sit])),
           h('span', { class: 'cel-2l' }, h('strong', { class: sit === 'vencida' ? 'txt-perigo' : '', text: x.pago_ate ? fmtData(x.pago_ate) : '—' }), dias ? h('span', { class: sit === 'vencida' ? 'txt-perigo' : '', text: dias }) : null),
           h('span', { class: 'cel-2l' }, h('strong', { text: up.data }), up.det ? h('span', { text: up.det }) : null),
           h('span', { class: 'cel-2l', title: 'Último acesso: ' + fmtDataHora(x.ultimo_acesso) },
             h('strong', { text: `${fmtNum(numCortes(x))} cortes` }),
-            h('span', { text: `${numAparelhos(x)} de 5 PCs · acesso ${tempoAtras(x.ultimo_acesso)}` })),
+            h('span', { text: textoPcs(x) }),
+            h('span', { text: 'acesso ' + tempoAtras(x.ultimo_acesso) })),
           h('span', { class: 'acoes-cel' }, bMes, bBloq, bMais)));
         bMes.addEventListener('click', () => {
           const base = x.pago_ate && x.pago_ate > hoje() ? x.pago_ate : hoje();
@@ -165,12 +168,15 @@
       });
     }
     function definirVencimento(x) {
-      const cData = campoData({ rotulo: 'Pago até', nome: 'pago_ate', valor: x.pago_ate || '' });
+      const MAXIMO = '2999-12-31'; // a nuvem não aceita depois disso
+      const cData = campoData({ rotulo: 'Pago até', nome: 'pago_ate', valor: x.pago_ate || '', max: MAXIMO });
       acao(x, {
         acao: 'definir_vencimento', titulo: 'Definir vencimento', icone: 'calendario', textoOk: 'Salvar vencimento',
         mensagem: 'A conta fica liberada até a data escolhida (inclusive). Use só para corrigir casos especiais.',
         extras: cData,
-        ler: (f) => (f.pago_ate.value ? { dados: { pago_ate: f.pago_ate.value } } : { erro: 'Data inválida. Use dd/mm/aaaa.' }),
+        ler: (f) => (!f.pago_ate.value ? { erro: 'Data inválida. Use dd/mm/aaaa.' }
+          : f.pago_ate.value > MAXIMO ? { erro: 'A data pode ser no máximo 31/12/2999.' }
+            : { dados: { pago_ate: f.pago_ate.value } }),
         sucesso: 'Vencimento atualizado.',
       });
     }
