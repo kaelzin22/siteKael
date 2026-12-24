@@ -65,8 +65,14 @@ Pontos que a auditoria fechou no app (não dependem de o cliente ser "hacker"):
 
 Riscos que continuam (conhecidos e aceitos por enquanto):
 - **Clonar a pasta do app** (`aparelho.json` + conta) para outro PC faz os dois parecerem o mesmo
-  computador para a nuvem, furando o limite de 3 aparelhos (o cliente continua pagando). Melhoria
-  futura: amarrar o `device_id` a um identificador da máquina (ex.: MachineGuid do Windows).
+  computador para a nuvem. Mitigado (auditoria final): **um computador = uma sessão** — entrar com a senha
+  num `device_id` encerra na hora a sessão anterior daquele `device_id` (`nuvem/lib/auth.js`, `entrar`), então
+  o original e o clone não usam a conta online juntos (um derruba o outro). Continua possível usar o clone
+  **sem internet** até a licença local vencer. Melhoria futura: amarrar o `device_id` à máquina (MachineGuid).
+- **App modificado** (JavaScript alterado) pode chamar `DELETE /v1/uso` logo depois de cada sincronização
+  e quase nunca ocupar vaga: até 5 computadores (o limite de cadastrados continua valendo) em vez de 3.
+- **Sem internet** não há como contar computadores em uso: um 4º/5º computador já cadastrado usa a conta
+  offline até a licença vencer (as alterações dele só sobem quando houver vaga).
 - **Estorno**: se um Pix/boleto for devolvido depois de creditado, o mês continua valendo até o admin
   bloquear. Melhoria futura: tratar `PAYMENT_REFUNDED`/`PAYMENT_CHARGEBACK_REQUESTED` no webhook.
 - Quem edita o arquivo local pode apagar o "maior horário visto" e voltar o relógio; isso só estende o
@@ -85,6 +91,10 @@ Riscos que continuam (conhecidos e aceitos por enquanto):
   `scrypt$N$r$p$salt$hash` para poder aumentar o custo no futuro.
 - Comparação em tempo constante; hash malformado nunca derruba o servidor (retorna "senha errada").
 - Senhas limitadas a 1024 caracteres (evita gastar CPU de propósito).
+- Nas rotas HTTP o scrypt roda **assíncrono** (threadpool): conferir senha não trava o servidor (antes,
+  ~80 ms de event loop parado por login — uma conta grátis + login certo em rajada derrubava a sincronização
+  de todos). Por isso os limites de senha errada contam a tentativa **antes** de conferir e devolvem se não
+  era senha errada (contar depois deixaria N pedidos simultâneos passarem juntos).
 - Login com limite de tentativas por IP (20/15 min) e por usuário (20 senhas **erradas**/15 min, mesmo
   vindo de IPs diferentes; o app, nas contas já abertas no computador, confere a senha localmente quando recebe 429,
   para um atacante não trancar o dono para fora) e mensagem genérica ("usuário ou senha incorretos"). Gerar cobrança: 10 por conta/hora.
@@ -137,6 +147,8 @@ Riscos que continuam (conhecidos e aceitos por enquanto):
 ### 8. Servidor
 - Limite de tamanho de corpo (JSON), validação de tipos/tamanhos de todos os campos, rate limit.
 - Erros não vazam stack trace para o cliente.
+- Nada de regex com retrocesso em texto do atacante (ex.: as barras do fim do caminho são tiradas num laço;
+  `/\/+$/` levava ~0,4 s por pedido de 16 KB, sem login).
 - Arquivos de chave com permissão `0600`; pasta `nuvem/dados/` fora do Git (`.gitignore`).
 
 ---
@@ -147,7 +159,9 @@ Riscos que continuam (conhecidos e aceitos por enquanto):
       URL `https://` da nuvem em produção.
 - [ ] **Trocar a senha do admin** padrão `mickael2254` (definir `ADMIN_USUARIO`/`ADMIN_SENHA` fortes
       antes da 1ª execução, ou trocar pela tela logo depois). Atenção: as variáveis só criam o admin na
-      1ª vez; mudar `ADMIN_SENHA` depois **não** troca a senha de um admin que já existe.
+      1ª vez; mudar `ADMIN_SENHA` depois **não** troca a senha de um admin que já existe. Por isso, ao subir,
+      a nuvem confere se algum super admin ainda tem a senha padrão: avisa no log e, com `NODE_ENV=production`,
+      **se recusa a subir** (troque a senha dele pelo app rodando sem `NODE_ENV=production`).
 - [ ] Variáveis secretas definidas no servidor (nunca no Git):
       `SEGREDO_TOKENS` (64 hex: `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`),
       `LICENCA_CHAVE_PRIVADA` (PEM Ed25519), `ASAAS_API_KEY`, `ASAAS_WEBHOOK_TOKEN` (longo e aleatório).
@@ -160,7 +174,12 @@ Riscos que continuam (conhecidos e aceitos por enquanto):
       `X-Forwarded-For`; sem isso todos os clientes parecem vir de 127.0.0.1 e dividem o mesmo limite).
       **Nunca** ligar isso se o Node estiver exposto direto na internet.
 - [ ] Rodar com `NODE_ENV=production`: a nuvem **se recusa a subir** sem `ADMIN_USUARIO`/`ADMIN_SENHA`.
-- [ ] No app instalado, `CC_NUVEM_URL` deve ser `https://...` (o app avisa se não for).
+- [ ] No app instalado, `CC_NUVEM_URL` deve ser `https://...`: com `http://` (fora `localhost`) o app
+      instalado **recusa** falar com a nuvem (erro `NUVEM_INSEGURA`; nem a senha sai do computador) —
+      `desktop/lib/config.js` (`problemaUrlNuvem`). Rodando pelo código-fonte qualquer endereço vale.
+      Decisão pendente do dono: hoje a URL vem só da variável de ambiente (padrão `http://localhost:3000`);
+      para o instalador é preciso embutir a URL de produção (ex.: um arquivo dentro do app, como a chave
+      pública) e, de preferência, ignorar `CC_NUVEM_URL` no app instalado.
 - [ ] Ao empacotar o Electron, desligar os "fuses" `RunAsNode`, `EnableNodeOptionsEnvironmentVariable`
       e `EnableNodeCliInspectArguments` e ligar `EnableEmbeddedAsarIntegrityValidation`
       (`@electron/fuses`) — dificulta rodar/alterar o código do app instalado.

@@ -59,18 +59,18 @@ function listar(ctx, euAuth) {
  * - desbloquear: 'ativa' se pago_ate ≥ hoje; senão continua bloqueado até pagar ('atrasada' ou 'pendente').
  * - definir_vencimento: pago_ate = YYYY-MM-DD (conta bloqueada continua bloqueada; senão o status segue a data).
  * - observacao: texto livre (≤500).
- * `antesDeConferir`/`aoErrarSenha` vêm do app.js para limitar as tentativas de senha errada.
+ * `antesDeConferir`/`aoAcertarSenha` vêm do app.js para limitar as tentativas de senha errada.
  */
-function acao(ctx, euAuth, contaId, corpo, { antesDeConferir = () => {}, aoErrarSenha = () => {} } = {}) {
+async function acao(ctx, euAuth, contaId, corpo, { antesDeConferir = () => {}, aoAcertarSenha = () => {} } = {}) {
   exigirAdmin(euAuth);
   const tipo = corpo.acao;
   if (typeof tipo !== 'string' || !ACOES.has(tipo)) falha(400, 'Ação inválida.', 'DADOS_INVALIDOS');
-  antesDeConferir();
+  antesDeConferir(); // conta a tentativa ANTES (a conferência é assíncrona); devolvida se a senha estiver certa
   const senha = typeof corpo.senha === 'string' ? corpo.senha : '';
-  if (!senha || !cripto.conferirSenha(senha, euAuth.conta.senha_hash)) {
-    aoErrarSenha();
+  if (!senha || !(await cripto.conferirSenhaAsync(senha, euAuth.conta.senha_hash))) {
     falha(400, 'Senha do administrador incorreta.', 'SENHA_INCORRETA');
   }
+  aoAcertarSenha();
   const db = ctx.db;
   const conta = db.prepare('SELECT * FROM contas WHERE id = ? AND super_admin = 0').get(String(contaId));
   if (!conta) falha(404, 'Cliente não encontrado.', 'NAO_ENCONTRADO');

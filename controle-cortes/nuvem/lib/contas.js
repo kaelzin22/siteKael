@@ -27,13 +27,20 @@ function mudarConta(ctx, euAuth, corpo) {
 }
 
 /** POST /v1/conta/senha {atual, nova}: troca a senha e encerra as outras sessões da conta (a atual continua). */
-function mudarSenha(ctx, euAuth, corpo) {
+async function mudarSenha(ctx, euAuth, corpo) {
   const nova = validarSenha(corpo.nova);
-  if (!cripto.conferirSenha(typeof corpo.atual === 'string' ? corpo.atual : '', euAuth.conta.senha_hash)) {
+  if (!(await cripto.conferirSenhaAsync(typeof corpo.atual === 'string' ? corpo.atual : '', euAuth.conta.senha_hash))) {
     falha(400, 'A senha atual está incorreta.', 'SENHA_INCORRETA');
   }
-  const hash = cripto.hashSenha(nova);
+  const hash = await cripto.hashSenhaAsync(nova);
   transacao(ctx.db, () => {
+    // Conferido de novo dentro da transação (scrypt é assíncrono): se a senha foi trocada em outro computador
+    // ou esta sessão foi encerrada nesse meio-tempo, a senha "atual" conferida já não vale.
+    const c = ctx.db.prepare('SELECT senha_hash FROM contas WHERE id = ?').get(euAuth.conta.id);
+    if (!c || c.senha_hash !== euAuth.conta.senha_hash) falha(400, 'A senha atual está incorreta.', 'SENHA_INCORRETA');
+    if (!ctx.db.prepare('SELECT 1 FROM sessoes WHERE familia = ? AND revogado = 0 LIMIT 1').get(euAuth.familia)) {
+      falha(401, 'Sessão expirada. Entre novamente.', 'NAO_AUTENTICADO');
+    }
     ctx.db.prepare('UPDATE contas SET senha_hash = ? WHERE id = ?').run(hash, euAuth.conta.id);
     ctx.db.prepare('UPDATE sessoes SET revogado = 1 WHERE conta_id = ? AND familia <> ?').run(euAuth.conta.id, euAuth.familia);
     // Os computadores derrubados param de usar a conta agora: liberam a vaga dos 3 em uso na hora.

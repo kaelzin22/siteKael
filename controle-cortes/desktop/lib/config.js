@@ -1,7 +1,8 @@
 'use strict';
 // Configuração do app desktop.
 //
-// URL da nuvem: variável de ambiente CC_NUVEM_URL (padrão http://localhost:3000).
+// URL da nuvem: variável de ambiente CC_NUVEM_URL (padrão http://localhost:3000). No app instalado só https://
+// (ou http://localhost) — ver problemaUrlNuvem.
 //
 // Chave PÚBLICA da licença (Ed25519). Ordem de busca:
 //   1. arquivo apontado por CC_LICENCA_PUBLICA (caminho de um .pem)
@@ -27,10 +28,22 @@ function estaEmpacotado() {
 const EMPACOTADO = estaEmpacotado();
 
 const nuvemUrl = (process.env.CC_NUVEM_URL || 'http://localhost:3000').replace(/\/+$/, '');
-if (EMPACOTADO && !/^https:\/\//i.test(nuvemUrl)) {
-  // Sem HTTPS a senha e os tokens trafegam abertos na rede.
-  console.warn('AVISO: CC_NUVEM_URL deveria usar https:// no app instalado.');
+
+/**
+ * No app instalado a nuvem tem de ser https:// (só o próprio computador — localhost — pode ser http).
+ * Sem HTTPS a senha, os tokens e os cortes trafegam abertos: qualquer um na mesma rede (wi-fi, provedor)
+ * leria tudo e poderia apagar os cortes (mandando "excluídos" na sincronização). Retorna a mensagem de
+ * erro (o app recusa falar com a nuvem) ou null se o endereço serve.
+ */
+function problemaUrlNuvem(url, { empacotado = EMPACOTADO } = {}) {
+  if (!empacotado) return null;
+  let u;
+  try { u = new URL(url); } catch { return 'Endereço da nuvem inválido. Fale com o suporte do BN ESTOQUE.'; }
+  if (u.protocol === 'https:') return null;
+  if (u.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname)) return null;
+  return 'Endereço da nuvem sem HTTPS (conexão insegura). Fale com o suporte do BN ESTOQUE.';
 }
+if (problemaUrlNuvem(nuvemUrl)) console.warn('AVISO: CC_NUVEM_URL precisa usar https:// no app instalado; o app não vai falar com a nuvem.');
 const ARQUIVO_CHAVE = path.join(__dirname, 'licenca-publica.pem');
 const CHAVE_DEV = path.join(__dirname, '..', '..', 'nuvem', 'dados', 'licenca-publica.pem');
 
@@ -45,4 +58,4 @@ function lerChavePublica({ empacotado = EMPACOTADO } = {}) {
   return null;
 }
 
-module.exports = { nuvemUrl, ARQUIVO_CHAVE, lerChavePublica, EMPACOTADO };
+module.exports = { nuvemUrl, ARQUIVO_CHAVE, lerChavePublica, problemaUrlNuvem, EMPACOTADO };

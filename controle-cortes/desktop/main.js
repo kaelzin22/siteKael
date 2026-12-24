@@ -83,7 +83,7 @@ if (!app.requestSingleInstanceLock()) {
       pastaDados: app.getPath('userData'),
       pastaDocumentos: app.getPath('documents'),
       cofre,
-      api: criarApi({ baseUrl: config.nuvemUrl }),
+      api: criarApi({ baseUrl: config.nuvemUrl, recusar: config.problemaUrlNuvem(config.nuvemUrl) }),
       chavePublicaPem,
       deviceId: idDoAparelho(),
       deviceNome: os.hostname().slice(0, 80) || 'Computador',

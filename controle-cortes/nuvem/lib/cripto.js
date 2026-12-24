@@ -87,6 +87,47 @@ function conferirSenha(senha, hashGuardado) {
   }
 }
 
+// Versões assíncronas (scrypt roda na threadpool do libuv): o servidor continua atendendo os outros
+// pedidos (sincronização a cada 30 s de todos os clientes) enquanto confere uma senha. Com a versão
+// síncrona, ~80 ms de event loop travado por login: uma conta grátis + login certo em rajada (300 por IP
+// a cada 15 min) deixava o servidor inteiro sem responder. As rotas HTTP usam estas.
+const scryptAsync = (senha, salt, tam, op) => new Promise((resolve, reject) => {
+  crypto.scrypt(senha, salt, tam, op, (e, r) => (e ? reject(e) : resolve(r)));
+});
+
+/** Igual a hashSenha, sem travar o event loop. */
+async function hashSenhaAsync(senha) {
+  if (typeof senha !== 'string' || senha.length === 0) throw new TypeError('Senha inválida.');
+  if (senha.length > SENHA_MAX) throw new TypeError('Senha muito longa.');
+  const salt = crypto.randomBytes(SALT_TAM);
+  const hash = await scryptAsync(senha.normalize('NFC'), salt, SCRYPT_TAM, {
+    N: SCRYPT_N, r: SCRYPT_R, p: SCRYPT_P, maxmem: maxmem(SCRYPT_N, SCRYPT_R, SCRYPT_P),
+  });
+  return ['scrypt', SCRYPT_N, SCRYPT_R, SCRYPT_P, b64url(salt), b64url(hash)].join('$');
+}
+
+/** Igual a conferirSenha (nunca rejeita: entrada malformada = false), sem travar o event loop. */
+async function conferirSenhaAsync(senha, hashGuardado) {
+  try {
+    if (typeof senha !== 'string' || typeof hashGuardado !== 'string') return false;
+    if (senha.length === 0 || senha.length > SENHA_MAX) return false;
+    const partes = hashGuardado.split('$');
+    if (partes.length !== 6 || partes[0] !== 'scrypt') return false;
+    const [, nTxt, rTxt, pTxt, saltTxt, hashTxt] = partes;
+    if (!/^\d{1,8}$/.test(nTxt) || !/^\d{1,3}$/.test(rTxt) || !/^\d{1,3}$/.test(pTxt)) return false;
+    const N = Number(nTxt); const r = Number(rTxt); const p = Number(pTxt);
+    if (N < 2 || N > (1 << 20) || (N & (N - 1)) !== 0) return false;
+    if (r < 1 || r > 32 || p < 1 || p > 16) return false;
+    const salt = deB64url(saltTxt);
+    const esperado = deB64url(hashTxt);
+    if (!salt || !esperado || salt.length < 16 || esperado.length < 32 || esperado.length > 64) return false;
+    const calculado = await scryptAsync(senha.normalize('NFC'), salt, esperado.length, { N, r, p, maxmem: maxmem(N, r, p) });
+    return crypto.timingSafeEqual(calculado, esperado);
+  } catch {
+    return false;
+  }
+}
+
 // ---------------------------------------------------------------- access token
 function chaveHmac(segredo) {
   if (Buffer.isBuffer(segredo)) return segredo;
@@ -179,6 +220,8 @@ function carregarSegredo(dataDir) {
 module.exports = {
   hashSenha,
   conferirSenha,
+  hashSenhaAsync,
+  conferirSenhaAsync,
   gerarAccessToken,
   verificarAccessToken,
   gerarTokenOpaco,

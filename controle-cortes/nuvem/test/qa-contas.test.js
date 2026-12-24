@@ -90,11 +90,14 @@ test('computadores: 5 no máximo, o mesmo entrando de novo não conta, removido 
   assert.equal(sexto.status, 403);
   assert.equal(sexto.dados.codigo, 'LIMITE_APARELHOS');
   assert.match(sexto.dados.erro, /5 computadores/);
-  assert.equal((await entrar(d1)).status, 200, 'o mesmo computador entrando de novo não conta como novo');
-  const lista = (await n.chamar('GET', '/v1/aparelhos', { token: s1.access_token })).dados;
+  const s1b = await entrar(d1);
+  assert.equal(s1b.status, 200, 'o mesmo computador entrando de novo não conta como novo');
+  // (entrar de novo no mesmo computador encerra a sessão anterior dele — ver qa5-seguranca.test.js)
+  const tk = s1b.dados.access_token;
+  const lista = (await n.chamar('GET', '/v1/aparelhos', { token: tk })).dados;
   assert.equal(lista.length, 5);
   const a3 = lista.find((a) => a.nome === 'PC ' + d3.slice(0, 4));
-  assert.equal((await n.chamar('DELETE', '/v1/aparelhos/' + a3.id, { token: s1.access_token })).status, 200);
+  assert.equal((await n.chamar('DELETE', '/v1/aparelhos/' + a3.id, { token: tk })).status, 200);
   assert.equal((await n.chamar('GET', '/v1/eu', { token: s3.access_token })).status, 401);
   assert.equal((await n.chamar('GET', '/v1/sync?desde=0', { token: s3.access_token })).status, 401);
   assert.equal((await n.chamar('POST', '/v1/renovar', { corpo: { refresh_token: s3.refresh_token, device_id: d3 } })).status, 401);

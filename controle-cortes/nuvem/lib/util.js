@@ -134,8 +134,9 @@ const REGEX_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 // ---------- limite de tentativas (memória) ----------
 /**
  * Janela fixa por chave (ex.: rota+IP). Retorna função que conta e lança 429 quando passa do limite.
- * `contar.conferir(chave)` só lança se a chave já passou do limite (sem contar) — usado para contar
- * apenas as tentativas erradas (ex.: senha do admin nas ações da aba Clientes).
+ * `contar.conferir(chave)` só lança se a chave já passou do limite (sem contar); `contar.devolver(chave)`
+ * desfaz uma contagem. Para limitar só as tentativas ERRADAS de uma conferência assíncrona (scrypt), conte
+ * ANTES de conferir e devolva se deu certo — contar depois deixaria pedidos simultâneos passarem todos.
  */
 function criarLimitador({ maximo, janelaMs }) {
   const mapa = new Map();
@@ -157,6 +158,8 @@ function criarLimitador({ maximo, janelaMs }) {
     if (t.n > maximo) excedeu();
   }
   contar.conferir = (chave) => { if (atual(chave).n >= maximo) excedeu(); };
+  /** Desfaz uma contagem (tentativa contada antes de saber o resultado e que acabou não sendo erro). */
+  contar.devolver = (chave) => { const t = mapa.get(chave); if (t && t.n > 0) t.n--; };
   return contar;
 }
 

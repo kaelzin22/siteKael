@@ -80,8 +80,11 @@ test('dois computadores, mesma conta, perfis diferentes, sincronizando pela nuve
 
   await t.test('pagamento confirmado fora do app: a consulta periódica libera sozinha (sem nenhuma ação)', async () => {
     // Paga "pelo celular": outra sessão simula o pagamento (mesmo caminho do webhook do Asaas).
-    const outra = await api.chamar('POST', '/v1/entrar', { corpo: { usuario, senha, device_id: A.deviceId } });
+    // (outro device_id: entrar com o do A encerraria a sessão do A — um computador = uma sessão)
+    const outra = await api.chamar('POST', '/v1/entrar', { corpo: { usuario, senha, device_id: crypto.randomUUID() } });
     await api.chamar('POST', '/v1/pagamento/simular', { token: outra.access_token });
+    const celular = (await api.chamar('GET', '/v1/aparelhos', { token: outra.access_token })).find((x) => x.este);
+    await api.chamar('DELETE', '/v1/aparelhos/' + celular.id, { token: outra.access_token }); // não ocupa vaga dos 5
     await esperarAte(() => A.ultimoSync()?.precisaPagar === false);
     const est = await A.nucleo.estadoLogin();
     assert.equal(est.precisaPagar, false);

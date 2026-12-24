@@ -17,6 +17,7 @@ const { criarAsaas, BASE_PADRAO } = require('./pagamento/asaas');
 const LIMITE_CORPO = 100 * 1024;
 const LIMITE_CORPO_SYNC = 1024 * 1024;
 const INTERVALO_RETENCAO_MS = 6 * 3600 * 1000;
+const ADMIN_PADRAO = 'mickael2254'; // usuário e senha padrão do super admin (públicos: estão no código)
 
 /** Lê a configuração do ambiente; `sobrescrever` é usado pelos testes. */
 function lerConfig(sobrescrever = {}) {
@@ -28,8 +29,8 @@ function lerConfig(sobrescrever = {}) {
     asaasApiKey: env.ASAAS_API_KEY || '',
     asaasBaseUrl: env.ASAAS_BASE_URL || BASE_PADRAO,
     asaasWebhookToken: env.ASAAS_WEBHOOK_TOKEN || '',
-    adminUsuario: env.ADMIN_USUARIO || 'mickael2254',
-    adminSenha: env.ADMIN_SENHA || 'mickael2254',
+    adminUsuario: env.ADMIN_USUARIO || ADMIN_PADRAO,
+    adminSenha: env.ADMIN_SENHA || ADMIN_PADRAO,
     adminPadrao: !env.ADMIN_USUARIO || !env.ADMIN_SENHA,
     limiteEntrar: 300,     // tentativas de login (certas ou erradas) por IP a cada 15 min — teto anti-abuso
     limiteEntrarErrosIp: 20, // senhas ERRADAS por IP a cada 15 min (clientes atrás do mesmo IP não se bloqueiam)
@@ -68,6 +69,20 @@ function criarNuvem(sobrescrever = {}) {
   }
   if (config.adminPadrao) {
     console.warn('AVISO: usando usuário/senha padrão do super admin. Defina ADMIN_USUARIO e ADMIN_SENHA em produção.');
+  } else {
+    // As variáveis só CRIAM o admin (na 1ª vez). Um super admin criado antes sem elas (ex.: o servidor foi
+    // ligado uma vez para teste) continua existindo com a senha padrão pública = painel de todos os clientes aberto.
+    const comSenhaPadrao = ctx.db.prepare('SELECT usuario, senha_hash FROM contas WHERE super_admin = 1').all()
+      .filter((a) => cripto.conferirSenha(ADMIN_PADRAO, a.senha_hash)).map((a) => a.usuario);
+    if (comSenhaPadrao.length) {
+      const msg = `o super admin "${comSenhaPadrao.join('", "')}" ainda usa a senha padrão (pública). Troque a senha dele `
+        + 'no app (Configurações → Senha da conta) antes de abrir o servidor para a internet.';
+      if (process.env.NODE_ENV === 'production') {
+        try { ctx.db.close(); } catch { /* já fechado */ }
+        throw new Error('Em produção ' + msg);
+      }
+      console.warn('AVISO: ' + msg);
+    }
   }
   if (ctx.modoTeste) console.warn('AVISO: ASAAS_API_KEY não definida — pagamentos em MODO TESTE (rota de simular pagamento ligada).');
   else if (ctx.asaas.modoTeste) console.warn('AVISO: produção sem ASAAS_API_KEY — as cobranças geradas são falsas e só o admin consegue liberar contas.');
@@ -111,11 +126,18 @@ function criarNuvem(sobrescrever = {}) {
       const chaveIp = 'x:' + ip(req);
       limites.entrarErrosIp.conferir(chaveIp);
       limites.entrarUsuario.conferir(chaveU);
+      // A senha é conferida de forma assíncrona: conta ANTES (senão N pedidos simultâneos passariam todos pelo
+      // conferir) e devolve se não era senha errada.
+      limites.entrarErrosIp(chaveIp);
+      limites.entrarUsuario(chaveU);
+      let errou = false;
       try {
-        return auth.entrar(ctx, c);
+        return await auth.entrar(ctx, c);
       } catch (e) {
-        if (e && e.codigo === 'SENHA_INCORRETA') { limites.entrarUsuario(chaveU); limites.entrarErrosIp(chaveIp); }
+        errou = !!e && e.codigo === 'SENHA_INCORRETA';
         throw e;
+      } finally {
+        if (!errou) { limites.entrarErrosIp.devolver(chaveIp); limites.entrarUsuario.devolver(chaveU); }
       }
     }],
     ['POST', /^\/v1\/renovar$/, async (req) => { limites.renovar('n:' + ip(req)); return auth.renovar(ctx, await corpo(req)); }],
@@ -132,11 +154,15 @@ function criarNuvem(sobrescrever = {}) {
       // da aba Clientes) e cada tentativa trava o servidor no scrypt. Por sessão: o atacante não tranca o dono.
       const chave = 'cs:' + eu.familia;
       limites.senhaConta.conferir(chave);
+      limites.senhaConta(chave); // conta antes da conferência assíncrona; devolvida se não for senha errada
+      let errou = false;
       try {
-        return contas.mudarSenha(ctx, eu, c);
+        return await contas.mudarSenha(ctx, eu, c);
       } catch (e) {
-        if (e && e.codigo === 'SENHA_INCORRETA') limites.senhaConta(chave);
+        errou = !!e && e.codigo === 'SENHA_INCORRETA';
         throw e;
+      } finally {
+        if (!errou) limites.senhaConta.devolver(chave);
       }
     }],
     ['GET', /^\/v1\/perfis$/, async (req) => contas.listarPerfis(ctx, logado(req))],
@@ -173,8 +199,8 @@ function criarNuvem(sobrescrever = {}) {
       const eu = logado(req); // depois do corpo, como na troca de senha (sessão derrubada no meio não age)
       const chave = 'adm:' + eu.conta.id;
       return admin.acao(ctx, eu, p[1], c, {
-        antesDeConferir: () => limites.senhaAdmin.conferir(chave),
-        aoErrarSenha: () => limites.senhaAdmin(chave),
+        antesDeConferir: () => { limites.senhaAdmin.conferir(chave); limites.senhaAdmin(chave); },
+        aoAcertarSenha: () => limites.senhaAdmin.devolver(chave),
       });
     }],
   ];
@@ -183,7 +209,11 @@ function criarNuvem(sobrescrever = {}) {
     try {
       let url;
       try { url = new URL(req.url, 'http://localhost'); } catch { falha(400, 'Endereço inválido.', 'DADOS_INVALIDOS'); }
-      const caminho = url.pathname.replace(/\/+$/, '') || '/';
+      // Barras do fim tiradas sem regex: /\/+$/ é quadrático ("/x" + 16 mil "/" + "a" travava o servidor ~0,4 s
+      // por pedido, sem login nenhum).
+      let fim = url.pathname.length;
+      while (fim > 1 && url.pathname.charCodeAt(fim - 1) === 47) fim--;
+      const caminho = url.pathname.slice(0, fim) || '/';
       if (caminho === '/' || caminho === '/v1') return enviarJson(res, 200, { app: 'controle-cortes-nuvem', versao: 3, ok: true });
       let achouCaminho = false;
       for (const [metodo, regex, fn] of rotas) {

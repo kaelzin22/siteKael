@@ -139,7 +139,7 @@ const marcarAcesso = (ctx, conta) => {
 // ---------- rotas públicas ----------
 
 /** {nome, usuario, senha, device_id, device_nome} → conta 'pendente' (sem perfis) + aparelho → Sessão. */
-function registrar(ctx, corpo) {
+async function registrar(ctx, corpo) {
   const nome = texto(corpo.nome, 'o nome da conta', { min: 1, max: 80 });
   const usuario = validarUsuario(corpo.usuario);
   const senha = validarSenha(corpo.senha);
@@ -149,7 +149,7 @@ function registrar(ctx, corpo) {
     if (db.prepare('SELECT 1 FROM contas WHERE usuario = ?').get(usuario)) falha(409, 'Esse usuário já existe. Escolha outro.', 'USUARIO_EXISTE');
   };
   existe();
-  const senhaHash = cripto.hashSenha(senha); // lento: fora da transação
+  const senhaHash = await cripto.hashSenhaAsync(senha); // lento: fora da transação e sem travar o servidor
   return transacao(db, () => {
     existe();
     const agoraIso = ctx.agora().toISOString();
@@ -162,17 +162,25 @@ function registrar(ctx, corpo) {
 }
 
 /** {usuario, senha, device_id, device_nome} → Sessão. Sempre com senha. */
-function entrar(ctx, corpo) {
+async function entrar(ctx, corpo) {
   const usuario = typeof corpo.usuario === 'string' ? corpo.usuario.trim() : '';
   const senha = typeof corpo.senha === 'string' ? corpo.senha : '';
   const { deviceId, deviceNome } = validarDevice(corpo.device_id, corpo.device_nome);
   const conta = usuario.length <= 40 ? ctx.db.prepare('SELECT * FROM contas WHERE usuario = ?').get(usuario) : null;
-  const ok = cripto.conferirSenha(senha, conta ? conta.senha_hash : obterHashFalso());
+  const ok = await cripto.conferirSenhaAsync(senha, conta ? conta.senha_hash : obterHashFalso());
   if (!conta || !ok) falha(401, 'Usuário ou senha incorretos.', 'SENHA_INCORRETA');
   return transacao(ctx.db, () => {
-    const aparelho = garantirAparelho(ctx, conta, deviceId, deviceNome);
-    marcarAcesso(ctx, conta);
-    return abrirSessao(ctx, conta, aparelho);
+    // Relê a conta: a senha pode ter sido trocada enquanto esta era conferida (a antiga não abre mais).
+    const atual = ctx.db.prepare('SELECT * FROM contas WHERE id = ?').get(conta.id);
+    if (!atual || atual.senha_hash !== conta.senha_hash) falha(401, 'Usuário ou senha incorretos.', 'SENHA_INCORRETA');
+    const aparelho = garantirAparelho(ctx, atual, deviceId, deviceNome);
+    // Um computador = uma sessão: entrar de novo encerra a sessão anterior DESTE computador. Sem isso, a pasta
+    // do app copiada para outros PCs (mesmo device_id) faria todos contarem como um só computador e furarem os
+    // limites de 5 cadastrados / 3 em uso — agora um derruba o outro. (O programa só abre uma vez por usuário do
+    // Windows e guarda só o refresh mais novo, então no uso normal a sessão anterior já não serve para nada.)
+    ctx.db.prepare('UPDATE sessoes SET revogado = 1 WHERE aparelho_id = ? AND revogado = 0').run(aparelho.id);
+    marcarAcesso(ctx, atual);
+    return abrirSessao(ctx, atual, aparelho);
   });
 }
 

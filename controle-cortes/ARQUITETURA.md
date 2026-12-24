@@ -42,7 +42,7 @@ deve atualizar este arquivo.
 | Rota | v3 |
 |---|---|
 | `POST /v1/registrar` | `{nome, usuario, senha, device_id, device_nome}` → cria conta `pendente` (sem perfis) + aparelho → **Sessão** |
-| `POST /v1/entrar` | `{usuario, senha, device_id, device_nome}` → **Sessão** |
+| `POST /v1/entrar` | `{usuario, senha, device_id, device_nome}` → **Sessão**. Encerra a sessão anterior do mesmo `device_id` (um computador = uma sessão; pasta do app copiada para outro PC não fura os limites) |
 | **Sessão** | `{access_token, refresh_token, access_expira_em, conta:{id,nome,usuario,status,pago_ate,dias_restantes,licenca_ativa,super_admin}, perfis:[{id,nome}], licenca}` |
 | `GET /v1/eu` | `{conta, perfis, licenca}` |
 | `PUT /v1/conta` | `{nome}` (nome da conta) |
@@ -390,7 +390,8 @@ quem os ignora) e decisões que não estavam escritas. Onde o resto do documento
 - Erros: `preload.js` monta `window.cc` dentro da página (`executeInMainWorld`) para o `Error` chegar com
   `.codigo`. Códigos locais: `NAO_AUTENTICADO` (nenhuma conta aberta), `PERFIL_NAO_ESCOLHIDO`,
   `ASSINATURA_INATIVA`, `SESSAO_EXPIRADA` (precisa sair e entrar de novo com senha), `BACKUP_INVALIDO`,
-  `NAO_ENCONTRADO`, `DADOS_INVALIDOS` (inclui `entrar`/`registrar` sem senha).
+  `NAO_ENCONTRADO`, `DADOS_INVALIDOS` (inclui `entrar`/`registrar` sem senha), `NUVEM_INSEGURA` (app instalado com
+  `CC_NUVEM_URL` sem `https://`: nada é enviado à nuvem).
 - `EstadoLogin` traz também `ultimoPerfilId` (último perfil escolhido neste computador, só para pré-selecionar;
   `perfilAtual` sempre começa `null` ao abrir a conta). `conta.dias_restantes` é calculado no app (Brasília) a
   partir de `pago_ate`, para o contador funcionar sem internet; `conta.status` aparece `atrasada` quando a

@@ -9,11 +9,14 @@ class ErroApp extends Error {
   }
 }
 
-function criarApi({ baseUrl, fetch = globalThis.fetch, timeoutMs = 8000 }) {
+/** `recusar`: mensagem de erro — a nuvem não é usada (ex.: endereço sem HTTPS no app instalado; ver config.js). */
+function criarApi({ baseUrl, fetch = globalThis.fetch, timeoutMs = 8000, recusar = null }) {
   const base = String(baseUrl).replace(/\/+$/, '');
 
   /** chamar('POST', '/v1/entrar', {corpo, token}) -> dados JSON. Lança ErroApp. */
   async function chamar(metodo, rota, { corpo, token } = {}) {
+    // Nada sai do computador (nem a senha) por um endereço inseguro.
+    if (recusar) throw new ErroApp(recusar, 'NUVEM_INSEGURA');
     let resp;
     try {
       resp = await fetch(base + rota, {
