@@ -195,9 +195,9 @@
         const r = await cc().backup.carregar();
         if (r && !r.cancelado) {
           // "ignorados" inclui os que já estão iguais ou mais novos aqui, os excluídos e as baixas de mais de 12 meses.
-          const partes = r.importados == null ? [] : [r.importados ? `${r.importados} corte(s) restaurado(s)` : 'nenhum corte precisou ser restaurado'];
-          if (r.ignorados) partes.push(`${r.ignorados} ignorado(s) (já atualizados aqui, excluídos ou com saída há mais de 12 meses)`);
-          if (r.invalidos) partes.push(`${r.invalidos} com dados inválidos não puderam ser lidos`);
+          const partes = r.importados == null ? [] : [r.importados ? `${UI.plural(r.importados, 'corte restaurado', 'cortes restaurados')}` : 'nenhum corte precisou ser restaurado'];
+          if (r.ignorados) partes.push(`${UI.plural(r.ignorados, 'ignorado')} (já atualizados aqui, excluídos ou com saída há mais de 12 meses)`);
+          if (r.invalidos) partes.push((r.invalidos === 1 ? '1 com dados inválidos não pôde ser lido' : `${r.invalidos} com dados inválidos não puderam ser lidos`));
           toast(partes.length ? `Backup carregado: ${partes.join('; ')}.` : 'Backup carregado.', r.invalidos ? 'info' : 'ok');
           atualizarInfo();
         }

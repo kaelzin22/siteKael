@@ -132,7 +132,7 @@
       catch (err) { UI.app.tratarErro(err); }
     });
     bExcluir.addEventListener('click', async () => {
-      const ok = await confirmar({ titulo: 'Excluir este corte?', mensagem: `O corte Ref. ${c.referencia} de ${c.cliente} (${fmtNum(c.total_pecas)} peças) será excluído de todos os computadores. Esta ação não pode ser desfeita.`, textoOk: 'Excluir corte', perigo: true });
+      const ok = await confirmar({ titulo: 'Excluir este corte?', mensagem: `O corte Ref. ${c.referencia} de ${c.cliente} (${UI.plural(c.total_pecas, 'peça')}) será excluído de todos os computadores. Esta ação não pode ser desfeita.`, textoOk: 'Excluir corte', perigo: true });
       if (!ok) return;
       try { await cc().cortes.excluir(c.id); feito('Corte excluído.'); }
       catch (err) { UI.app.tratarErro(err); }

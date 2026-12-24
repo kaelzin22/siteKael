@@ -20,7 +20,7 @@ deve atualizar este arquivo.
   (UUID) e `nome` (1–40). **Sem senha.** Todos os perfis da conta veem **os mesmos registros**; cada
   alteração grava o **nome do perfil** que fez (`entrada_por`, `saida_por`, `alterado_por`).
   Excluir um perfil não apaga nada dos registros (o nome continua gravado neles).
-- **Aparelho**: máximo 3 por conta (como antes).
+- **Aparelho**: até 5 computadores registrados por conta, no máximo 3 usando ao mesmo tempo.
 - **Super admin**: é uma conta especial (`ADMIN_USUARIO`/`ADMIN_SENHA`, dev `mickael2254`/`mickael2254`)
   que entra igual às outras, nunca paga, tem dados próprios isolados e vê a aba **Clientes**.
 
@@ -84,7 +84,7 @@ Ordenação de `cc.cortes.pesquisar`: `saiu` → `data_saida` desc (depois `alte
 `estoque` → `data_entrada` desc (depois `criado_em` desc); `todos` → último movimento desc
 (max(data_saida, data_entrada), depois `alterado_em` desc). Sempre do mais recente para o mais antigo.
 
-Dados locais: `userData/contas/<usuario>/dados.json`; backup em `Documentos/ControleCortes/<usuario>/`.
+Dados locais: `userData/contas/<usuario>/dados.json`; backup em `Documentos/BN Estoque/<usuario>/`.
 
 ### Decisões do dono do produto (dez/2026)
 - Conta **bloqueada pelo admin** volta a funcionar **sozinha** quando um pagamento correto cai (o bloqueio é
@@ -164,7 +164,7 @@ Dados locais: `userData/contas/<usuario>/dados.json`; backup em `Documentos/Cont
 - **Offline**: o app abre e funciona com a cópia local, desde que exista uma **licença válida** guardada
   (assinada pela nuvem, válida até o fim do dia `pago_ate`, sem tolerância — v3). Alterações feitas
   offline ficam numa fila ("outbox") e sobem quando a internet voltar.
-- **Backup**: a cada alteração o app grava `Documentos/ControleCortes/<usuario>/backup-controle-cortes.json`.
+- **Backup**: a cada alteração o app grava `Documentos/BN Estoque/<usuario>/backup-bn-estoque.json`.
   Nas configurações: "Baixar backup" (salvar cópia onde quiser) e "Carregar backup" (restaurar).
 
 ## Pastas

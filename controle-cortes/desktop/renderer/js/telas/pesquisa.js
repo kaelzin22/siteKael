@@ -47,14 +47,17 @@
       memoria.cliente = inCli.value; memoria.referencia = inRef.value;
       const meu = ++seq;
       let l;
-      try { l = await cc().cortes.pesquisar({ cliente: inCli.value.trim(), referencia: inRef.value.trim(), status: memoria.status, limite: LIMITE }); }
+      // 1 a mais: com exatamente LIMITE cortes não há "outros" para achar.
+      try { l = await cc().cortes.pesquisar({ cliente: inCli.value.trim(), referencia: inRef.value.trim(), status: memoria.status, limite: LIMITE + 1 }); }
       catch (err) { if (UI.app.tratarErro(err, true)) return; if (meu === seq) limpar(corpo).appendChild(estadoVazio({ icone: 'alerta', titulo: 'Erro na pesquisa', texto: err.message })); return; }
       if (meu !== seq) return;
+      const cortado = l.length > LIMITE;
+      l = l.slice(0, LIMITE);
       const est = l.filter((c) => !c.data_saida).length;
       // No limite, as contagens seriam só dos primeiros: avisa que são os mais recentes.
       info.textContent = !l.length ? ''
-        : l.length >= LIMITE ? `Mostrando os ${fmtNum(LIMITE)} mais recentes · digite o cliente ou a referência para achar os outros`
-          : `${fmtNum(l.length)} resultado(s) · ${fmtNum(est)} em estoque · ${fmtNum(l.length - est)} já saíram`;
+        : cortado ? `Mostrando os ${fmtNum(LIMITE)} mais recentes · digite o cliente ou a referência para achar os outros`
+          : `${UI.plural(l.length, 'resultado')} · ${fmtNum(est)} em estoque · ${fmtNum(l.length - est)} ${l.length - est === 1 ? 'já saiu' : 'já saíram'}`;
       const devolverFoco = UI.guardarFocoLinha(corpo);
       limpar(corpo);
       if (!l.length) {

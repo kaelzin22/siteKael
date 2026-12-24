@@ -47,6 +47,8 @@
     return d.toLocaleDateString('pt-BR') + ' às ' + d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
   };
   const fmtNum = (n) => Number(n || 0).toLocaleString('pt-BR');
+  // "1 corte" / "2 cortes" (plural opcional: "1 peça" / "3 peças").
+  const plural = (n, um, varios = um + 's') => `${fmtNum(n)} ${Number(n) === 1 ? um : varios}`;
   const fmtReal = (c) => (Number(c || 0) / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
   const lerValor = (s) => {
     const t = String(s ?? '').trim().replace(/\s|R\$/g, '');
@@ -344,7 +346,7 @@
   }
 
   Object.assign(UI, {
-    h, anexar, $, $$, limpar, esc, hoje, fmtData, fmtDataHora, fmtNum, fmtReal, lerValor, paraCentavos, valorParaCampo,
+    h, anexar, $, $$, limpar, esc, hoje, fmtData, fmtDataHora, fmtNum, plural, fmtReal, lerValor, paraCentavos, valorParaCampo,
     diasEntre, diasEmEstoque, totalCorte, iniciais, somarMeses, tempoAtras, debounce, botao, ocupado, campo, campoSenha,
     campoData, definirData, focar, caixaErro, mostrarErro, selo, seloCorte, avatar, estadoVazio, carregando, chave, toast, abrirModal, fecharTodosModais, aoFecharModais, temModalAberto, guardarFocoLinha,
     confirmar, pedirSenha, autocompletar, copiarTexto, norm,

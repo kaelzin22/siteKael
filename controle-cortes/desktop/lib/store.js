@@ -84,6 +84,8 @@ function dadosVazios(usuario) {
     limiteEmUso: false,    // a nuvem disse que já há 3 computadores usando a conta (trava até conseguir vaga)
     cortes: {},
     outbox: [],
+    // Exclusões já confirmadas pela nuvem (id → quando): o corte some daqui, mas um backup antigo não pode trazê-lo de volta.
+    excluidos: {},
   };
 }
 
@@ -133,6 +135,10 @@ class ContaLocal {
     if (!this.dados.outbox.includes(c.id)) this.dados.outbox.push(c.id);
     this.salvar();
     return paraTela(c);
+  }
+  _lembrarExclusao(id, quando) {
+    if (!this.dados.excluidos) this.dados.excluidos = {};
+    this.dados.excluidos[id] = typeof quando === 'string' ? quando : this.agora().toISOString();
   }
   _vivos() { return Object.values(this.dados.cortes).filter((c) => !c.excluido); }
   /**
@@ -311,7 +317,7 @@ class ContaLocal {
       else if (a.ignorada) {
         // A nuvem tinha versão mais nova (ou o corte foi excluído lá): fica valendo a da nuvem.
         if (a.atual) versoesDaNuvem.push(a.atual);
-      } else if (atual.excluido) delete this.dados.cortes[a.id];
+      } else if (atual.excluido) { this._lembrarExclusao(a.id, atual.alterado_em); delete this.dados.cortes[a.id]; }
       else { atual.rev = a.rev; delete atual.base; }
     }
     for (const r of resposta.rejeitadas || []) {
@@ -358,6 +364,7 @@ class ContaLocal {
       if (local && pend.has(id) && !s.excluido && (local.excluido || local.alterado_em > s.alterado_em || local.base)) continue;
       if (pend.has(id)) { saiDaFila.add(id); pend.delete(id); }
       if (s.excluido) {
+        this._lembrarExclusao(id, s.alterado_em);
         if (local) { delete this.dados.cortes[id]; mudou++; }
         continue;
       }
@@ -382,14 +389,19 @@ class ContaLocal {
     // Pendente de envio fica até subir: senão a baixa (antiga) nunca chega à nuvem e os outros
     // computadores continuam com o corte "em estoque" para sempre. Some na próxima rodada.
     const pend = new Set(this.dados.outbox);
-    let n = 0;
+    let n = 0, podou = false;
+    // Exclusões lembradas: a nuvem guarda as lápides 13 meses; depois disso não precisam mais ficar aqui.
+    const limiteLapide = somarMeses(hojeLocal(agora), -(RETENCAO_MESES + 1));
+    for (const [id, q] of Object.entries(this.dados.excluidos || {})) {
+      if (typeof q !== 'string' || q.slice(0, 10) < limiteLapide) { delete this.dados.excluidos[id]; podou = true; }
+    }
     for (const [id, c] of Object.entries(this.dados.cortes)) {
       if (!c.excluido && c.data_saida && c.data_saida < limite && !pend.has(id)) {
         delete this.dados.cortes[id];
         n++;
       }
     }
-    if (n) this.salvar();
+    if (n || podou) this.salvar();
     return n;
   }
 
@@ -402,6 +414,8 @@ class ContaLocal {
     for (const b of cortes) {
       const atual = this.dados.cortes[b.id];
       if (atual && (atual.excluido || atual.alterado_em >= b.alterado_em)) { ignorados++; continue; }
+      // Excluído (e já confirmado pela nuvem) depois deste backup: não volta.
+      if (!atual && this.dados.excluidos && Object.hasOwn(this.dados.excluidos, b.id)) { ignorados++; continue; }
       if (b.data_saida && b.data_saida < limite) { ignorados++; continue; }
       if (atual) this._guardarBase(atual);
       const { base: _b, ...semBase } = b;
@@ -424,6 +438,7 @@ function criarStore({ pastaBase, cofre = null, relogio = () => new Date() }) {
       const dados = JSON.parse(fs.readFileSync(arquivo, 'utf8'));
       if (!dados || dados.versao !== VERSAO || !dados.conta || typeof dados.conta.usuario !== 'string') return null;
       if (!Array.isArray(dados.perfis)) dados.perfis = [];
+      if (!dados.excluidos || typeof dados.excluidos !== 'object' || Array.isArray(dados.excluidos)) dados.excluidos = {};
       return dados;
     } catch {
       return null;

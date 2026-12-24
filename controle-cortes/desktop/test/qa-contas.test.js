@@ -328,3 +328,31 @@ test('dois computadores no mesmo corte: o que estava sem internet não desfaz a 
   assert.equal(A.nucleo._ativo().conta.dados.cortes[c.id].base, undefined, 'base some depois de confirmada');
   assert.equal(A.nucleo._ativo().conta.dados.outbox.length, 0);
 });
+
+test('backup antigo não traz de volta corte excluído (aqui ou em computador novo); backup gravado no computador novo', async (t) => {
+  const nuvem = await subir();
+  t.after(() => nuvem.fechar());
+  const A = computador(nuvem, 'A'), B = computador(nuvem, 'B');
+  t.after(() => [A, B].forEach((x) => x.nucleo.encerrar()));
+  const p = await contaPronta(nuvem, A, 'contabk');
+  const c1 = await A.nucleo.cortes.criar(CORTE('BK-1'));
+  const c2 = await A.nucleo.cortes.criar(CORTE('BK-2'));
+  await A.nucleo.sync.agora();
+  const antigo = A.nucleo._ativo().conta.todosVivos(); // "backup antigo"
+  await A.nucleo.cortes.excluir(c2.id);
+  await A.nucleo.sync.agora();
+  assert.equal(A.nucleo._ativo().conta.dados.cortes[c2.id], undefined);
+  let r = A.nucleo._ativo().conta.importar(antigo);
+  assert.equal(r.importados, 0);
+  assert.equal((await A.nucleo.cortes.pesquisar({ referencia: 'BK-2' })).length, 0);
+  // computador novo
+  await B.nucleo.entrar({ usuario: 'contabk', senha: 'segredo1' });
+  await B.nucleo.perfis.escolher(p.id);
+  await B.nucleo.sync.agora();
+  r = B.nucleo._ativo().conta.importar(antigo);
+  assert.equal(r.importados, 0);
+  assert.equal((await B.nucleo.cortes.pesquisar({ referencia: 'BK' })).length, 1);
+  assert.ok(c1.id);
+  await esperar(50);
+  assert.ok((await B.nucleo.backup.info()).ultimoSalvo, 'computador novo já grava o backup com o que veio da nuvem');
+});

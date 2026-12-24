@@ -64,7 +64,7 @@
     ligar(form, (v) => {
       totalEl.textContent = fmtReal(v || 0);
       const p = Number(form.total_pecas.value), c = UI.paraCentavos(form.valor_peca.value);
-      totalDet.textContent = v == null ? 'Preencha peças e valor por peça' : `${fmtNum(p)} peças × ${fmtReal(c)}`;
+      totalDet.textContent = v == null ? 'Preencha peças e valor por peça' : `${UI.plural(p, 'peça')} × ${fmtReal(c)}`;
       totalEl.classList.toggle('zerado', !v);
       totalEl.classList.toggle('longo', totalEl.textContent.length > 12); // ex.: R$ 152.344,70 não cabe em 34px a 1024 px
     });
@@ -110,8 +110,11 @@
 
     async function carregarMovs(destacarId) {
       let movs;
-      try { movs = await cc().cortes.ultimosMovimentos({ limite }); }
+      // Pede 1 a mais só para saber se existe mais (com exatamente `limite` movimentos, "Mostrar mais" não faria nada).
+      try { movs = await cc().cortes.ultimosMovimentos({ limite: limite + 1 }); }
       catch (err) { if (UI.app.tratarErro(err, true)) return; limpar(lista).appendChild(estadoVazio({ icone: 'alerta', titulo: 'Não foi possível carregar', texto: err.message })); return; }
+      const temMais = movs.length > limite;
+      movs = movs.slice(0, limite);
       const devolverFoco = UI.guardarFocoLinha(lista);
       limpar(lista);
       if (!movs.length) {
@@ -132,7 +135,7 @@
         lista.appendChild(linha);
       });
       devolverFoco();
-      bMais.hidden = movs.length < limite;
+      bMais.hidden = !temMais;
       bMenos.hidden = limite <= PASSO;
       rodapeMov.hidden = bMais.hidden && bMenos.hidden;
     }

@@ -59,7 +59,8 @@ const num = (s) => Number(String(s).replace(/[^\d,]/g, '').replace(',', '.'));
     await w.waitForSelector('.tab-pesquisa .tabela-linha');
     await L.esperar(400);
     const info = await w.textContent('.res-info');
-    const esperado = `${todos.length} resultado(s) · ${est.length} em estoque · ${todos.length - est.length} já saíram`;
+    const nSaiu = todos.length - est.length;
+    const esperado = `${todos.length} resultado${todos.length === 1 ? '' : 's'} · ${est.length} em estoque · ${nSaiu} ${nSaiu === 1 ? 'já saiu' : 'já saíram'}`;
     if (info.replace(/\./g, '') === esperado) R.ok('Pesquisa: ' + info); else R.bug(`Pesquisa contagem "${info}" ≠ "${esperado}"`);
     // ordem "estoque" por data de entrada desc
     await w.click('.seg-btn[data-v=estoque]'); await L.esperar(600);

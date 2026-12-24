@@ -32,7 +32,9 @@
 html, body { margin: 0; height: 100%; }
 body {
   font-family: var(--fonte); font-size: 14px; line-height: 1.45; color: var(--texto);
-  background: var(--fundo); min-width: 1024px; -webkit-font-smoothing: antialiased;
+  /* Janela mínima 1024 (por fora): no Windows a área útil fica ~1008 px, e menos ainda com a barra de rolagem
+     vertical das telas de fora (pagamento, perfis, entrar). Com 1024 aqui aparecia rolagem na horizontal. */
+  background: var(--fundo); min-width: 960px; -webkit-font-smoothing: antialiased;
 }
 body.dentro { overflow: hidden; }
 h1, h2, h3, p { margin: 0; }
@@ -484,7 +486,8 @@ button.tabela-linha:hover .mov-seta { color: var(--noite); transform: translateX
 .stat-topo { display: flex; align-items: center; gap: 10px; }
 .stat-ic { width: 36px; height: 36px; border-radius: 10px; background: var(--noite-3); color: #dfe6f1; display: grid; place-items: center; }
 .stat-rotulo { color: #aeb9cc; font-weight: 600; font-size: 13.5px; }
-.stat-valor { font-size: 30px; font-weight: 700; letter-spacing: -.02em; margin-top: 6px; font-variant-numeric: tabular-nums; }
+.stat-valor { font-size: 30px; font-weight: 700; letter-spacing: -.02em; margin-top: 6px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; line-height: 1.15; }
+.stat-valor.longo { font-size: 22px; } /* ex.: R$ 12.345.678,90 não cabe em 30px no card a 1024 px */
 .stat-det { color: var(--cinza); font-size: 13px; }
 .carregando-stat { background: linear-gradient(100deg, var(--noite) 30%, var(--noite-2) 50%, var(--noite) 70%); background-size: 300% 100%; animation: brilho 1.3s linear infinite; }
 @keyframes brilho { from { background-position: 100% 0; } to { background-position: 0 0; } }

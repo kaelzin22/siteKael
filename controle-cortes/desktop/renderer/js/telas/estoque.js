@@ -59,7 +59,7 @@
     function stat(ic, rotulo, valor, det) {
       return h('div', { class: 'stat' },
         h('div', { class: 'stat-topo' }, h('span', { class: 'stat-ic' }, icone(ic, 20)), h('span', { class: 'stat-rotulo', text: rotulo })),
-        h('strong', { class: 'stat-valor', text: valor }),
+        h('strong', { class: ['stat-valor', String(valor).length > 13 && 'longo'], text: valor }),
         h('span', { class: 'stat-det', text: det }));
     }
 
@@ -67,14 +67,14 @@
       const r = resumo;
       const nCli = r.porCliente.length;
       limpar(cards).append(
-        stat('camadas', 'Cortes em estoque', fmtNum(r.cortes), nCli ? `de ${fmtNum(nCli)} cliente(s)` : 'nenhum cliente com corte'),
+        stat('camadas', 'Cortes em estoque', fmtNum(r.cortes), nCli ? `de ${UI.plural(nCli, 'cliente')}` : 'nenhum cliente com corte'),
         stat('caixa', 'Peças em estoque', fmtNum(r.pecas), r.cortes ? `média de ${fmtNum(Math.round(r.pecas / r.cortes))} por corte` : '—'),
         stat('dinheiro', 'Valor em estoque', fmtReal(r.valor_centavos), r.pecas ? `média de ${fmtReal(Math.round(r.valor_centavos / r.pecas))} por peça` : '—'));
     }
 
     function desenharPorCliente() {
       const l = resumo.porCliente;
-      porCliCont.textContent = `${fmtNum(l.length)} cliente(s)`;
+      porCliCont.textContent = UI.plural(l.length, 'cliente');
       limpar(porCliCorpo);
       if (!l.length) { porCliCorpo.appendChild(estadoVazio({ icone: 'pessoas', titulo: 'Nenhum cliente com corte em estoque' })); return; }
       const max = Math.max(...l.map((x) => x.valor_centavos), 1);
@@ -100,7 +100,7 @@
       tituloLista.textContent = 'Cortes em estoque de ' + sel.cliente;
       filtroEl.hidden = false;
       filtroEl.append(
-        h('span', { class: 'filtro-txt' }, icone('filtro', 15), h('span', { text: `${fmtNum(sel.cortes)} corte(s) · ${fmtNum(sel.pecas)} peças · ${fmtReal(sel.valor_centavos)}` })),
+        h('span', { class: 'filtro-txt' }, icone('filtro', 15), h('span', { text: `${UI.plural(sel.cortes, 'corte')} · ${UI.plural(sel.pecas, 'peça')} · ${fmtReal(sel.valor_centavos)}` })),
         h('button', { class: 'filtro-x', type: 'button', title: 'Mostrar todos os clientes', on: { click: () => { memoria.cliente = null; desenharPorCliente(); carregarLista(); } } }, icone('x', 15), h('span', { text: 'Ver todos' })));
     }
 
@@ -118,7 +118,7 @@
       l = l.slice().sort(memoria.ordemDias === 'mais' ? (a, b) => recentePrimeiro(b, a) : recentePrimeiro);
       const devolverFoco = UI.guardarFocoLinha(corpo);
       limpar(corpo);
-      subLista.textContent = l.length ? `${fmtNum(l.length)} corte(s) · ${ordemTxt()}.` : `${ordemTxt()[0].toUpperCase()}${ordemTxt().slice(1)}.`;
+      subLista.textContent = l.length ? `${UI.plural(l.length, 'corte')} · ${ordemTxt()}.` : `${ordemTxt()[0].toUpperCase()}${ordemTxt().slice(1)}.`;
       if (!l.length) { corpo.appendChild(estadoVazio({ icone: 'caixa', titulo: 'Estoque vazio', texto: 'Nenhum corte em estoque no momento. Registre entradas na Home.' })); return; }
       l.forEach((c) => {
         const dias = diasEmEstoque(c);

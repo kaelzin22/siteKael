@@ -50,6 +50,7 @@ if (!app.requestSingleInstanceLock()) {
       height: 800,
       minWidth: 1024,
       minHeight: 640,
+      useContentSize: true, // tamanhos valem para a área útil (sem bordas do Windows): 1024 px de verdade
       backgroundColor: '#eef2f7',
       title: 'BN ESTOQUE',
       icon: path.join(__dirname, 'renderer', 'img', 'icone.png'),
