@@ -185,6 +185,10 @@ async function entrar(ctx, corpo) {
     // faria todos contarem como um só computador e furarem os limites de 5 cadastrados / 3 em uso — assim um
     // derruba o outro. Só no primeiro uso (e não aqui) porque a resposta do login pode se perder na rede: o
     // programa continua com a sessão antiga e não pode ser desconectado por uma sessão que nunca recebeu.
+    // A sessão pendente anterior (login nunca usado) é encerrada: senão um login jogado fora "tirava a vez"
+    // dela e ela ficava viva sem nunca derrubar as outras (clone e original online juntos). Ela nunca foi
+    // usada, então não é a do programa — exceto se a resposta deste login também se perder (raro: entra de novo).
+    if (aparelho.familia_pendente) revogarFamilia(ctx, aparelho.familia_pendente);
     const familia = crypto.randomUUID();
     ctx.db.prepare('UPDATE aparelhos SET familia_pendente = ? WHERE id = ?').run(familia, aparelho.id);
     marcarAcesso(ctx, atual);

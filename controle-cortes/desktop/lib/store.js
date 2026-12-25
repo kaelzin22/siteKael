@@ -35,12 +35,19 @@ function gravarAtomico(arquivo, conteudo) {
   const tmp = `${arquivo}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
   const fd = fs.openSync(tmp, 'w', 0o600);
   try {
-    fs.writeSync(fd, conteudo);
-    fs.fsyncSync(fd);
-  } finally {
-    fs.closeSync(fd);
+    try {
+      fs.writeSync(fd, conteudo);
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+    fs.renameSync(tmp, arquivo);
+  } catch (e) {
+    // Disco cheio ou arquivo preso (antivírus/OneDrive no Windows): o backup tenta de novo a cada alteração,
+    // e cada .tmp esquecido ocuparia o tamanho do arquivo inteiro.
+    try { fs.unlinkSync(tmp); } catch { /* já não existe */ }
+    throw e;
   }
-  fs.renameSync(tmp, arquivo);
 }
 
 // ---------- senha local (login offline) ----------

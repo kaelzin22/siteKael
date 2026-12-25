@@ -67,7 +67,8 @@ Riscos que continuam (conhecidos e aceitos por enquanto):
 - **Clonar a pasta do app** (`aparelho.json` + conta) para outro PC faz os dois parecerem o mesmo
   computador para a nuvem. Mitigado (auditoria final): **um computador = uma sessão** — entrar com a senha
   num `device_id` encerra a sessão anterior daquele `device_id` assim que a nova é usada (`nuvem/lib/auth.js`,
-  `confirmarFamilia` — no primeiro uso e não no login, para uma resposta de login perdida não derrubar o programa), então
+  `confirmarFamilia` — no primeiro uso e não no login, para uma resposta de login perdida não derrubar o programa;
+  um login novo encerra na hora o login anterior que nunca foi usado, senão um login extra descartado furava a regra), então
   o original e o clone não usam a conta online juntos (um derruba o outro). Continua possível usar o clone
   **sem internet** até a licença local vencer. Melhoria futura: amarrar o `device_id` à máquina (MachineGuid).
 - **App modificado** (JavaScript alterado) pode chamar `DELETE /v1/uso` logo depois de cada sincronização

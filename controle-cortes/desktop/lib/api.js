@@ -10,7 +10,12 @@ class ErroApp extends Error {
 }
 
 /** `recusar`: mensagem de erro — a nuvem não é usada (ex.: endereço sem HTTPS no app instalado; ver config.js). */
-function criarApi({ baseUrl, fetch = globalThis.fetch, timeoutMs = 8000, recusar = null }) {
+/**
+ * `timeoutSyncMs`: a sincronização baixa/sobe muito mais que as outras rotas — o reset (nuvem restaurada de um
+ * backup, computador muito tempo parado) vem numa resposta só (~19 MB numa conta com 50 mil cortes) e o envio sobe
+ * até 512 KB. Com os 8 s das outras rotas, em internet comum isso estourava sempre e a sincronização nunca voltava.
+ */
+function criarApi({ baseUrl, fetch = globalThis.fetch, timeoutMs = 8000, timeoutSyncMs = 120_000, recusar = null }) {
   const base = String(baseUrl).replace(/\/+$/, '');
 
   /** chamar('POST', '/v1/entrar', {corpo, token}) -> dados JSON. Lança ErroApp. */
@@ -26,7 +31,7 @@ function criarApi({ baseUrl, fetch = globalThis.fetch, timeoutMs = 8000, recusar
           ...(token ? { Authorization: 'Bearer ' + token } : {}),
         },
         body: corpo !== undefined ? JSON.stringify(corpo) : undefined,
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: AbortSignal.timeout(rota.startsWith('/v1/sync') ? Math.max(timeoutMs, timeoutSyncMs) : timeoutMs),
       });
     } catch {
       throw new ErroApp('Sem conexão com a internet (ou o servidor não respondeu).', 'SEM_INTERNET');
