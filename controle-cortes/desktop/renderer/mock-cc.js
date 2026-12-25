@@ -43,7 +43,8 @@
   const diaBr = (n) => { const d = new Date(hojeBr() + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
   const isoEm = (data, hora) => new Date(`${data}T${hora}`).toISOString();
   const diasEntre = (a, b) => Math.round((Date.parse(b + 'T12:00:00') - Date.parse(a + 'T12:00:00')) / 86400000);
-  const somarMes = (iso) => { const d = new Date(iso + 'T12:00:00'); d.setMonth(d.getMonth() + 1); return dataLocal(d); };
+  // Como a nuvem: 31/01 + 1 mês = 28/02 (último dia do mês).
+  const somarMes = (iso) => { const [a, m, d] = iso.split('-').map(Number); const x = new Date(Date.UTC(a, m, 1)); x.setUTCDate(Math.min(d, new Date(Date.UTC(a, m + 1, 0)).getUTCDate())); return x.toISOString().slice(0, 10); };
   const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
   const copia = (o) => (o == null ? o : JSON.parse(JSON.stringify(o)));
   function falha(mensagem, codigo) { const e = new Error(mensagem); e.codigo = codigo; return e; }

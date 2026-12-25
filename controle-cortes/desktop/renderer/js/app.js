@@ -281,9 +281,11 @@
     else if (s.sincronizando) { ic = 'atualizar'; cls = 'enviando'; txt = 'Sincronizando...'; }
     else if (!s.online) { ic = 'nuvemOff'; cls = 'off'; txt = s.pendentes ? `Offline · ${s.pendentes} pendente${s.pendentes > 1 ? 's' : ''}` : 'Offline'; }
     else if (s.pendentes > 0) { ic = 'atualizar'; cls = 'enviando'; txt = `${s.pendentes} pendente${s.pendentes > 1 ? 's' : ''}`; }
+    // A última rodada falhou com internet (nuvem com defeito, disco cheio ao gravar o que chegou): não diz "Sincronizado".
+    else if (s.erro) { ic = 'alerta'; cls = 'enviando'; txt = 'Não sincronizado'; }
     else { ic = 'nuvemOk'; cls = 'ok'; txt = 'Sincronizado'; }
     b.className = 'sync sync-' + cls + (b.classList.contains('girando') ? ' girando' : ''); // "girando" = clique em andamento (barra o 2º clique)
-    b.title = (s.online ? 'Online' : 'Sem internet') + (s.ultimaSync ? ` · última sincronização ${fmtDataHora(s.ultimaSync)} (${tempoAtras(s.ultimaSync)})` : '') + ' · clique para sincronizar agora';
+    b.title = (s.online ? 'Online' : 'Sem internet') + (s.online && s.erro ? ' · a última tentativa não deu certo (o programa tenta de novo sozinho)' : '') + (s.ultimaSync ? ` · última sincronização ${fmtDataHora(s.ultimaSync)} (${tempoAtras(s.ultimaSync)})` : '') + ' · clique para sincronizar agora';
     limpar(b).append(h('span', { class: 'sync-ponto' }), icone(ic, 17, ic === 'atualizar' ? 'sync-ic gira' : 'sync-ic'), h('span', { text: txt }));
   }
 
@@ -329,10 +331,12 @@
   }
 
   // O dia mudou com o programa aberto (meia-noite, computador que dormiu de um dia para o outro): a tela aberta
-  // se ajusta (data de hoje no lançamento, dias em estoque).
-  let diaAberto = UI.hoje();
+  // se ajusta (data de hoje no lançamento, dias em estoque). O dia de Brasília também conta (vencimentos na lista
+  // de Clientes): com o computador em outro fuso ele vira em outra hora.
+  const diaAgora = () => UI.hoje() + '|' + UI.hojeBrasil();
+  let diaAberto = diaAgora();
   setInterval(() => {
-    const d = UI.hoje(); if (d === diaAberto) return;
+    const d = diaAgora(); if (d === diaAberto) return;
     diaAberto = d;
     const t = estado.tela;
     if (estado.fase !== 'app' || !t) return;

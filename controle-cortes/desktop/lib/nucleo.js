@@ -574,7 +574,9 @@ function criarNucleo({
         const lista = await a.sessao.chamar('GET', '/v1/perfis');
         if (Array.isArray(lista)) aplicarRespostaNuvem(a.conta, { perfis: lista });
       } catch (e) {
-        if (e.codigo !== 'SEM_INTERNET') throw e;
+        // Sem internet: lista em cache. Disco cheio/travado (e.code de sistema): a lista nova já está em memória,
+        // só não foi gravada — mostrar a lista não pode falhar por isso.
+        if (e.codigo !== 'SEM_INTERNET' && !(e.code && !e.codigo)) throw e;
       }
       return a.conta.dados.perfis.map((p) => ({ id: p.id, nome: p.nome }));
     },

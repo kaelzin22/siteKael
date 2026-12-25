@@ -25,3 +25,15 @@ test('arquivo da conta ilegível: abrir dá erro claro e não apaga nada; arquiv
   assert.equal(st2.abrir('naoexiste'), null);
   assert.ok(path.isAbsolute(arquivo));
 });
+
+test('conta com arquivo travado continua na lista da tela inicial', () => {
+  const pastaBase = pastaTemp('cc-qa9-lista-');
+  const st = criarStore({ pastaBase, cofre: cofreFalso });
+  const c = st.criar('lojalista');
+  c.salvar();
+  const original = fs.readFileSync;
+  fs.readFileSync = (f, ...r) => { if (f === c.arquivo) { const e = new Error('EBUSY'); e.code = 'EBUSY'; throw e; } return original(f, ...r); };
+  try {
+    assert.deepEqual(criarStore({ pastaBase, cofre: cofreFalso }).listarContas().map((x) => x.usuario), ['lojalista']);
+  } finally { fs.readFileSync = original; }
+});

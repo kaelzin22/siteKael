@@ -71,10 +71,12 @@
     const p = String(nome || '?').trim().split(/\s+/).filter(Boolean);
     return ((p[0] || '?')[0] + (p.length > 1 ? p[p.length - 1][0] : (p[0] || '')[1] || '')).toUpperCase();
   };
+  // Como a nuvem e o núcleo: 31/01 + 1 mês = 28/02 (último dia do mês), não 03/03.
   const somarMeses = (iso, n) => {
-    const d = iso ? new Date(iso + 'T12:00:00') : new Date();
-    d.setMonth(d.getMonth() + n);
-    return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+    const [a, m, d] = String(iso || hoje()).split('-').map(Number);
+    const alvo = new Date(Date.UTC(a, m - 1 + n, 1));
+    alvo.setUTCDate(Math.min(d, new Date(Date.UTC(alvo.getUTCFullYear(), alvo.getUTCMonth() + 1, 0)).getUTCDate()));
+    return alvo.toISOString().slice(0, 10);
   };
   const tempoAtras = (iso) => {
     if (!iso) return 'nunca';
@@ -128,7 +130,7 @@
       const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(txt.value);
       if (!m) { iso.value = ''; return; }
       const v = `${m[3]}-${m[2]}-${m[1]}`;
-      const d = new Date(v + 'T12:00:00');
+      const d = new Date(v + 'T00:00:00Z'); // em UTC: meio-dia local já é outro dia em UTC+13/+14 e UTC−12
       iso.value = !isNaN(d) && d.toISOString().slice(0, 10) === v ? v : '';
     }
     txt.addEventListener('input', () => {

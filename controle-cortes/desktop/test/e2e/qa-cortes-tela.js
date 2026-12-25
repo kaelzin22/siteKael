@@ -59,10 +59,14 @@ const diaRel = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return
       if (data) { await w.fill('.reg-form .data-txt', ''); await w.type('.reg-form .data-txt', data); }
       await w.fill('[name=observacao]', obs);
       const antes = await n(), total = await w.textContent('.reg-total-valor');
-      await w.click('button:has-text("Registrar entrada")'); await w.waitForTimeout(350);
+      await w.click('button:has-text("Registrar entrada")');
+      // Espera a resposta (erro na tela ou corte gravado) em vez de um tempo fixo: com a máquina ocupada 350 ms não bastavam.
+      const t0 = Date.now();
+      while (Date.now() - t0 < 4000 && !(await erroReg()) && (await n()) === antes) await w.waitForTimeout(100);
+      await w.waitForTimeout(150);
       return { criou: (await n()) - antes, erro: await erroReg(), total };
     }
-    const recusa = async (nome, d, trecho) => { const r = await registrar(d); assert.equal(r.criou, 0, nome); assert.match(r.erro, trecho, nome); ok('recusa ' + nome); };
+    const recusa = async (nome, d, trecho) => { const r = await registrar(d); assert.equal(r.criou, 0, `${nome}: criou ${r.criou} (erro "${r.erro}")`); assert.match(r.erro, trecho, `${nome}: erro "${r.erro}"`); ok('recusa ' + nome); };
     await recusa('peças 0', { pecas: '0' }, /total de peças/);
     await recusa('peças letras', { pecas: 'abc' }, /total de peças/);
     await recusa('valor letras', { valor: 'abc' }, /Valor por peça/);

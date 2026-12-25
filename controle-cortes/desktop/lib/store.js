@@ -541,7 +541,13 @@ function criarStore({ pastaBase, cofre = null, relogio = () => new Date() }) {
       try { nomes = fs.readdirSync(pastaContas); } catch { return []; }
       const lista = [];
       for (const n of nomes) {
-        const d = ler(path.join(pastaContas, n, 'dados.json'));
+        let d;
+        try { d = ler(path.join(pastaContas, n, 'dados.json'), true); } catch {
+          // Arquivo existe mas está travado (antivírus/OneDrive): a conta continua aparecendo — sumir da tela
+          // inicial faria a pessoa achar que perdeu tudo. Ao entrar, aparece o aviso de arquivo em uso.
+          lista.push({ usuario: n, nome: n });
+          continue;
+        }
         if (d) lista.push({ usuario: d.conta.usuario, nome: String(d.conta.nome || d.conta.usuario) });
       }
       return lista.sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
