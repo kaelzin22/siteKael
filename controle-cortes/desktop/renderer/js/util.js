@@ -96,7 +96,7 @@
     if (s < 60) return 'agora mesmo';
     if (s < 3600) return `há ${Math.round(s / 60)} min`;
     if (s < 86400) return `há ${Math.round(s / 3600)} h`;
-    const d = Math.round(s / 86400); return d === 1 ? 'ontem' : `há ${d} dias`;
+    const d = Math.round(s / 86400); return d === 1 ? 'ontem' : `há ${fmtNum(d)} dias`;
   };
   function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
 
@@ -334,7 +334,8 @@
   }
 
   // ---------- Autocompletar ----------
-  const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+  // Igual ao núcleo (lib/corte.js normalizar): espaços repetidos contam como um ("Loja  Bela" = "Loja Bela").
+  const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
   function autocompletar(input, obterLista, aoEscolher) {
     const lista = h('ul', { class: 'auto-lista', hidden: true, attrs: { role: 'listbox' } });
     input.setAttribute('autocomplete', 'off');

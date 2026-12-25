@@ -279,8 +279,8 @@
     let ic, txt, cls;
     if (s.online == null) { ic = 'nuvem'; cls = 'enviando'; txt = 'Conectando...'; }
     else if (s.sincronizando) { ic = 'atualizar'; cls = 'enviando'; txt = 'Sincronizando...'; }
-    else if (!s.online) { ic = 'nuvemOff'; cls = 'off'; txt = s.pendentes ? `Offline · ${s.pendentes} pendente${s.pendentes > 1 ? 's' : ''}` : 'Offline'; }
-    else if (s.pendentes > 0) { ic = 'atualizar'; cls = 'enviando'; txt = `${s.pendentes} pendente${s.pendentes > 1 ? 's' : ''}`; }
+    else if (!s.online) { ic = 'nuvemOff'; cls = 'off'; txt = s.pendentes ? `Offline · ${UI.fmtNum(s.pendentes)} pendente${s.pendentes > 1 ? 's' : ''}` : 'Offline'; }
+    else if (s.pendentes > 0) { ic = 'atualizar'; cls = 'enviando'; txt = `${UI.fmtNum(s.pendentes)} pendente${s.pendentes > 1 ? 's' : ''}`; }
     // A última rodada falhou com internet (nuvem com defeito, disco cheio ao gravar o que chegou): não diz "Sincronizado".
     else if (s.erro) { ic = 'alerta'; cls = 'enviando'; txt = 'Não sincronizado'; }
     else { ic = 'nuvemOk'; cls = 'ok'; txt = 'Sincronizado'; }

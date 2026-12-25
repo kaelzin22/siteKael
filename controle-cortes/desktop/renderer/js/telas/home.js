@@ -143,7 +143,8 @@
       rodapeMov.hidden = bMais.hidden && bMenos.hidden;
     }
     carregarMovs();
-    setTimeout(() => form.cliente.focus(), 50);
+    // Já clicou num campo da tela (computador lento: o timer atrasa): o foco não é puxado de volta para o Cliente.
+    setTimeout(() => { if (!alvo.contains(document.activeElement)) form.cliente.focus(); }, 50);
 
     // Perfil renomeado (aqui ou em outro computador): o formulário em andamento não é apagado.
     function perfilMudou(nome) { olaEl.textContent = `Olá, ${String(nome || '').split(' ')[0]}`; quemEl.textContent = nome; }

@@ -2,7 +2,7 @@
 'use strict';
 (function () {
   const UI = window.UI;
-  const { h, icone, limpar, fmtData, fmtNum, fmtReal, totalCorte, diasEmEstoque, estadoVazio, carregando } = UI;
+  const { h, icone, limpar, fmtData, fmtNum, fmtReal, totalCorte, diasEmEstoque, estadoVazio, carregando, norm } = UI;
   const cc = () => window.cc;
   // ordemDias: 'mais' = há mais tempo em estoque primeiro (padrão); 'menos' = há menos tempo primeiro.
   const memoria = { aberto: true, cliente: null, ordemDias: 'mais' };
@@ -55,6 +55,9 @@
     });
 
     let resumo = null;
+    // O núcleo junta "Hotel Mar" e "hotel mar" num grupo só, com o nome do primeiro corte: esse nome pode mudar
+    // (baixa no corte que dava o nome) e o cliente escolhido não pode se perder por isso.
+    const escolhido = (cliente) => memoria.cliente != null && norm(cliente) === norm(memoria.cliente);
 
     function stat(ic, rotulo, valor, det) {
       return h('div', { class: 'stat' },
@@ -83,13 +86,14 @@
       l.forEach((x) => {
         const barra = h('span', { class: 'barra-cheia' });
         barra.style.width = Math.max(3, Math.round((x.valor_centavos / max) * 100)) + '%';
-        const b = h('button', { class: ['porcli-linha', memoria.cliente === x.cliente && 'sel'], type: 'button', data: { chave: 'cliente:' + x.cliente }, attrs: { 'aria-pressed': String(memoria.cliente === x.cliente) } },
+        const sel = escolhido(x.cliente);
+        const b = h('button', { class: ['porcli-linha', sel && 'sel'], type: 'button', data: { chave: 'cliente:' + x.cliente }, attrs: { 'aria-pressed': String(sel) } },
           h('span', { class: 'porcli-nome' }, h('span', { class: 'radio' }), h('span', { text: x.cliente })),
           h('span', { class: 'porcli-barra' }, barra),
           h('span', { class: 'num', text: fmtNum(x.cortes) }),
           h('span', { class: 'num', text: fmtNum(x.pecas), title: UI.plural(x.pecas, 'peça') }),
           h('span', { class: 'num forte', text: fmtReal(x.valor_centavos), title: fmtReal(x.valor_centavos) }));
-        b.addEventListener('click', () => { memoria.cliente = memoria.cliente === x.cliente ? null : x.cliente; desenharPorCliente(); carregarLista(); });
+        b.addEventListener('click', () => { memoria.cliente = escolhido(x.cliente) ? null : x.cliente; desenharPorCliente(); carregarLista(); });
         porCliCorpo.appendChild(b);
       });
       devolverFoco();
@@ -97,7 +101,7 @@
 
     function desenharFiltro() {
       limpar(filtroEl);
-      const sel = memoria.cliente && resumo && resumo.porCliente.find((x) => x.cliente === memoria.cliente);
+      const sel = memoria.cliente && resumo && resumo.porCliente.find((x) => escolhido(x.cliente));
       if (!sel) { filtroEl.hidden = true; tituloLista.textContent = 'Cortes em estoque'; return; }
       tituloLista.textContent = 'Cortes em estoque de ' + sel.cliente;
       filtroEl.hidden = false;
@@ -147,7 +151,7 @@
     async function atualizar() {
       try { resumo = await cc().estoque.resumo(); }
       catch (err) { if (!UI.app.tratarErro(err, true)) limpar(corpo).appendChild(estadoVazio({ icone: 'alerta', titulo: 'Não foi possível carregar', texto: err.message })); return; }
-      if (memoria.cliente && !resumo.porCliente.some((x) => x.cliente === memoria.cliente)) memoria.cliente = null;
+      if (memoria.cliente) { const g = resumo.porCliente.find((x) => escolhido(x.cliente)); memoria.cliente = g ? g.cliente : null; }
       desenharCards(); desenharPorCliente(); await carregarLista();
     }
     atualizar();

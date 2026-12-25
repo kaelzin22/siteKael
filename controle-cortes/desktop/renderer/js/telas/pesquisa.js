@@ -88,7 +88,7 @@
     }));
     bLimpar.addEventListener('click', () => { inCli.value = ''; inRef.value = ''; buscar(); inCli.focus(); });
     buscar();
-    setTimeout(() => inCli.focus(), 50);
+    setTimeout(() => { if (!alvo.contains(document.activeElement)) inCli.focus(); }, 50); // já clicou num campo: não puxa o foco
     return { atualizar: buscar };
   }
 

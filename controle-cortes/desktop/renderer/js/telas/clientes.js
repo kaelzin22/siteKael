@@ -27,9 +27,9 @@
     // dias_restantes do back-end nunca é negativo; com pago_ate calculamos aqui para mostrar "venceu há N dias".
     const d = x.pago_ate ? UI.diasEntre(hojeBrasil(), x.pago_ate) : (typeof x.dias_restantes === 'number' ? x.dias_restantes : null);
     if (d == null) return '';
-    if (d < 0) return d === -1 ? 'venceu ontem' : `venceu há ${-d} dias`;
+    if (d < 0) return d === -1 ? 'venceu ontem' : `venceu há ${fmtNum(-d)} dias`;
     if (d === 0) return 'vence hoje';
-    return d === 1 ? 'falta 1 dia' : `faltam ${d} dias`;
+    return d === 1 ? 'falta 1 dia' : `faltam ${fmtNum(d)} dias`;
   }
   function ultimoPagamento(x) {
     const u = x.ultimo_pagamento;

@@ -42,9 +42,9 @@
   }
   function textoDias(d) {
     if (typeof d !== 'number') return '—';
-    if (d < 0) return d === -1 ? 'venceu ontem' : `venceu há ${-d} dias`;
+    if (d < 0) return d === -1 ? 'venceu ontem' : `venceu há ${UI.fmtNum(-d)} dias`;
     if (d === 0) return 'vence hoje';
-    return d === 1 ? 'falta 1 dia' : `faltam ${d} dias`;
+    return d === 1 ? 'falta 1 dia' : `faltam ${UI.fmtNum(d)} dias`;
   }
 
   // mostrar(raiz, {login, podeVoltar, novaConta, venceu}) → {aoSync, desmontar}

@@ -45,7 +45,8 @@
   const diasEntre = (a, b) => Math.round((Date.parse(b + 'T12:00:00') - Date.parse(a + 'T12:00:00')) / 86400000);
   // Como a nuvem: 31/01 + 1 mês = 28/02 (último dia do mês).
   const somarMes = (iso) => { const [a, m, d] = iso.split('-').map(Number); const x = new Date(Date.UTC(a, m, 1)); x.setUTCDate(Math.min(d, new Date(Date.UTC(a, m + 1, 0)).getUTCDate())); return x.toISOString().slice(0, 10); };
-  const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+  // Como o núcleo (lib/corte.js normalizar): sem acento, minúsculas, espaços repetidos contam como um.
+  const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
   const copia = (o) => (o == null ? o : JSON.parse(JSON.stringify(o)));
   function falha(mensagem, codigo) { const e = new Error(mensagem); e.codigo = codigo; return e; }
 
@@ -342,7 +343,7 @@
       },
       async desfazerBaixa(id) {
         await latencia(); const p = exigirPerfil();
-        const c = achar(id); Object.assign(c, { data_saida: null, saida_por: null, alterado_por: p.nome, alterado_em: agoraIso() }); mudou(); return comTotal(c);
+        const c = achar(id); Object.assign(c, { data_saida: null, saida_por: '', alterado_por: p.nome, alterado_em: agoraIso() }); mudou(); return comTotal(c);
       },
       async excluir(id) { await latencia(); exigirPerfil(); const c = achar(id); c.excluido = 1; mudou(); return { ok: true }; },
       async pesquisar({ cliente, referencia, status = 'todos', limite = 200 } = {}) {
@@ -370,22 +371,23 @@
         await latencia(); exigirPerfil();
         const est = vivos().filter((c) => !c.data_saida);
         const por = {};
+        // Como o núcleo: "Hotel" e "hotel" são o mesmo cliente (nome do primeiro corte); lista em ordem alfabética.
         est.forEach((c) => {
-          const k = c.cliente; por[k] = por[k] || { cliente: k, cortes: 0, pecas: 0, valor_centavos: 0 };
+          const k = norm(c.cliente); por[k] = por[k] || { cliente: c.cliente, cortes: 0, pecas: 0, valor_centavos: 0 };
           por[k].cortes++; por[k].pecas += c.total_pecas; por[k].valor_centavos += c.total_pecas * c.valor_peca_centavos;
         });
         return {
           cortes: est.length, pecas: est.reduce((s, c) => s + c.total_pecas, 0),
           valor_centavos: est.reduce((s, c) => s + c.total_pecas * c.valor_peca_centavos, 0),
-          porCliente: Object.values(por).sort((a, b) => b.valor_centavos - a.valor_centavos),
+          porCliente: Object.values(por).sort((a, b) => a.cliente.localeCompare(b.cliente, 'pt-BR')),
         };
       },
       async listar({ cliente } = {}) {
         await latencia(); exigirPerfil();
-        return vivos().filter((c) => !c.data_saida && (!cliente || c.cliente === cliente)).sort(ORDENS.estoque).map(comTotal);
+        return vivos().filter((c) => !c.data_saida && (!cliente || norm(c.cliente) === norm(cliente))).sort(ORDENS.estoque).map(comTotal);
       },
     },
-    async clientes() { await latencia(); return [...new Set(vivos().map((c) => c.cliente))].sort((a, b) => a.localeCompare(b, 'pt-BR')); },
+    async clientes() { await latencia(); const m = new Map(); vivos().forEach((c) => { if (!m.has(norm(c.cliente))) m.set(norm(c.cliente), c.cliente); }); return [...m.values()].sort((a, b) => a.localeCompare(b, 'pt-BR')); },
     backup: {
       async info() { await latencia(); return { pasta: `C:\\Users\\Usuario\\Documents\\BN Estoque\\${contaAtual().usuario}`, arquivo: 'backup-bn-estoque.json', ultimoSalvo: ultimoBackup }; },
       async baixar() { await espera(350); return { arquivo: 'C:\\Users\\Usuario\\Desktop\\backup-bn-estoque.json' }; },

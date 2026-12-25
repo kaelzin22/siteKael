@@ -199,7 +199,7 @@
           // "ignorados" inclui os que já estão iguais ou mais novos aqui, os excluídos e as baixas de mais de 12 meses.
           const partes = r.importados == null ? [] : [r.importados ? `${UI.plural(r.importados, 'corte restaurado', 'cortes restaurados')}` : 'nenhum corte precisou ser restaurado'];
           if (r.ignorados) partes.push(`${UI.plural(r.ignorados, 'ignorado')} (já atualizados aqui, excluídos ou com saída há mais de 12 meses)`);
-          if (r.invalidos) partes.push((r.invalidos === 1 ? '1 com dados inválidos não pôde ser lido' : `${r.invalidos} com dados inválidos não puderam ser lidos`));
+          if (r.invalidos) partes.push((r.invalidos === 1 ? '1 com dados inválidos não pôde ser lido' : `${UI.fmtNum(r.invalidos)} com dados inválidos não puderam ser lidos`));
           toast(partes.length ? `Backup carregado: ${partes.join('; ')}.` : 'Backup carregado.', r.invalidos ? 'info' : 'ok');
           atualizarInfo();
         }
@@ -271,9 +271,9 @@
     limpar(corpo).append(
       h('div', { class: 'assin-topo' },
         h('div', { class: ['contagem', 'contagem-' + nivel] },
-          h('span', { class: 'contagem-num', text: typeof d === 'number' ? String(Math.max(0, d)) : '—' }),
+          h('span', { class: 'contagem-num', text: typeof d === 'number' ? UI.fmtNum(Math.max(0, d)) : '—' }),
           h('div', { class: 'contagem-txt' },
-            h('strong', { text: typeof d === 'number' ? (vencida || d < 0 ? 'Vencida' : d === 0 ? 'Vence hoje' : d === 1 ? 'Falta 1 dia' : `Faltam ${d} dias`) : 'Sem pagamento ainda' }),
+            h('strong', { text: typeof d === 'number' ? (vencida || d < 0 ? 'Vencida' : d === 0 ? 'Vence hoje' : d === 1 ? 'Falta 1 dia' : `Faltam ${UI.fmtNum(d)} dias`) : 'Sem pagamento ainda' }),
             h('span', { text: e.pago_ate ? `Pago até ${fmtData(e.pago_ate)}` : 'Faça o primeiro pagamento para liberar.' }),
             h('span', { class: 'contagem-barra' }, barra))),
         h('div', { class: 'assin-grade' },
