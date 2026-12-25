@@ -32,6 +32,7 @@
 
   // ---------- Fluxo ----------
   function mostrarInicial() {
+    estado.aberturas = (estado.aberturas || 0) + 1; // conta fechada: respostas atrasadas da conta anterior são ignoradas
     estado.login = null; estado.tela = null; estado.aba = 'home'; estado.sync = null; // a próxima conta começa sem o estado de sincronização desta
     trocarFase('inicial');
     document.body.className = 'fora';
@@ -278,17 +279,22 @@
     else if (!s.online) { ic = 'nuvemOff'; cls = 'off'; txt = s.pendentes ? `Offline · ${s.pendentes} pendente${s.pendentes > 1 ? 's' : ''}` : 'Offline'; }
     else if (s.pendentes > 0) { ic = 'atualizar'; cls = 'enviando'; txt = `${s.pendentes} pendente${s.pendentes > 1 ? 's' : ''}`; }
     else { ic = 'nuvemOk'; cls = 'ok'; txt = 'Sincronizado'; }
-    b.className = 'sync sync-' + cls;
+    b.className = 'sync sync-' + cls + (b.classList.contains('girando') ? ' girando' : ''); // "girando" = clique em andamento (barra o 2º clique)
     b.title = (s.online ? 'Online' : 'Sem internet') + (s.ultimaSync ? ` · última sincronização ${fmtDataHora(s.ultimaSync)} (${tempoAtras(s.ultimaSync)})` : '') + ' · clique para sincronizar agora';
     limpar(b).append(h('span', { class: 'sync-ponto' }), icone(ic, 17, ic === 'atualizar' ? 'sync-ic gira' : 'sync-ic'), h('span', { text: txt }));
   }
 
   async function sincronizarAgora() {
-    if (els.sync.classList.contains('girando')) return;
-    els.sync.classList.add('girando');
+    const b = els.sync;
+    if (b.classList.contains('girando')) return;
+    b.classList.add('girando');
     const estavaOnline = !!(estado.sync && estado.sync.online); // ficou sem internet agora: o aviso da mudança já aparece
+    // A rodada pode levar até 2 minutos com a internet ruim. Se a pessoa saiu da conta nesse meio tempo (e talvez já
+    // abriu de novo), a resposta atrasada é da conta fechada ("A conta foi fechada neste computador"): não derruba a nova.
+    const abertura = estado.aberturas;
     try {
       const s = await cc().sync.agora();
+      if (abertura !== estado.aberturas) return;
       if (s) { estado.sync = s; if (s.precisaPagar === true) return venceu(); desenharSync(); }
       // A rodada não lança erro: sem internet ou nuvem com defeito vêm em s.erro (nada foi perdido; tenta de novo sozinho).
       if (s && s.erro) {
@@ -301,8 +307,8 @@
       }
       toast('Sincronizado com a nuvem.');
       if (estado.tela && estado.tela.atualizar) estado.tela.atualizar();
-    } catch (err) { tratarErro(err); }
-    finally { if (els.sync) els.sync.classList.remove('girando'); }
+    } catch (err) { if (abertura === estado.aberturas) tratarErro(err); }
+    finally { b.classList.remove('girando'); }
   }
 
   function irPara(aba) {

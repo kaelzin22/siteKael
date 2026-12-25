@@ -176,6 +176,7 @@
 
   // ---------- Modais ----------
   const modaisAbertos = [];
+  let numModal = 0; // id do título (nome do diálogo para o leitor de tela)
   const focaveis = (el) => [...el.querySelectorAll('button, input, textarea, select, a[href], [tabindex]')]
     .filter((x) => x.tabIndex >= 0 && !x.disabled && x.getClientRects().length);
   document.addEventListener('keydown', (e) => {
@@ -201,10 +202,11 @@
     const fundo = h('div', { class: 'modal-fundo' });
     const btnX = h('button', { class: 'modal-x', type: 'button', title: 'Fechar', attrs: { 'aria-label': 'Fechar' } }, icone('x', 18));
     const anterior = document.activeElement; // o foco volta para cá ao fechar
-    const caixa = h('div', { class: ['modal', 'modal-' + largura, classe], attrs: { role: 'dialog', 'aria-modal': 'true', tabindex: '-1' } },
+    const idTitulo = 'modal-titulo-' + (++numModal);
+    const caixa = h('div', { class: ['modal', 'modal-' + largura, classe], attrs: { role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': idTitulo, tabindex: '-1' } },
       h('div', { class: 'modal-topo' },
         ic ? h('div', { class: 'modal-ic' }, icone(ic, 20)) : null,
-        h('div', { class: 'modal-titulos' }, h('h2', { text: titulo }), subtitulo ? h('p', { text: subtitulo }) : null),
+        h('div', { class: 'modal-titulos' }, h('h2', { text: titulo, attrs: { id: idTitulo } }), subtitulo ? h('p', { text: subtitulo }) : null),
         btnX),
       h('div', { class: 'modal-corpo' }, corpo),
       rodape && rodape.length ? h('div', { class: 'modal-rodape' }, rodape) : null);

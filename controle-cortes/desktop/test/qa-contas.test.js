@@ -356,3 +356,23 @@ test('backup antigo não traz de volta corte excluído (aqui ou em computador no
   await esperar(50);
   assert.ok((await B.nucleo.backup.info()).ultimoSalvo, 'computador novo já grava o backup com o que veio da nuvem');
 });
+
+test('"Sincronizar agora" lento + sair e abrir a conta de novo: o resultado atrasado não derruba a conta reaberta', async (t) => {
+  const nuvem = await subir();
+  t.after(() => nuvem.fechar());
+  const A = computador(nuvem, 'A');
+  t.after(() => A.nucleo.encerrar());
+  const p = await contaPronta(nuvem, A, 'contalenta');
+  A.rede.travarSync = true;
+  const lenta = A.nucleo.sync.agora();
+  await esperar(20);
+  await A.nucleo.sairDaConta();
+  await A.nucleo.entrar({ usuario: 'contalenta', senha: 'segredo1' });
+  await A.nucleo.perfis.escolher(p.id);
+  A.rede.travarSync = false;
+  A.rede.soltar();
+  const r = await lenta;
+  assert.equal(typeof r, 'object');
+  assert.ok(A.nucleo._ativo(), 'a conta reaberta continua aberta');
+  assert.equal((await A.nucleo.sync.agora()).erro, null);
+});

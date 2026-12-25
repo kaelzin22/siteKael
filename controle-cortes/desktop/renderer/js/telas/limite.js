@@ -42,14 +42,24 @@
         h('span', { class: 'limite-uso-nome', text: a.nome || 'Computador' }),
         h('span', { class: 'limite-uso-quando', text: a.ultimo_acesso ? 'ativo em ' + fmtDataHora(a.ultimo_acesso) : '' }))));
     }
+    // Internet ruim: a sincronização pode levar até 2 minutos. O botão não fica preso esse tempo todo: em 15 s ele
+    // volta (a tela continua tentando sozinha e libera pelo evento sync quando houver vaga).
+    let tentativa = 0;
     bTentar.addEventListener('click', async () => {
+      const n = ++tentativa;
       ocupado(bTentar, true);
+      const lento = setTimeout(() => {
+        if (!vivo || n !== tentativa) return;
+        ocupado(bTentar, false);
+        toast('A nuvem está demorando para responder. Esta tela continua tentando sozinha e libera assim que houver vaga.', 'info');
+      }, 15_000);
       try {
         const s = await cc().sync.agora();
+        if (!vivo) return; // saiu da espera (ex.: "Sair da conta") antes da resposta: ela é da conta fechada
         if (s && s.limiteEmUso === false) UI.app.liberouUso(); // o evento sync também faz isso
-        else { toast(s && s.erro === 'SEM_INTERNET' ? 'Sem internet. Conecte-se para tentar de novo.' : 'Ainda não há vaga. Feche o programa em um dos outros computadores.', 'info'); carregarLista(); }
-      } catch (err) { if (!UI.app.tratarErro(err, true)) toast(err.message, 'erro'); }
-      finally { if (vivo) ocupado(bTentar, false); }
+        else if (n === tentativa) { toast(s && s.erro === 'SEM_INTERNET' ? 'Sem internet. Conecte-se para tentar de novo.' : 'Ainda não há vaga. Feche o programa em um dos outros computadores.', 'info'); carregarLista(); }
+      } catch (err) { if (vivo && !UI.app.tratarErro(err, true) && n === tentativa) toast(err.message, 'erro'); }
+      finally { clearTimeout(lento); if (vivo && n === tentativa) ocupado(bTentar, false); }
     });
     carregarLista();
     const timer = setInterval(carregarLista, 30_000);

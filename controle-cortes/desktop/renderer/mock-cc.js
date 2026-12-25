@@ -391,7 +391,7 @@
       async estado() { await espera(30); return estadoSync(); },
       async agora() {
         await espera(600);
-        if (!sync.online) throw falha('Sem internet no momento. As alterações ficam guardadas e sobem depois.', 'SEM_INTERNET');
+        if (!sync.online) return { ...estadoSync(), erro: 'SEM_INTERNET' }; // como o app: a rodada não lança erro, avisa em "erro"
         if (limiteUsoDemo && contaAtual().aparelhos.filter((x) => !x.este && x.em_uso).length < 3) limiteUsoDemo = false; // abriu vaga
         if (limiteUsoDemo) { emitirSync(); return estadoSync(); }
         sync.pendentes = 0; sync.ultimaSync = agoraIso(); emitirSync(); return estadoSync();

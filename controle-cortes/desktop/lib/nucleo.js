@@ -673,6 +673,9 @@ function criarNucleo({
     async agora() {
       const a = exigirConta();
       await a.sync.agora();
+      // A pessoa fechou e abriu a conta de novo durante a rodada: o resultado atrasado é da conta antiga e não
+      // pode derrubar a que está aberta agora — devolve o estado da atual.
+      if (ativo && ativo !== a) return sync.estado();
       // A nuvem encerrou a sessão durante a rodada (a conta já foi fechada e a tela avisada).
       if (ativo !== a) throw new ErroApp('A conta foi fechada neste computador. Entre de novo com a senha da conta.', 'SESSAO_EXPIRADA');
       return sync.estado();

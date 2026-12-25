@@ -54,7 +54,14 @@ async function subirNuvemProcesso() {
 /** fetch que pode "perder a internet". */
 function redeControlavel() {
   const rede = { offline: false };
-  rede.fetch = (...args) => (rede.offline ? Promise.reject(new TypeError('fetch failed')) : globalThis.fetch(...args));
+  // `travarSync`: a sincronização fica pendurada até `soltar()` (nuvem lenta); o resto da rede segue normal.
+  const presos = [];
+  rede.soltar = () => { for (const f of presos.splice(0)) f(); };
+  rede.fetch = (...args) => {
+    if (rede.offline) return Promise.reject(new TypeError('fetch failed'));
+    if (rede.travarSync && String(args[0]).includes('/v1/sync')) return new Promise((_, rej) => presos.push(() => rej(new TypeError('fetch failed'))));
+    return globalThis.fetch(...args);
+  };
   return rede;
 }
 
