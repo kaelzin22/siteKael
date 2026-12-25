@@ -86,6 +86,7 @@ function criarSincronizador({ chamar, conta, aoMudar = () => {}, antesDeSincroni
 
   async function ciclo() {
     estado.sincronizando = true;
+    estado.recebidos = 0; // o aviso 'sincronizando' não repete a contagem da rodada anterior
     avisar();
     try {
       seguir();
