@@ -143,7 +143,8 @@
       const bNao = botao({ texto: 'Cancelar' });
       const m = abrirModal({ titulo, subtitulo: `${x.nome} · @${x.usuario}`, icone: ic, largura: 'p', corpo: form, rodape: [bNao, bOk], classe: perigo ? 'modal-perigo' : '' });
       bNao.addEventListener('click', () => m.fechar());
-      setTimeout(() => { const alvoFoco = extras ? form.querySelector('input:not([type=date]), textarea') : form.senha_admin; if (alvoFoco) alvoFoco.focus(); }, 40);
+      // Reforço do foco inicial — só se ele não está num campo do formulário (a pessoa já clicou na senha: não puxa de volta).
+      setTimeout(() => { const alvoFoco = extras ? form.querySelector('input:not([type=date]), textarea') : form.senha_admin; if (alvoFoco && !form.contains(document.activeElement)) alvoFoco.focus(); }, 40);
       form.addEventListener('submit', async (e) => {
         e.preventDefault();
         let dados = {};

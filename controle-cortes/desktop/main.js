@@ -49,7 +49,7 @@ if (!app.requestSingleInstanceLock()) {
       width: 1280,
       height: 800,
       minWidth: 1024,
-      minHeight: 640,
+      minHeight: 560, // notebook 1366x768 com o Windows em 125%: só ~574 px úteis de altura
       useContentSize: true, // tamanhos valem para a área útil (sem bordas do Windows): 1024 px de verdade
       backgroundColor: '#eef2f7',
       title: 'BN ESTOQUE',

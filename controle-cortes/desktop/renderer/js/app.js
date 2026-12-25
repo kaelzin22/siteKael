@@ -170,7 +170,8 @@
     if ((s.recebidos > 0 || s.recebidas > 0) && estado.tela && estado.tela.atualizar) {
       if (UI.temModalAberto()) estado.atualizarAoFecharModal = true; else estado.tela.atualizar();
     }
-    if (antes && typeof antes.online === 'boolean' && typeof s.online === 'boolean' && antes.online !== s.online) {
+    // Nuvem respondeu com erro (500): há conexão, mas nada sincronizou — não anuncia "restabelecida".
+    if (antes && typeof antes.online === 'boolean' && typeof s.online === 'boolean' && antes.online !== s.online && !(s.online && s.erro)) {
       toast(s.online ? 'Conexão restabelecida. Sincronizando...' : 'Sem internet. Você pode continuar usando; as alterações sobem depois.', s.online ? 'ok' : 'info');
     }
   }
@@ -238,7 +239,13 @@
   function alternarMenu() { const abrir = els.menu.hidden; els.menu.hidden = !abrir; els.perfilBtn.setAttribute('aria-expanded', String(abrir)); els.perfilBtn.classList.toggle('aberto', abrir); }
   function fecharMenu() { if (!els.menu) return; els.menu.hidden = true; if (els.perfilBtn) { els.perfilBtn.setAttribute('aria-expanded', 'false'); els.perfilBtn.classList.remove('aberto'); } }
   document.addEventListener('click', (e) => { if (els.menu && !els.menu.hidden && !els.menu.contains(e.target)) fecharMenu(); });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') fecharMenu(); });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    // Esc com o foco num item do menu: o item some junto com o menu; o foco volta ao botão do perfil.
+    const noMenu = els.menu && !els.menu.hidden && els.menu.contains(document.activeElement);
+    fecharMenu();
+    if (noMenu && els.perfilBtn) els.perfilBtn.focus();
+  });
   // Teclado: Tab para fora do botão/menu do perfil fecha o menu (não fica aberto por cima da tela). No keyup o foco
   // já mudou. Só o Tab da pessoa: um foco feito pelo programa (o Cliente ao abrir a Home) não fecha o menu.
   document.addEventListener('keyup', (e) => {
@@ -279,9 +286,19 @@
   async function sincronizarAgora() {
     if (els.sync.classList.contains('girando')) return;
     els.sync.classList.add('girando');
+    const estavaOnline = !!(estado.sync && estado.sync.online); // ficou sem internet agora: o aviso da mudança já aparece
     try {
       const s = await cc().sync.agora();
       if (s) { estado.sync = s; if (s.precisaPagar === true) return venceu(); desenharSync(); }
+      // A rodada não lança erro: sem internet ou nuvem com defeito vêm em s.erro (nada foi perdido; tenta de novo sozinho).
+      if (s && s.erro) {
+        if (tratarErro({ codigo: s.erro }, true)) return; // sem vaga, sessão encerrada etc.: a tela muda
+        if (s.erro === 'SEM_INTERNET' && estavaOnline) return;
+        toast(s.erro === 'SEM_INTERNET'
+          ? 'Sem internet. As alterações ficam guardadas neste computador e sobem quando a conexão voltar.'
+          : 'Não foi possível sincronizar agora. As alterações ficam guardadas neste computador e o programa tenta de novo sozinho.', 'info');
+        return;
+      }
       toast('Sincronizado com a nuvem.');
       if (estado.tela && estado.tela.atualizar) estado.tela.atualizar();
     } catch (err) { tratarErro(err); }

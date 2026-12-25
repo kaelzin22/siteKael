@@ -249,10 +249,18 @@
   const aoFecharModais = (fn) => ouvintesFechou.push(fn); // chamado quando o último modal aberto fecha
   const temModalAberto = () => modaisAbertos.length > 0;
   // Lista redesenhada (sincronização) com o foco numa linha: devolve o foco à mesma linha (data-chave) depois.
+  // A linha saiu da lista (baixa no Estoque, excluído): o foco vai para a linha que ficou no lugar dela.
   function guardarFocoLinha(container) {
     const a = document.activeElement;
     const chave = a && a !== container && container.contains(a) && a.dataset ? a.dataset.chave : null;
-    return () => { if (!chave) return; const el = [...container.querySelectorAll('[data-chave]')].find((x) => x.dataset.chave === chave); if (el) el.focus(); };
+    const pos = chave ? [...container.querySelectorAll('[data-chave]')].indexOf(a) : -1;
+    return () => {
+      if (!chave) return;
+      const linhas = [...container.querySelectorAll('[data-chave]')];
+      const el = linhas.find((x) => x.dataset.chave === chave);
+      if (el) { el.focus(); return; }
+      if (pos >= 0 && linhas.length && (document.activeElement === document.body || !document.activeElement)) linhas[Math.min(pos, linhas.length - 1)].focus();
+    };
   }
   function fecharTodosModais() { [...modaisAbertos].reverse().forEach((m) => m.fechar()); }
 

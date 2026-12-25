@@ -27,17 +27,18 @@ function servir(raiz, porta, html) {
 const esperar = (ms) => new Promise((ok) => setTimeout(ok, ms));
 
 async function percorrer(browser, rotulo, sandbox, cenario = '') {
-  const pApp = 30000 + Math.floor(Math.random() * 10000), pPai = pApp + 1;
-  const sApp = await servir(RENDERER, pApp);
+  // Porta 0: o sistema escolhe uma livre (porta sorteada já colidiu com outra em uso — EADDRINUSE).
+  const sApp = await servir(RENDERER, 0);
+  const pApp = sApp.address().port;
   const src = `http://127.0.0.1:${pApp}/index.html${cenario}`;
-  const sPai = await servir(null, pPai, `<!doctype html><html><body style="margin:0"><iframe id="f" src="${src}" ${sandbox ? `sandbox="${sandbox}"` : ''} style="width:1280px;height:800px;border:0"></iframe></body></html>`);
+  const sPai = await servir(null, 0, `<!doctype html><html><body style="margin:0"><iframe id="f" src="${src}" ${sandbox ? `sandbox="${sandbox}"` : ''} style="width:1280px;height:800px;border:0"></iframe></body></html>`);
   const page = await browser.newPage({ viewport: { width: 1300, height: 820 } });
   const erros = [];
   page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') erros.push(`${m.type()}: ${m.text().slice(0, 200)}`); });
   page.on('pageerror', (e) => erros.push('pageerror: ' + e.message));
   const fecharTudo = async () => { await page.close(); sApp.close(); sPai.close(); };
   try {
-    await page.goto(`http://localhost:${pPai}/`);
+    await page.goto(`http://localhost:${sPai.address().port}/`);
     let f = null;
     for (let i = 0; i < 50 && !f; i++) { f = page.frames().find((x) => x.url().startsWith(`http://127.0.0.1:${pApp}`)); if (!f) await esperar(100); }
     await f.waitForSelector('#raiz > *');

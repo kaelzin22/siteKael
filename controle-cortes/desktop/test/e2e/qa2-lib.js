@@ -16,7 +16,7 @@ const BASE = process.env.QA2_DIR || '/tmp/claude-0/s/645939933485/scratchpad/qa-
 function criarAmbiente(nome) {
   const dir = path.join(BASE, nome + '-' + Date.now().toString(36));
   fs.mkdirSync(path.join(dir, 'shots'), { recursive: true });
-  const porta = 20000 + Math.floor(Math.random() * 20000);
+  const porta = 20000 + Math.floor(Math.random() * 12000); // abaixo de 32768 (portas efêmeras do Linux: conexões de saída)
   const amb = { dir, porta, url: `http://localhost:${porta}`, dataDir: path.join(dir, 'nuvem'), nuvem: null, apps: [], log: [] };
   fs.mkdirSync(amb.dataDir, { recursive: true });
   return amb;

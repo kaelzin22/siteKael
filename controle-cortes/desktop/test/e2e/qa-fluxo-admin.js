@@ -86,7 +86,13 @@ async function statusCliente() {
     await a.fill('.modal [name=senha_admin]', 'mickael2254');
     t0 = Date.now();
     await a.keyboard.press('Enter');
-    await L.esperarToast(a, 'Vencimento atualizado');
+    // 10 s (5 s às vezes não bastava com a nuvem ocupada pelas sincronizações do cliente); se falhar, diz o que o modal mostra.
+    await L.esperarToast(a, 'Vencimento atualizado', 10000).catch(async (e) => {
+      const diag = await a.evaluate(() => ({ modal: (document.querySelector('.modal') || {}).innerText, toasts: [...document.querySelectorAll('.toast')].map((t) => t.textContent) })).catch(() => null);
+      await L.foto(a, 'falha-definir-vencimento').catch(() => {});
+      console.log('DIAG definir vencimento: ' + JSON.stringify(diag).slice(0, 600));
+      throw e;
+    });
     await L.esperarFase(c, 'pagamento', 45000);
     ok(`definir vencimento ontem (dd/mm/aaaa) → cliente travou em ${Date.now() - t0} ms`);
     await a.waitForSelector(`${linha}:has-text("venceu ontem")`);
