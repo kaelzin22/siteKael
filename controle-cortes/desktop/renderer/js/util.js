@@ -134,6 +134,12 @@
       iso.value = !isNaN(d) && d.toISOString().slice(0, 10) === v ? v : '';
     }
     txt.addEventListener('input', () => {
+      // Data colada com separadores ("2026-12-05" ou "5/12/2026"): só os dígitos virava "20/26/1205" / "51/22/026".
+      const iso8601 = /^\s*(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})\s*$/.exec(txt.value);
+      const dma = /^\s*(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})\s*$/.exec(txt.value);
+      const dois = (s) => s.padStart(2, '0');
+      if (iso8601) txt.value = `${dois(iso8601[3])}/${dois(iso8601[2])}/${iso8601[1]}`;
+      else if (dma) txt.value = `${dois(dma[1])}/${dois(dma[2])}/${dma[3]}`;
       const d = txt.value.replace(/\D/g, '').slice(0, 8);
       txt.value = d.length > 4 ? `${d.slice(0, 2)}/${d.slice(2, 4)}/${d.slice(4)}` : d.length > 2 ? `${d.slice(0, 2)}/${d.slice(2)}` : d;
       lerTxt(); iso.dispatchEvent(new Event('input', { bubbles: true }));

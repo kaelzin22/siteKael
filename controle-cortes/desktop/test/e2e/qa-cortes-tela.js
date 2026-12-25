@@ -41,12 +41,14 @@ const diaRel = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return
     const usuario = 'qa_ct_' + Date.now().toString(36), senha = 'abc12345';
     await w.click('button:has-text("Criar conta")');
     await w.fill('[name=nome]', 'Lavanderia QA'); await w.fill('[name=usuario]', usuario); await w.fill('[name=senha]', senha); await w.fill('[name=senha2]', senha);
-    await w.click('button:has-text("Criar conta e continuar")'); await w.waitForTimeout(1500);
+    await w.click('button:has-text("Criar conta e continuar")');
+    // A conta só existe na nuvem quando a tela de pagamento abre (com a máquina ocupada 1,5 s fixos não bastavam).
+    await w.waitForFunction(() => window.UI.app.estado.fase === 'pagamento', null, { timeout: 20000 });
     const s = await api('POST', '/v1/entrar', { usuario, senha, device_id: crypto.randomUUID(), device_nome: 'qa-script' });
     await api('POST', '/v1/pagamento/simular', {}, s.access_token);
     await w.waitForSelector('text=Crie o primeiro perfil', { timeout: 15000 });
-    await w.fill('[name=nome]', 'Moacir'); await w.click('button:has-text("Criar perfil")'); await w.waitForTimeout(1200);
-    if (await w.locator('text=Quem está usando?').count()) await w.click('.perfil-nome:has-text("Moacir")');
+    await w.fill('[name=nome]', 'Moacir'); await w.click('button:has-text("Criar perfil")');
+    await w.click('.perfil-nome:has-text("Moacir")'); // espera a lista de perfis (em vez de 1,2 s fixos)
     await w.waitForSelector('text=Registrar corte');
 
     // ---------- Registro ----------
