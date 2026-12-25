@@ -49,6 +49,7 @@ const ESQUEMA = `
       criado_em TEXT NOT NULL,
       ultimo_acesso TEXT,
       em_uso_ate INTEGER,                -- ms Unix: computador usando a conta agora até este instante (renovado a cada sincronização)
+      familia_pendente TEXT,             -- sessão aberta no último login: ao ser usada, encerra as anteriores deste computador
       UNIQUE (conta_id, device_id)
     );
 
@@ -67,6 +68,9 @@ const ESQUEMA = `
     );
     CREATE INDEX IF NOT EXISTS idx_sessoes_familia ON sessoes(familia);
     CREATE INDEX IF NOT EXISTS idx_sessoes_conta ON sessoes(conta_id);
+    -- Entrar encerra as sessões anteriores do computador (UPDATE por aparelho_id) e remover um computador apaga
+    -- as dele em cascata: sem índice, cada login varria a tabela inteira com o servidor parado (milhões de linhas).
+    CREATE INDEX IF NOT EXISTS idx_sessoes_aparelho ON sessoes(aparelho_id);
 
     CREATE TABLE IF NOT EXISTS cortes (
       conta_id TEXT NOT NULL REFERENCES contas(id) ON DELETE CASCADE,
@@ -157,6 +161,7 @@ function abrirBanco(dataDir) {
 function migrar(db) {
   const colunas = db.prepare("SELECT name FROM pragma_table_info('aparelhos')").all().map((c) => c.name);
   if (!colunas.includes('em_uso_ate')) db.exec('ALTER TABLE aparelhos ADD COLUMN em_uso_ate INTEGER');
+  if (!colunas.includes('familia_pendente')) db.exec('ALTER TABLE aparelhos ADD COLUMN familia_pendente TEXT');
   const colSessoes = db.prepare("SELECT name FROM pragma_table_info('sessoes')").all().map((c) => c.name);
   if (!colSessoes.includes('pai')) db.exec('ALTER TABLE sessoes ADD COLUMN pai TEXT');
 }

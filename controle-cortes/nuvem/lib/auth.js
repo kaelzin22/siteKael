@@ -105,10 +105,16 @@ function montarSessao(ctx, { conta, aparelho, familia, refreshToken }) {
   };
 }
 
-function abrirSessao(ctx, conta, aparelho) {
-  const familia = crypto.randomUUID();
+function abrirSessao(ctx, conta, aparelho, familia = crypto.randomUUID()) {
   const refreshToken = novoRefresh(ctx, familia, conta.id, aparelho.id);
   return montarSessao(ctx, { conta, aparelho, familia, refreshToken });
+}
+
+/** Primeiro uso da sessão aberta no último login deste computador: encerra as sessões anteriores dele. */
+function confirmarFamilia(ctx, aparelho, familia) {
+  if (!aparelho || aparelho.familia_pendente !== familia) return;
+  ctx.db.prepare('UPDATE sessoes SET revogado = 1 WHERE aparelho_id = ? AND familia <> ? AND revogado = 0').run(aparelho.id, familia);
+  ctx.db.prepare('UPDATE aparelhos SET familia_pendente = NULL WHERE id = ? AND familia_pendente = ?').run(aparelho.id, familia);
 }
 
 const revogarFamilia = (ctx, familia) => ctx.db.prepare('UPDATE sessoes SET revogado = 1 WHERE familia = ?').run(familia);
@@ -174,13 +180,15 @@ async function entrar(ctx, corpo) {
     const atual = ctx.db.prepare('SELECT * FROM contas WHERE id = ?').get(conta.id);
     if (!atual || atual.senha_hash !== conta.senha_hash) falha(401, 'Usuário ou senha incorretos.', 'SENHA_INCORRETA');
     const aparelho = garantirAparelho(ctx, atual, deviceId, deviceNome);
-    // Um computador = uma sessão: entrar de novo encerra a sessão anterior DESTE computador. Sem isso, a pasta
-    // do app copiada para outros PCs (mesmo device_id) faria todos contarem como um só computador e furarem os
-    // limites de 5 cadastrados / 3 em uso — agora um derruba o outro. (O programa só abre uma vez por usuário do
-    // Windows e guarda só o refresh mais novo, então no uso normal a sessão anterior já não serve para nada.)
-    ctx.db.prepare('UPDATE sessoes SET revogado = 1 WHERE aparelho_id = ? AND revogado = 0').run(aparelho.id);
+    // Um computador = uma sessão: a sessão aberta agora, ao ser USADA pela primeira vez, encerra as anteriores
+    // DESTE computador (confirmarFamilia). Sem isso, a pasta do app copiada para outros PCs (mesmo device_id)
+    // faria todos contarem como um só computador e furarem os limites de 5 cadastrados / 3 em uso — assim um
+    // derruba o outro. Só no primeiro uso (e não aqui) porque a resposta do login pode se perder na rede: o
+    // programa continua com a sessão antiga e não pode ser desconectado por uma sessão que nunca recebeu.
+    const familia = crypto.randomUUID();
+    ctx.db.prepare('UPDATE aparelhos SET familia_pendente = ? WHERE id = ?').run(familia, aparelho.id);
     marcarAcesso(ctx, atual);
-    return abrirSessao(ctx, atual, aparelho);
+    return abrirSessao(ctx, atual, aparelho, familia);
   });
 }
 
@@ -220,6 +228,7 @@ function renovar(ctx, corpo) {
       return { erroDepois: ['Sessão inválida. Entre novamente.', 'SESSAO_INVALIDA'] };
     }
     const conta = db.prepare('SELECT * FROM contas WHERE id = ?').get(s.conta_id);
+    confirmarFamilia(ctx, aparelho, s.familia);
     // Marca todos os tokens ainda atuais da família como substituídos e cria o novo.
     db.prepare('UPDATE sessoes SET substituido_em = ? WHERE familia = ? AND substituido_em IS NULL').run(agoraMs, s.familia);
     const refreshToken = novoRefresh(ctx, s.familia, conta.id, aparelho.id, s.token_hash);
@@ -293,6 +302,7 @@ function tentarAutenticar(ctx, req) {
   const conta = db.prepare('SELECT * FROM contas WHERE id = ?').get(payload.c);
   const aparelho = db.prepare('SELECT * FROM aparelhos WHERE id = ? AND conta_id = ?').get(payload.a, payload.c);
   if (!conta || !aparelho) return null;
+  confirmarFamilia(ctx, aparelho, payload.f);
   return { conta, aparelho, familia: payload.f };
 }
 

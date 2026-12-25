@@ -42,7 +42,7 @@ deve atualizar este arquivo.
 | Rota | v3 |
 |---|---|
 | `POST /v1/registrar` | `{nome, usuario, senha, device_id, device_nome}` → cria conta `pendente` (sem perfis) + aparelho → **Sessão** |
-| `POST /v1/entrar` | `{usuario, senha, device_id, device_nome}` → **Sessão**. Encerra a sessão anterior do mesmo `device_id` (um computador = uma sessão; pasta do app copiada para outro PC não fura os limites) |
+| `POST /v1/entrar` | `{usuario, senha, device_id, device_nome}` → **Sessão**. Quando a sessão nova é usada pela 1ª vez (chamada autenticada ou renovação), encerra as anteriores do mesmo `device_id` (um computador = uma sessão; pasta do app copiada para outro PC não fura os limites; resposta do login perdida não desconecta o programa) |
 | **Sessão** | `{access_token, refresh_token, access_expira_em, conta:{id,nome,usuario,status,pago_ate,dias_restantes,licenca_ativa,super_admin}, perfis:[{id,nome}], licenca}` |
 | `GET /v1/eu` | `{conta, perfis, licenca}` |
 | `PUT /v1/conta` | `{nome}` (nome da conta) |

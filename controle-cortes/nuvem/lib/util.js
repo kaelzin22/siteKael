@@ -152,14 +152,23 @@ function criarLimitador({ maximo, janelaMs }) {
     if (!t || agora - t.desde > janelaMs) { t = { n: 0, desde: agora }; mapa.set(chave, t); }
     return t;
   };
+  /** Conta e devolve a "ficha" da janela (para `devolver`). */
   function contar(chave) {
     const t = atual(chave);
     t.n++;
     if (t.n > maximo) excedeu();
+    return t;
   }
   contar.conferir = (chave) => { if (atual(chave).n >= maximo) excedeu(); };
-  /** Desfaz uma contagem (tentativa contada antes de saber o resultado e que acabou não sendo erro). */
-  contar.devolver = (chave) => { const t = mapa.get(chave); if (t && t.n > 0) t.n--; };
+  /**
+   * Desfaz uma contagem (tentativa contada antes de saber o resultado e que acabou não sendo erro). Com a `ficha`
+   * de `contar`, só desconta se ainda for a mesma janela: senão um login certo contado no fim de uma janela e
+   * terminado já na seguinte apagaria uma senha errada da janela nova (rajada de logins certos na virada = limite furado).
+   */
+  contar.devolver = (chave, ficha) => {
+    const t = mapa.get(chave);
+    if (t && t.n > 0 && (ficha === undefined || t === ficha)) t.n--;
+  };
   return contar;
 }
 

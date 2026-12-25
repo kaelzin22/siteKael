@@ -183,3 +183,29 @@ test('endereço com milhares de "/" não trava o servidor (sem regex quadrática
   assert.equal((await n.chamar('GET', '/v1///')).dados.ok, true);
   assert.equal((await n.chamar('GET', '/v1/eu/')).status, 401);
 });
+
+test('resposta do login perdida na rede: o computador continua com a sessão antiga (só cai quando a nova é usada)', async (t) => {
+  const n = await subirNuvem();
+  t.after(() => n.fechar());
+  const d1 = n.novoDevice();
+  const s = await n.registrar({ device_id: d1 });
+  await n.liberar(s.conta.id);
+  const antiga = (await entrar(n, s.conta.usuario, d1)).dados;
+  assert.equal((await n.chamar('GET', '/v1/sync?desde=0', { token: antiga.access_token })).status, 200);
+  // Novo login gravado na nuvem, mas a resposta nunca chegou ao programa.
+  const perdida = (await entrar(n, s.conta.usuario, d1)).dados;
+  assert.equal((await n.chamar('GET', '/v1/sync?desde=0', { token: antiga.access_token })).status, 200);
+  const ren = await n.chamar('POST', '/v1/renovar', { corpo: { refresh_token: antiga.refresh_token, device_id: d1 } });
+  assert.equal(ren.status, 200, 'renovar a sessão antiga continua funcionando');
+  assert.equal((await n.chamar('GET', '/v1/eu', { token: ren.dados.access_token })).status, 200);
+  // Se a sessão nova for usada (clone), a antiga cai — inclusive o token renovado.
+  assert.equal((await n.chamar('GET', '/v1/eu', { token: perdida.access_token })).status, 200);
+  assert.equal((await n.chamar('GET', '/v1/eu', { token: ren.dados.access_token })).status, 401);
+  assert.equal((await n.chamar('POST', '/v1/renovar', { corpo: { refresh_token: ren.dados.refresh_token, device_id: d1 } })).status, 401);
+  assert.equal((await n.chamar('GET', '/v1/eu', { token: perdida.access_token })).status, 200);
+  // Primeiro uso pela renovação também conta.
+  const outra = (await entrar(n, s.conta.usuario, d1)).dados;
+  const r2 = await n.chamar('POST', '/v1/renovar', { corpo: { refresh_token: outra.refresh_token, device_id: d1 } });
+  assert.equal(r2.status, 200);
+  assert.equal((await n.chamar('GET', '/v1/eu', { token: perdida.access_token })).status, 401);
+});

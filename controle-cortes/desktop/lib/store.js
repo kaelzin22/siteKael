@@ -362,6 +362,16 @@ class ContaLocal {
       // Com `base` também: ao subir, a nuvem mescla campo a campo (o que só um lado mudou fica) — apagar aqui
       // perderia a alteração local de outro campo só porque o outro computador mexeu no corte depois.
       if (local && pend.has(id) && !s.excluido && (local.excluido || local.alterado_em > s.alterado_em || local.base)) continue;
+      // Exclusão já confirmada pela nuvem e o corte volta "vivo": só acontece com a nuvem restaurada de um backup
+      // que perdeu a exclusão (lá a exclusão é definitiva). A exclusão volta para a fila, senão o corte ressuscitaria
+      // em todos os computadores. (Sem comparar horários: a exclusão vence mesmo uma edição mais nova.)
+      if (!s.excluido && !local && this.dados.excluidos && Object.hasOwn(this.dados.excluidos, id)) {
+        const q = this.dados.excluidos[id];
+        const quando = typeof s.alterado_em === 'string' && s.alterado_em > q ? s.alterado_em : q;
+        this.dados.cortes[id] = { id, excluido: 1, criado_em: s.criado_em || quando, alterado_em: quando, rev: Number.isSafeInteger(s.rev) ? s.rev : null };
+        if (!pend.has(id)) { this.dados.outbox.push(id); pend.add(id); }
+        continue;
+      }
       if (pend.has(id)) { saiDaFila.add(id); pend.delete(id); }
       if (s.excluido) {
         this._lembrarExclusao(id, s.alterado_em);

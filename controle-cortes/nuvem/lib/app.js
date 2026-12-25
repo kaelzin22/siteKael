@@ -128,8 +128,8 @@ function criarNuvem(sobrescrever = {}) {
       limites.entrarUsuario.conferir(chaveU);
       // A senha é conferida de forma assíncrona: conta ANTES (senão N pedidos simultâneos passariam todos pelo
       // conferir) e devolve se não era senha errada.
-      limites.entrarErrosIp(chaveIp);
-      limites.entrarUsuario(chaveU);
+      const fichaIp = limites.entrarErrosIp(chaveIp);
+      const fichaU = limites.entrarUsuario(chaveU);
       let errou = false;
       try {
         return await auth.entrar(ctx, c);
@@ -137,7 +137,7 @@ function criarNuvem(sobrescrever = {}) {
         errou = !!e && e.codigo === 'SENHA_INCORRETA';
         throw e;
       } finally {
-        if (!errou) { limites.entrarErrosIp.devolver(chaveIp); limites.entrarUsuario.devolver(chaveU); }
+        if (!errou) { limites.entrarErrosIp.devolver(chaveIp, fichaIp); limites.entrarUsuario.devolver(chaveU, fichaU); }
       }
     }],
     ['POST', /^\/v1\/renovar$/, async (req) => { limites.renovar('n:' + ip(req)); return auth.renovar(ctx, await corpo(req)); }],
@@ -154,7 +154,7 @@ function criarNuvem(sobrescrever = {}) {
       // da aba Clientes) e cada tentativa trava o servidor no scrypt. Por sessão: o atacante não tranca o dono.
       const chave = 'cs:' + eu.familia;
       limites.senhaConta.conferir(chave);
-      limites.senhaConta(chave); // conta antes da conferência assíncrona; devolvida se não for senha errada
+      const ficha = limites.senhaConta(chave); // conta antes da conferência assíncrona; devolvida se não for senha errada
       let errou = false;
       try {
         return await contas.mudarSenha(ctx, eu, c);
@@ -162,7 +162,7 @@ function criarNuvem(sobrescrever = {}) {
         errou = !!e && e.codigo === 'SENHA_INCORRETA';
         throw e;
       } finally {
-        if (!errou) limites.senhaConta.devolver(chave);
+        if (!errou) limites.senhaConta.devolver(chave, ficha);
       }
     }],
     ['GET', /^\/v1\/perfis$/, async (req) => contas.listarPerfis(ctx, logado(req))],
@@ -198,9 +198,10 @@ function criarNuvem(sobrescrever = {}) {
       const c = await corpo(req);
       const eu = logado(req); // depois do corpo, como na troca de senha (sessão derrubada no meio não age)
       const chave = 'adm:' + eu.conta.id;
+      let ficha;
       return admin.acao(ctx, eu, p[1], c, {
-        antesDeConferir: () => { limites.senhaAdmin.conferir(chave); limites.senhaAdmin(chave); },
-        aoAcertarSenha: () => limites.senhaAdmin.devolver(chave),
+        antesDeConferir: () => { limites.senhaAdmin.conferir(chave); ficha = limites.senhaAdmin(chave); },
+        aoAcertarSenha: () => limites.senhaAdmin.devolver(chave, ficha),
       });
     }],
   ];
