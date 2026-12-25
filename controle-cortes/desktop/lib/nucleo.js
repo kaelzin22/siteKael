@@ -628,7 +628,9 @@ function criarNucleo({
       const a = exigirConta();
       await a.sessao.chamar('POST', '/v1/conta/senha', { atual, nova });
       a.conta.definirSenha(nova);
-      a.conta.salvar();
+      // A nuvem já trocou: falha ao gravar aqui (disco cheio) não pode aparecer como "não trocou" — a pessoa
+      // tentaria de novo com a senha antiga ("senha atual incorreta"). Fica em memória; a próxima gravação leva.
+      try { a.conta.salvar(); } catch { /* grava na próxima */ }
       return { ok: true };
     },
   };

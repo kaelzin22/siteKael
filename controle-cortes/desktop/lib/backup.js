@@ -37,8 +37,17 @@ function criarBackup({ pastaDocumentos, usuario, obterCortes, debounceMs = 1000,
    * (ex.: cortes lançados sem internet que nunca subiram), guarda-o como "anterior" antes de sobrescrever.
    */
   function preservarAnterior(cortes) {
-    let antigo;
-    try { antigo = JSON.parse(fs.readFileSync(arquivo, 'utf8')); } catch { conferirAnterior = false; return; }
+    let antigo, conteudo;
+    try {
+      conteudo = fs.readFileSync(arquivo, 'utf8');
+    } catch (e) {
+      // Só "não existe" dispensa a cópia. Outro erro (arquivo preso; OneDrive sem internet com o backup só na
+      // nuvem, comum no computador recém-formatado) não grava desta vez — senão o backup antigo era sobrescrito
+      // sem a cópia "anterior".
+      if (e && e.code === 'ENOENT') { conferirAnterior = false; return; }
+      throw e;
+    }
+    try { antigo = JSON.parse(conteudo); } catch { conferirAnterior = false; return; }
     const atuais = new Set(cortes.map((c) => c.id));
     if (antigo && Array.isArray(antigo.cortes) && antigo.cortes.some((c) => c && !atuais.has(c.id))) {
       const carimbo = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');

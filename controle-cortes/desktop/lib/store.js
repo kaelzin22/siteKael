@@ -162,9 +162,23 @@ class ContaLocal {
     if (!c || c.excluido) throw new ErroApp('Corte não encontrado.', 'NAO_ENCONTRADO');
     return c;
   }
-  _marcar(c) {
-    if (!this.dados.outbox.includes(c.id)) this.dados.outbox.push(c.id);
-    this.salvar();
+  /**
+   * Põe na fila e grava. `anterior` (cópia do corte antes da alteração): se não gravar (disco cheio, arquivo
+   * preso), desfaz — senão o erro aparecia na tela mas a alteração seguia valendo e subia para a nuvem
+   * (ao tentar de novo: "já saiu" / "não encontrado").
+   */
+  _marcar(c, anterior) {
+    const naFila = this.dados.outbox.includes(c.id);
+    if (!naFila) this.dados.outbox.push(c.id);
+    try {
+      this.salvar();
+    } catch (e) {
+      if (anterior) {
+        this.dados.cortes[c.id] = anterior;
+        if (!naFila) this.dados.outbox = this.dados.outbox.filter((x) => x !== c.id);
+      }
+      throw e;
+    }
     return paraTela(c);
   }
   _lembrarExclusao(id, quando) {
@@ -222,6 +236,7 @@ class ContaLocal {
 
   editar(id, campos, nomePerfil = '') {
     const c = this._vivo(id);
+    const anterior = { ...c };
     this._guardarBase(c);
     const permitido = ['cliente', 'referencia', 'total_pecas', 'valor_peca_centavos', 'data_entrada', 'observacao'];
     const mesclado = { ...c };
@@ -231,31 +246,33 @@ class ContaLocal {
     const v = validarCampos(mesclado);
     Object.assign(c, v, { alterado_por: nomePerfil, alterado_em: proximoCarimbo(c.alterado_em, this.agora()) });
     if (!c.entrada_por) c.entrada_por = nomePerfil;
-    return this._marcar(c);
+    return this._marcar(c, anterior);
   }
 
   darBaixa(id, dataSaida, nomePerfil = '') {
     const c = this._vivo(id);
+    const anterior = { ...c };
     this._guardarBase(c);
     if (c.data_saida) throw new ErroApp('Este corte já saiu (baixa em ' + c.data_saida.split('-').reverse().join('/') + ').', 'JA_SAIU');
     if (!dataValida(dataSaida)) throw new ErroApp('Data de saída inválida.', 'DADOS_INVALIDOS');
     if (dataSaida < c.data_entrada) throw new ErroApp('A data de saída não pode ser antes da entrada.', 'DADOS_INVALIDOS');
     Object.assign(c, { data_saida: dataSaida, saida_por: nomePerfil, alterado_por: nomePerfil, alterado_em: proximoCarimbo(c.alterado_em, this.agora()) });
-    return this._marcar(c);
+    return this._marcar(c, anterior);
   }
 
   desfazerBaixa(id, nomePerfil = '') {
     const c = this._vivo(id);
+    const anterior = { ...c };
     this._guardarBase(c);
     Object.assign(c, { data_saida: null, saida_por: '', alterado_por: nomePerfil, alterado_em: proximoCarimbo(c.alterado_em, this.agora()) });
-    return this._marcar(c);
+    return this._marcar(c, anterior);
   }
 
   excluir(id) {
     const c = this._vivo(id);
     // Lápide: guarda só o necessário até a nuvem confirmar.
     this.dados.cortes[c.id] = { id: c.id, excluido: 1, criado_em: c.criado_em, alterado_em: proximoCarimbo(c.alterado_em, this.agora()), rev: c.rev };
-    this._marcar(this.dados.cortes[c.id]);
+    this._marcar(this.dados.cortes[c.id], c);
   }
 
   /**
@@ -460,19 +477,28 @@ class ContaLocal {
     // Retenção: o que saiu há mais de 12 meses já foi apagado (aqui e na nuvem) e não volta por um backup antigo.
     const limite = somarMeses(hojeLocal(this.agora()), -RETENCAO_MESES);
     const naFila = new Set(this.dados.outbox); // backup grande: includes() a cada corte travava o programa
+    const tamanhoFila = this.dados.outbox.length;
+    const anteriores = new Map(); // para desfazer se não gravar (ver _marcar)
     for (const b of cortes) {
       const atual = this.dados.cortes[b.id];
       if (atual && (atual.excluido || atual.alterado_em >= b.alterado_em)) { ignorados++; continue; }
       // Excluído (e já confirmado pela nuvem) depois deste backup: não volta.
       if (!atual && this.dados.excluidos && Object.hasOwn(this.dados.excluidos, b.id)) { ignorados++; continue; }
       if (b.data_saida && b.data_saida < limite) { ignorados++; continue; }
+      if (!anteriores.has(b.id)) anteriores.set(b.id, atual ? { ...atual } : null);
       if (atual) this._guardarBase(atual);
       const { base: _b, ...semBase } = b;
       this.dados.cortes[b.id] = { ...semBase, excluido: 0, rev: atual ? atual.rev : null, ...(atual && atual.base ? { base: atual.base } : {}) };
       if (!naFila.has(b.id)) { naFila.add(b.id); this.dados.outbox.push(b.id); }
       importados++;
     }
-    this.salvar();
+    try {
+      this.salvar();
+    } catch (e) {
+      for (const [id, ant] of anteriores) { if (ant) this.dados.cortes[id] = ant; else delete this.dados.cortes[id]; }
+      this.dados.outbox.length = tamanhoFila; // os novos na fila foram acrescentados no fim
+      throw e;
+    }
     return { importados, ignorados };
   }
 }
@@ -482,9 +508,22 @@ function criarStore({ pastaBase, cofre = null, relogio = () => new Date() }) {
   const arquivoDe = (usuario) => path.join(pastaContas, nomePasta(usuario), 'dados.json');
   const abertas = new Map(); // arquivo → ContaLocal já carregada
 
-  function ler(arquivo) {
+  /**
+   * `estrito`: arquivo que existe mas não pôde ser LIDO (travado por antivírus/OneDrive, sem permissão) é erro —
+   * tratar como "não existe" criaria uma cópia vazia por cima dele, perdendo cortes ainda não enviados.
+   */
+  function ler(arquivo, estrito = false) {
+    let texto;
     try {
-      const dados = JSON.parse(fs.readFileSync(arquivo, 'utf8'));
+      texto = fs.readFileSync(arquivo, 'utf8');
+    } catch (e) {
+      if (estrito && e.code !== 'ENOENT' && e.code !== 'ENOTDIR') {
+        throw new ErroApp('Não foi possível abrir os dados desta conta neste computador (o arquivo está em uso por outro programa ou sem permissão). Feche outros programas e tente de novo.', 'ARQUIVO_OCUPADO');
+      }
+      return null;
+    }
+    try {
+      const dados = JSON.parse(texto);
       if (!dados || dados.versao !== VERSAO || !dados.conta || typeof dados.conta.usuario !== 'string') return null;
       if (!Array.isArray(dados.perfis)) dados.perfis = [];
       if (!dados.excluidos || typeof dados.excluidos !== 'object' || Array.isArray(dados.excluidos)) dados.excluidos = {};
@@ -512,7 +551,7 @@ function criarStore({ pastaBase, cofre = null, relogio = () => new Date() }) {
       // Uma cópia em memória por arquivo: ao sair e entrar de novo na conta, uma sincronização da abertura
       // anterior que ainda estava em andamento (rede lenta) não pode gravar por cima do que foi feito depois.
       if (abertas.has(arquivo)) return abertas.get(arquivo);
-      const dados = ler(arquivo);
+      const dados = ler(arquivo, true);
       if (!dados) return null;
       const conta = new ContaLocal(arquivo, dados, cofre, relogio);
       abertas.set(arquivo, conta);
