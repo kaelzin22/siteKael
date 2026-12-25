@@ -121,11 +121,10 @@ async function overflow(w) {
     await w.waitForSelector('.perfil-circulo:has-text("Moacir")');
     await w.click('.perfil-circulo:has-text("Moacir")');
     await L.esperarFase(A, 'app');
-    // Moacir dá baixa no JS-77 pela tela, com data de ontem digitada com barras
+    // Moacir dá baixa no JS-77 pela tela (a baixa é sempre no dia do clique: não há data para digitar)
     await w.click('.mov-linha:has-text("JS-77")');
     await w.waitForSelector('.modal .caixa-baixa');
-    await w.focus('.modal .caixa-baixa .data-txt'); await k.press('Control+A'); await k.type(br(hoje()));
-    await k.press('Enter');
+    await w.click('.modal button:has-text("Dar baixa")');
     await w.waitForSelector('.toast:has-text("Baixa registrada")');
     await w.click('.mov-linha:has-text("Saída"):has-text("JS-77")');
     await w.waitForSelector('.modal .info-grade');
@@ -133,13 +132,10 @@ async function overflow(w) {
     if (/Lançado por\s*Kátia Maria/.test(det) && /Baixa por\s*Moacir/.test(det)) R.ok('detalhe: lançado por Kátia Maria, baixa por Moacir'); else R.bug('detalhe quem: ' + det);
     const diasTxt = limpo(await w.textContent('.modal .detalhe-dias'));
     if (diasTxt === 'Saiu no mesmo dia da entrada') R.ok('detalhe: ' + diasTxt); else R.bug('detalhe dias: ' + diasTxt);
-    // editar: data de saída antes da entrada → erro; depois de hoje → erro
+    // editar: a data de saída não aparece (é o dia da baixa); a entrada muda para 6 dias atrás → ficou 6 dias
     await w.click('.modal button:has-text("Editar")');
-    await w.waitForSelector('.modal [name=data_saida]');
-    const txtSaida = w.locator('.modal .campo:has-text("Data de saída") .data-txt');
-    await txtSaida.focus(); await k.press('Control+A'); await k.type(br(diasAtras(3)).replace(/\//g, '')); await k.press('Enter');
-    let msg = await w.textContent('.modal .msg-erro');
-    if (/antes da entrada/.test(msg)) R.ok('editar: saída antes da entrada recusada'); else R.bug('editar saída antes: ' + msg);
+    await w.waitForSelector('#f-editar-corte');
+    if (!(await w.$('.modal [name=data_saida]')) && (await w.$$('.modal .data-txt')).length === 1) R.ok('editar: sem campo de data de saída'); else R.bug('editar: ainda tem data de saída');
     const txtEnt = w.locator('.modal .campo:has-text("Data de entrada") .data-txt');
     await txtEnt.focus(); await k.press('Control+A'); await k.type(br(diasAtras(6)).replace(/\//g, ''));
     await k.press('Enter');
@@ -147,7 +143,7 @@ async function overflow(w) {
     await L.esperar(300);
     const dias2 = limpo(await w.textContent('.modal .detalhe-dias'));
     const salvo = await w.evaluate(() => window.cc.cortes.pesquisar({ referencia: 'JS-77' }).then((l) => [l[0].data_entrada, l[0].data_saida]));
-    if (dias2 === 'Ficou 3 dias em estoque') R.ok('editar entrada e saída: ' + dias2); else R.bug('depois de editar datas: ' + dias2 + ' salvo ' + JSON.stringify(salvo) + ' modais ' + await w.$$eval('.modal h2', (l) => l.map((x) => x.textContent)));
+    if (dias2 === 'Ficou 6 dias em estoque' && salvo[1] === hoje()) R.ok('editar entrada de quem saiu hoje: ' + dias2); else R.bug('depois de editar a entrada: ' + dias2 + ' salvo ' + JSON.stringify(salvo) + ' modais ' + await w.$$eval('.modal h2', (l) => l.map((x) => x.textContent)));
     // desfazer baixa pela tela
     await w.click('.modal button:has-text("Desfazer baixa")');
     await w.waitForSelector('.modal:has-text("Desfazer baixa?")');

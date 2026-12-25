@@ -77,6 +77,8 @@ async function testarCalendario(amb, pc, seletorBotao, nome) {
     const v = await A.w.evaluate(() => [document.querySelector('.painel-registro .data-txt').value, document.querySelector('.painel-registro .data-iso').value]);
     if (v[0] === '01/02/2024' && v[1] === '2024-02-01') R.ok('digitar 01022024 → 01/02/2024 (ISO 2024-02-01)'); else R.bug('máscara da data: ' + JSON.stringify(v));
 
+    // A entrada pode ser de no máximo 12 meses atrás (regra do produto, dez/2026): lança com a data de hoje.
+    await A.w.evaluate(() => window.UI.definirData(document.querySelector('.painel-registro .data-iso'), window.UI.hoje()));
     // 2) Dar baixa (modal)
     await A.w.fill('[name=cliente]', 'Cal Cliente'); await A.w.fill('[name=referencia]', 'CAL-1');
     await A.w.fill('[name=total_pecas]', '3'); await A.w.fill('[name=valor_peca]', '1,00');
@@ -85,8 +87,9 @@ async function testarCalendario(amb, pc, seletorBotao, nome) {
     await A.w.waitForSelector('.mov-linha:has-text("Cal Cliente")');
     await A.w.click('.mov-linha:has-text("Cal Cliente")');
     await L.esperar(500);
-    const r2 = await testarCalendario(amb, A, '.modal .caixa-baixa .data-cal', 'baixa');
-    if (r2.dif > 2000) R.ok(`Modal "Dar baixa": ícone abre o calendário (${r2.dif} px)`); else R.bug(`Modal "Dar baixa": ícone NÃO abriu (${r2.dif} px) → ${r2.depois}`);
+    // A baixa é sempre no dia do clique (regra do produto, dez/2026): o detalhe não tem data nem calendário na baixa.
+    const temCal = await A.w.$('.modal .caixa-baixa .data-cal, .modal .caixa-baixa input');
+    if (!temCal && (await A.w.$('.modal button:has-text("Dar baixa")'))) R.ok('Modal "Dar baixa": sem campo de data (baixa no dia do clique)'); else R.bug('Modal "Dar baixa": ainda tem campo/calendário de data');
     // Escape fecha o popup e talvez o modal; garante o modal aberto
     if (!(await A.w.$('.modal'))) { await A.w.click('.mov-linha:has-text("Cal Cliente")'); await L.esperar(400); }
     // 3) Editar (modal)

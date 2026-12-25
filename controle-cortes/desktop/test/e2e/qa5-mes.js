@@ -174,13 +174,19 @@ const CLIENTES = ['José', 'Jose', 'JOSÉ LTDA', 'Confecções Ária', 'Maria da
       const d = Math.floor(rnd() * 34);
       novos.push({ cliente, referencia: 'R' + String(1000 + i), total_pecas: 1 + Math.floor(rnd() * 400), valor_peca_centavos: Math.floor(rnd() * 3000), data_entrada: diasAtras(d) });
     }
-    const criados = await w.evaluate(async (l) => { const out = []; for (const x of l) out.push(await window.cc.cortes.criar(x)); return out; }, novos);
-    for (const c of criados) modelo.set(c.id, { id: c.id, cliente: c.cliente, ref: c.referencia, pecas: c.total_pecas, valor: c.valor_peca_centavos, entrada: c.data_entrada, saida: null });
-    // baixas em ~60% com datas variadas
-    const ops = [];
-    for (const c of vivos()) {
-      if (rnd() < 0.6) { const max = diasEntre(c.entrada, hojeLocal()); const s = diasAtras(Math.floor(rnd() * (max + 1))); c.saida = s; ops.push(['baixa', c.id, s]); }
+    // baixas em ~60% com datas variadas. A baixa no app é sempre no dia do clique (regra do produto, dez/2026):
+    // as saídas em dias passados vêm de "outro computador" (Moacir no PC do balcão) pela nuvem.
+    const pelaPonte = [], saidos = [];
+    for (const c of novos) {
+      if (rnd() < 0.6) { const max = diasEntre(c.data_entrada, hojeLocal()); saidos.push({ ...c, data_saida: diasAtras(Math.floor(rnd() * (max + 1))), entrada_por: 'Moacir', saida_por: 'Moacir' }); } else pelaPonte.push(c);
     }
+    await w.evaluate(async (l) => { for (const x of l) await window.cc.cortes.criar(x); }, pelaPonte);
+    await L.semearCortes(amb, U, SENHA, saidos);
+    await w.evaluate(() => window.cc.sync.agora());
+    await w.waitForFunction((n) => window.cc.cortes.pesquisar({ limite: 5000 }).then((l) => l.length === n), 4 + novos.length, { timeout: 60000, polling: 500 });
+    const criados = (await w.evaluate(() => window.cc.cortes.pesquisar({ limite: 5000 }))).filter((c) => /^R1\d{3}$/.test(c.referencia));
+    for (const c of criados) modelo.set(c.id, { id: c.id, cliente: c.cliente, ref: c.referencia, pecas: c.total_pecas, valor: c.valor_peca_centavos, entrada: c.data_entrada, saida: c.data_saida || null });
+    const ops = [];
     // edições: 15 mudam peças/valor/cliente
     const lv = vivos();
     for (let i = 0; i < 15; i++) {
@@ -196,15 +202,14 @@ const CLIENTES = ['José', 'Jose', 'JOSÉ LTDA', 'Confecções Ária', 'Maria da
       const e = [];
       for (const [op, id, x] of l) {
         try {
-          if (op === 'baixa') await window.cc.cortes.darBaixa(id, x);
-          else if (op === 'editar') await window.cc.cortes.editar(id, x);
+          if (op === 'editar') await window.cc.cortes.editar(id, x);
           else if (op === 'desfazer') await window.cc.cortes.desfazerBaixa(id);
           else if (op === 'excluir') await window.cc.cortes.excluir(id);
         } catch (err) { e.push(op + ':' + err.message); }
       }
       return e;
     }, ops);
-    if (!errosOps.length) R.ok(`${ops.length} operações (baixas, edições, desfazer, excluir) sem erro`); else R.bug('operações: ' + errosOps.slice(0, 5).join(' | '));
+    if (!errosOps.length) R.ok(`${ops.length} operações (edições, desfazer, excluir) sem erro`); else R.bug('operações: ' + errosOps.slice(0, 5).join(' | '));
 
     // ----- baixa pela UI (Pesquisa → linha → data → Enter) -----
     await w.click('.aba[data-aba=pesquisa]');
@@ -219,13 +224,11 @@ const CLIENTES = ['José', 'Jose', 'JOSÉ LTDA', 'Confecções Ária', 'Maria da
     const diasDet = limpo(await w.textContent('.modal .detalhe-dias'));
     if (diasDet === 'Há 27 dias em estoque') R.ok('detalhe: ' + diasDet); else R.bug('detalhe dias: ' + diasDet);
     if (/Cliente pediu urgência/.test(await w.textContent('.modal .detalhe-obs'))) R.ok('detalhe: observação'); else R.bug('detalhe sem observação');
-    await w.focus('.modal .caixa-baixa .data-txt');
-    await k.press('Control+A'); await k.type(br(diasAtras(28)).replace(/\//g, '')); await k.press('Enter');
-    msg = await w.textContent('.modal .msg-erro');
-    if (/antes da entrada/.test(msg)) R.ok('baixa antes da entrada recusada'); else R.bug('baixa antes entrada: ' + msg);
-    await k.press('Control+A'); await k.type(br(diasAtras(5)).replace(/\//g, '')); await k.press('Enter');
-    await w.waitForSelector('.toast:has-text("Baixa registrada: Ref. VES-7")');
-    const ves = iniciais.find((c) => c.referencia === 'VES-7'); modelo.get(ves.id).saida = diasAtras(5);
+    // A baixa é no dia do clique: sem campo de data; o botão tem o foco pelo Tab e Enter dá baixa.
+    if (!(await w.$('.modal .caixa-baixa input'))) R.ok('baixa sem campo de data'); else R.bug('baixa ainda tem campo de data');
+    await w.focus('.modal .caixa-baixa button:has-text("Dar baixa")'); await k.press('Enter');
+    await w.waitForSelector(`.toast:has-text("Baixa registrada em ${br(hojeLocal())}: Ref. VES-7")`);
+    const ves = iniciais.find((c) => c.referencia === 'VES-7'); modelo.get(ves.id).saida = hojeLocal();
     await L.esperar(400);
     const vazioPesq = await w.$('.tab-pesquisa .vazio');
     if (vazioPesq) R.ok('Pesquisa (em estoque) atualiza depois da baixa'); else R.bug('Pesquisa não atualizou depois da baixa');

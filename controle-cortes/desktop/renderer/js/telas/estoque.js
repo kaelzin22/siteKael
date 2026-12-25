@@ -93,7 +93,8 @@
           h('span', { class: 'num', text: fmtNum(x.cortes) }),
           h('span', { class: 'num', text: fmtNum(x.pecas), title: UI.plural(x.pecas, 'peça') }),
           h('span', { class: 'num forte', text: fmtReal(x.valor_centavos), title: fmtReal(x.valor_centavos) }));
-        b.addEventListener('click', () => { memoria.cliente = escolhido(x.cliente) ? null : x.cliente; desenharPorCliente(); carregarLista(); });
+        // Dois cliques (costume do Windows para "abrir"): o 2º desfazia a escolha do 1º e a lista voltava a mostrar todos.
+        b.addEventListener('click', (e) => { if (e.detail > 1) return; memoria.cliente = escolhido(x.cliente) ? null : x.cliente; desenharPorCliente(); carregarLista(); });
         porCliCorpo.appendChild(b);
       });
       devolverFoco();

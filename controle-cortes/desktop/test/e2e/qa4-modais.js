@@ -80,9 +80,10 @@ async function semModal(w, onde) {
     if (ent2.f <= 1 && ent2.est === 12) R.ok('Enter 2x na linha: no máximo 1 modal e nada baixado'); else R.bug('Enter 2x na linha: ' + JSON.stringify(ent2));
     await w.keyboard.press('Escape'); await L.esperar(250);
 
-    // ---------- Esc com o calendário nativo aberto (data de saída do detalhe) ----------
+    // ---------- Esc com o calendário nativo aberto (data de entrada no editar; a baixa não tem data) ----------
     await w.click('.tab-estoque .tabela-linha:has-text("MD-8")');
-    await w.click('.modal .caixa-baixa .data-iso').catch((e) => R.info('clicar no calendário: ' + e.message.split('\n')[0]));
+    await w.click('.modal button:has-text("Editar")');
+    await w.click('.modal .form-corte-editar .data-iso').catch((e) => R.info('clicar no calendário: ' + e.message.split('\n')[0]));
     await L.esperar(400);
     await w.keyboard.press('Escape');
     await L.esperar(300);

@@ -168,7 +168,10 @@
     }
     // Pagou (ou o admin mudou o vencimento / renomearam a conta) em outro lugar: faixa e barra se atualizam.
     const ca = estado.login.conta;
-    if (s.conta && ca && ['nome', 'status', 'pago_ate', 'dias_restantes'].some((k) => s.conta[k] !== ca[k])) { Object.assign(ca, s.conta); atualizarBarra(); desenharFaixa(); }
+    if (s.conta && ca && ['nome', 'status', 'pago_ate', 'dias_restantes'].some((k) => s.conta[k] !== ca[k])) {
+      Object.assign(ca, s.conta); atualizarBarra(); desenharFaixa();
+      if (estado.tela && estado.tela.contaMudou) estado.tela.contaMudou(); // ex.: Configurações → Assinatura/Conta abertas
+    }
     desenharSync();
     // Com um modal aberto (ex.: detalhe de um corte) a lista não é redesenhada agora: fica para quando ele fechar.
     if ((s.recebidos > 0 || s.recebidas > 0) && estado.tela && estado.tela.atualizar) {

@@ -62,6 +62,32 @@ async function entrarApi(amb, usuario, senha, nome = 'api') {
   return { ...r, device_id, token: r.corpo && r.corpo.access_token };
 }
 
+/**
+ * Cortes gravados direto na nuvem, como se viessem de outro computador. A baixa no app é sempre no dia do clique
+ * (regra do produto): para ter saídas em dias passados num cenário, elas são semeadas assim. `cortes`: objetos
+ * parciais ({cliente, referencia, total_pecas, valor_peca_centavos, data_entrada, data_saida?, ...}); devolve-os
+ * completos (com id). Depois: `cc.sync.agora()` no app e esperar os cortes aparecerem.
+ */
+async function semearCortes(amb, usuario, senha, cortes, nome = 'semente') {
+  const s = await entrarApi(amb, usuario, senha, nome);
+  if (s.status !== 200) throw new Error('semearCortes: entrar ' + s.status + ' ' + JSON.stringify(s.corpo));
+  let t = Date.now() - cortes.length * 1000 - 5000;
+  const completos = cortes.map((c) => {
+    const quando = new Date(t += 1000).toISOString();
+    return {
+      id: crypto.randomUUID(), valor_peca_centavos: 0, observacao: '', entrada_por: nome, alterado_por: nome,
+      criado_em: quando, alterado_em: quando, excluido: 0, data_saida: null, ...c,
+      saida_por: c.data_saida ? (c.saida_por || nome) : '',
+    };
+  });
+  for (let i = 0; i < completos.length; i += 400) {
+    const r = await api(amb, 'POST', '/v1/sync', { mudancas: completos.slice(i, i + 400) }, s.token);
+    if (r.status !== 200) throw new Error('semearCortes: sync ' + r.status + ' ' + JSON.stringify(r.corpo));
+  }
+  await api(amb, 'POST', '/v1/sair', {}, s.token); // libera a vaga "em uso" deste computador de mentira
+  return completos;
+}
+
 let tokenAdmin = null;
 async function admin(amb, acao, usuario, extra = {}) {
   if (!tokenAdmin || tokenAdmin.amb !== amb) {
@@ -203,6 +229,6 @@ function relatorio() {
 }
 
 module.exports = {
-  criarAmbiente, iniciarNuvem, pararNuvem, api, entrarApi, admin, abrir, deviceIdDe, fase, esperarFase, foto,
+  criarAmbiente, iniciarNuvem, pararNuvem, api, entrarApi, semearCortes, admin, abrir, deviceIdDe, fase, esperarFase, foto,
   entrarUI, registrarUI, escolherPerfil, fecharJanela, matar, encerrarTudo, esperar, relatorio, DESKTOP,
 };

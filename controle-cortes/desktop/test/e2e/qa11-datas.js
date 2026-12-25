@@ -92,10 +92,18 @@ async function rodar(browser, fuso) {
   const erro1 = await p.evaluate(() => { const e = document.querySelector('.reg-form .msg-erro'); return e && !e.hidden ? e.textContent : ''; });
   const depois1 = await p.evaluate(async () => (await window.cc.cortes.pesquisar({ limite: 5000 })).length);
   checa(/Data de entrada inválida/.test(erro1) && depois1 === antes, `${fuso}: 31/02/2024 recusado ("${erro1}")`);
+  // 29/02/2024 é uma data válida, mas a entrada pode ser de no máximo 12 meses atrás (regra do produto, dez/2026).
   await digitar('29022024');
+  await p.click('.reg-form button[type=submit]'); await p.waitForTimeout(400);
+  const erro12 = await p.evaluate(() => { const e = document.querySelector('.reg-form .msg-erro'); return e && !e.hidden ? e.textContent : ''; });
+  const depois12 = await p.evaluate(async () => (await window.cc.cortes.pesquisar({ limite: 5000 })).length);
+  checa(/12 meses/.test(erro12) && depois12 === antes, `${fuso}: 29/02/2024 (mais de 12 meses) recusado ("${erro12}")`);
+  // Data válida dentro dos 12 meses (40 dias atrás): lançada com essa data.
+  const passado = await p.evaluate(() => { const d = new Date(); d.setDate(d.getDate() - 40); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); });
+  await digitar(passado.split('-').reverse().join(''));
   await p.click('.reg-form button[type=submit]'); await p.waitForTimeout(700);
   const novo = await p.evaluate(async () => (await window.cc.cortes.pesquisar({ limite: 5000 })).find((c) => c.cliente === 'Cliente Datas'));
-  checa(novo && novo.data_entrada === '2024-02-29', `${fuso}: 29/02/2024 lançado com data ${novo && novo.data_entrada}`);
+  checa(novo && novo.data_entrada === passado, `${fuso}: ${br(passado)} (40 dias atrás) lançado com data ${novo && novo.data_entrada}`);
   const ent = await lerCampo();
   checa(ent.iso === hojeLocal && ent.txt === br(hojeLocal), `${fuso}: depois de lançar, a data volta para hoje (${ent.txt})`);
   // Data futura (amanhã) é recusada

@@ -316,18 +316,17 @@ const todos = (w) => w.evaluate(() => window.cc.cortes.pesquisar({ cliente: '', 
     // Estoque: filtro pelo cliente emoji
     const cliEmoji = await w.$('.porcli-linha:has-text("🧵")');
     if (cliEmoji) { await cliEmoji.click(); await L.esperar(500); await conferir(P, amb, 'estoque-filtro-emoji'); }
-    // Detalhe pelo Estoque → baixa com datas ruins
+    // Detalhe pelo Estoque → baixa: não há data para digitar (regra do produto, dez/2026: a baixa é sempre no dia
+    // do clique). Antes: datas ruins no campo da baixa (31/02, vazio, 2099, antes da entrada) eram recusadas.
     await w.click('.tab-estoque .tabela-linha');
     await w.waitForSelector('.modal .caixa-baixa');
-    for (const [v, re] of [['31/02/2026', /Data de saída inválida/], ['', /Data de saída inválida/], ['01/01/2099', /depois de hoje|inválida/], ['01/01/2000', /antes da entrada/]]) {
-      await w.fill('.modal .caixa-baixa .data-txt', v);
-      await w.press('.modal .caixa-baixa .data-txt', 'Enter');
-      await L.esperar(400);
-      const e = await erroVisivel(w, '.modal');
-      R[re.test(e) && (await w.$('.modal .caixa-baixa')) ? 'ok' : 'bug'](`baixa com data ${JSON.stringify(v)}: "${e}"`);
-      await semErroGenerico('baixa ' + v);
-    }
-    await w.keyboard.press('Escape');
+    R[!(await w.$('.modal .caixa-baixa .data-txt, .modal .caixa-baixa input')) ? 'ok' : 'bug']('baixa sem campo de data');
+    const hojeBx = await w.evaluate(() => window.UI.hoje());
+    await w.click('.modal button:has-text("Dar baixa")');
+    await w.waitForSelector('.modal', { state: 'detached' });
+    const toastBx = await w.evaluate(() => [...document.querySelectorAll('.toast')].map((t) => t.textContent).join(' | '));
+    R[toastBx.includes('Baixa registrada em ' + hojeBx.split('-').reverse().join('/')) ? 'ok' : 'bug']('baixa no dia do clique: "' + toastBx + '"');
+    await semErroGenerico('baixa');
     await L.esperar(300);
 
     // ================= Pesquisa: busca com colagem enorme, emoji, RTL, invisíveis =================

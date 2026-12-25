@@ -581,7 +581,8 @@ function criarNucleo({
     if (typeof data !== 'string') return; // a validação da conta dá a mensagem certa
     const hoje = hojeLocal(relogio());
     if (data > hoje) throw new ErroApp('A data de entrada não pode ser depois de hoje.', 'DADOS_INVALIDOS');
-    if (data < somarMeses(hoje, -12)) throw new ErroApp('A data de entrada pode ser de no máximo 12 meses atrás.', 'DADOS_INVALIDOS');
+    const min = somarMeses(hoje, -12);
+    if (data < min) throw new ErroApp(`A data de entrada pode ser de no máximo 12 meses atrás (a partir de ${min.split('-').reverse().join('/')}).`, 'DADOS_INVALIDOS');
   }
 
   const vivoOuNulo = (a, id) => { try { return a.conta._vivo(id); } catch { return null; } };

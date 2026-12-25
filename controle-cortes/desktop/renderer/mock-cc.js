@@ -203,16 +203,28 @@
   }
 
   // ---------------- Cortes ----------------
+  // Como o núcleo e a nuvem (lib/corte.js texto): quebra de linha e caracteres de controle viram espaço e espaços
+  // repetidos viram um (a observação em várias linhas é gravada numa linha só; "Loja   Bela" = "Loja Bela").
+  const textoNucleo = (v) => String(v ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/ +/g, ' ').trim();
   function validarCorte(d, parcial) {
     const o = {};
-    if (!parcial || 'cliente' in d) { o.cliente = String(d.cliente || '').trim(); if (!o.cliente) throw falha('Informe o cliente.', 'DADOS_INVALIDOS'); }
-    if (!parcial || 'referencia' in d) { o.referencia = String(d.referencia || '').trim(); if (!o.referencia) throw falha('Informe a referência.', 'DADOS_INVALIDOS'); }
+    if (!parcial || 'cliente' in d) { o.cliente = textoNucleo(d.cliente); if (!o.cliente) throw falha('Informe o cliente.', 'DADOS_INVALIDOS'); }
+    if (!parcial || 'referencia' in d) { o.referencia = textoNucleo(d.referencia); if (!o.referencia) throw falha('Informe a referência.', 'DADOS_INVALIDOS'); }
     if (!parcial || 'total_pecas' in d) { o.total_pecas = Number(d.total_pecas); if (!Number.isInteger(o.total_pecas) || o.total_pecas <= 0) throw falha('Total de peças inválido.', 'DADOS_INVALIDOS'); }
     if (!parcial || 'valor_peca_centavos' in d) { o.valor_peca_centavos = Number(d.valor_peca_centavos); if (!Number.isInteger(o.valor_peca_centavos) || o.valor_peca_centavos < 0) throw falha('Valor por peça inválido.', 'DADOS_INVALIDOS'); }
     if (!parcial || 'data_entrada' in d) { o.data_entrada = d.data_entrada; if (!/^\d{4}-\d{2}-\d{2}$/.test(o.data_entrada || '')) throw falha('Data de entrada inválida.', 'DADOS_INVALIDOS'); }
     if ('data_saida' in d) o.data_saida = d.data_saida || null;
-    if (!parcial || 'observacao' in d) o.observacao = String(d.observacao || '').slice(0, 500);
+    if (!parcial || 'observacao' in d) o.observacao = textoNucleo(d.observacao).slice(0, 500);
     return o;
+  }
+  // Como o núcleo (lib/nucleo.js): entrada de no máximo 12 meses atrás e não depois de hoje; baixa sempre hoje.
+  function conferirEntrada(data) {
+    if (typeof data !== 'string') return;
+    if (data > hoje()) throw falha('A data de entrada não pode ser depois de hoje.', 'DADOS_INVALIDOS');
+    const [a, m, d] = hoje().split('-').map(Number);
+    const ultimo = new Date(Date.UTC(a - 1, m, 0)).getUTCDate();
+    const min = `${a - 1}-${String(m).padStart(2, '0')}-${String(Math.min(d, ultimo)).padStart(2, '0')}`;
+    if (data < min) throw falha('A data de entrada pode ser de no máximo 12 meses atrás.', 'DADOS_INVALIDOS');
   }
   const comTotal = (c) => ({ ...copia(c), valor_total_centavos: c.total_pecas * c.valor_peca_centavos });
   const vivos = () => contaAtual().cortes.filter((c) => !c.excluido);
@@ -226,7 +238,7 @@
     todos: (a, b) => desc(ultimoMov(a), ultimoMov(b)) || desc(a.alterado_em, b.alterado_em),
   };
   function validarNomePerfil(nome) {
-    nome = String(nome || '').trim();
+    nome = textoNucleo(nome);
     if (!nome) throw falha('Informe o nome do perfil.', 'DADOS_INVALIDOS');
     if (nome.length > 40) throw falha('O nome do perfil pode ter no máximo 40 caracteres.', 'DADOS_INVALIDOS');
     return nome;
@@ -325,20 +337,23 @@
     cortes: {
       async criar(d) {
         await latencia(); const p = exigirPerfil();
+        conferirEntrada(d && d.data_entrada);
         const agora = agoraIso(); // lançamento: alterado_em = criado_em (como no núcleo)
         const c = { id: uuid(), ...validarCorte(d, false), data_saida: null, entrada_por: p.nome, saida_por: null, alterado_por: p.nome, criado_em: agora, alterado_em: agora, excluido: 0, rev: 0 };
         contaAtual().cortes.push(c); mudou(); return comTotal(c);
       },
       async editar(id, campos) {
         await latencia(); const p = exigirPerfil();
-        const c = achar(id); Object.assign(c, validarCorte(campos, true), { alterado_em: agoraIso(), alterado_por: p.nome }); mudou(); return comTotal(c);
+        const c = achar(id);
+        const { data_saida, ...resto } = campos || {}; // saída não se edita: é o dia em que deram baixa
+        if (resto.data_entrada !== undefined && resto.data_entrada !== c.data_entrada) conferirEntrada(resto.data_entrada);
+        Object.assign(c, validarCorte(resto, true), { alterado_em: agoraIso(), alterado_por: p.nome }); mudou(); return comTotal(c);
       },
-      async darBaixa(id, data_saida) {
+      async darBaixa(id) {
         await latencia(); const p = exigirPerfil();
         const c = achar(id);
         if (c.data_saida) throw falha('Esse corte já saiu.', 'JA_SAIU');
-        data_saida = data_saida || hoje();
-        if (data_saida < c.data_entrada) throw falha('A data de saída não pode ser antes da entrada.', 'DADOS_INVALIDOS');
+        const data_saida = c.data_entrada > hoje() ? c.data_entrada : hoje(); // sempre o dia do clique
         Object.assign(c, { data_saida, saida_por: p.nome, alterado_por: p.nome, alterado_em: agoraIso() }); mudou(); return comTotal(c);
       },
       async desfazerBaixa(id) {

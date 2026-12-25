@@ -44,7 +44,14 @@
   // (Manaus, Acre, Windows em outro país) o "vence hoje"/"vencida" da tela não pode discordar do aviso e da licença.
   const fmtBrasil = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' });
   const hojeBrasil = () => fmtBrasil.format(new Date());
-  const fmtData = (iso) => (iso ? String(iso).slice(0, 10).split('-').reverse().join('/') : '—');
+  // Data e hora (ex.: criado_em "2026-12-25T01:30:00Z") vira o dia DESTE computador: cortar o texto dava o dia em UTC
+  // (criado às 22:30 em Brasília aparecia com a data de amanhã).
+  const fmtData = (iso) => {
+    if (!iso) return '—';
+    const s = String(iso);
+    if (s.length > 10 && s[10] === 'T') { const d = new Date(s); if (!isNaN(d)) return d.toLocaleDateString('pt-BR'); }
+    return s.slice(0, 10).split('-').reverse().join('/');
+  };
   const fmtDataHora = (iso) => {
     if (!iso) return '—';
     const d = new Date(iso); if (isNaN(d)) return '—';
@@ -259,6 +266,19 @@
       },
     };
     btnX.addEventListener('click', () => m.fechar());
+    // Clique duplo no que abriu o modal (linha da lista, círculo da conta — costume do Windows): o 1º clique abre o
+    // modal na hora e o 2º cai DENTRO dele, no que estiver naquele ponto (o "Dar baixa" do detalhe dava baixa sem
+    // querer) ou no fundo escuro (o modal abria e fechava sozinho). Cliques que continuam uma sequência começada
+    // FORA do modal (detail > 1 sem um 1º clique aqui) são ignorados; um clique duplo de verdade dentro dele vale.
+    let cliqueProprio = false, ignorando = false;
+    const ignorarDuplo = (e) => {
+      if (e.type === 'mousedown') {
+        ignorando = e.detail > 1 && !cliqueProprio;
+        if (e.detail === 1) cliqueProprio = true;
+      }
+      if (ignorando) { e.preventDefault(); e.stopImmediatePropagation(); }
+    };
+    ['mousedown', 'mouseup', 'click', 'dblclick'].forEach((t) => fundo.addEventListener(t, ignorarDuplo, true));
     let apertouFora = false;
     fundo.addEventListener('mousedown', (e) => { apertouFora = e.target === fundo; });
     fundo.addEventListener('click', (e) => { if (e.target === fundo && apertouFora && fecharComEsc) m.fechar(); });
@@ -356,6 +376,9 @@
     }
     input.addEventListener('input', (e) => { if (e.isTrusted !== false && document.activeElement === input) abrir(); });
     input.addEventListener('click', abrir);
+    // Formulário limpo (registrou com Enter no Cliente, "Limpar campos"): o foco fica no campo e a lista antiga
+    // continuava aberta sobre o campo vazio.
+    if (input.form) input.form.addEventListener('reset', fechar);
     input.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== input) fechar(); }, 120));
     input.addEventListener('keydown', (e) => {
       if (lista.hidden) return;

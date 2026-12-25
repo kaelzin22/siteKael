@@ -107,10 +107,10 @@ function infoFoco() {
     await w.waitForSelector('.modal .detalhe');
     await L.esperar(150);
     await anotar();
-    // até a data de saída e Enter (dá baixa)
-    await tabAte('css:.data-txt', { max: 12, voltar: true });
+    // até o botão "Dar baixa" e Enter (a baixa é no dia do clique: não há data de saída para digitar)
+    await tabAte('Dar baixa', { max: 12 });
     await k('Enter');
-    await w.waitForSelector('.toast:has-text("Baixa registrada")').then(() => R.ok('detalhe: Shift+Tab até a data de saída + Enter dá baixa'), () => R.bug('Enter na data de saída não deu baixa'));
+    await w.waitForSelector('.toast:has-text("Baixa registrada")').then(() => R.ok('detalhe: Tab até "Dar baixa" + Enter dá baixa'), () => R.bug('Enter em "Dar baixa" não deu baixa'));
     await L.esperar(300);
     const fAposBaixa = await w.evaluate(() => (document.activeElement === document.body ? 'body' : document.activeElement.className));
     R.info('foco depois da baixa (modal fechou): ' + fAposBaixa);

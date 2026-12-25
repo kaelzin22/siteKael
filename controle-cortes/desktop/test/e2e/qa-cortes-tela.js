@@ -94,14 +94,21 @@ const diaRel = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return
     assert.equal((await n()) - antes, 1); ok('Enter duas vezes cria 1');
 
     // ---------- Ordem (Home e Pesquisa) com empates e datas retroativas ----------
-    const ids = await w.evaluate(async ({ d }) => {
-      const cc = window.cc; const r = {};
-      const mk = async (cli, ref, de) => (await cc.cortes.criar({ cliente: cli, referencia: ref, total_pecas: 3, valor_peca_centavos: 10, data_entrada: de })).id;
-      r.a = await mk('José da Silva', 'OA', d[30]); r.b = await mk('JOSE DA SILVA', 'OB', d[20]); r.c = await mk('Maria', 'OC', d[40]);
-      r.d = await mk('Maria', 'OD', d[20]); r.e = await mk('Ana', 'OE', d[60]); r.f = await mk('Ana', 'OF', d[15]);
-      await cc.cortes.darBaixa(r.c, d[10]); await cc.cortes.darBaixa(r.e, d[59]); await cc.cortes.darBaixa(r.a, d[10]);
-      return r;
-    }, { d: Object.fromEntries([10, 15, 20, 30, 40, 59, 60].map((k) => [k, diaRel(-k - 100)])) });
+    // A baixa é sempre no dia do clique (regra do produto, dez/2026): cortes com saídas no passado vêm "de outro
+    // computador" pela nuvem (POST /v1/sync com a sessão do script), como já seriam no uso real.
+    const d = Object.fromEntries([10, 15, 20, 30, 40, 59, 60].map((k) => [k, diaRel(-k - 100)]));
+    const ids = {}; const seq = Date.now() - 60_000; let passo = 0;
+    const quando = () => new Date(seq + 1000 * passo++).toISOString();
+    const semente = {};
+    for (const [k, cli, ref, de] of [['a', 'José da Silva', 'OA', d[30]], ['b', 'JOSE DA SILVA', 'OB', d[20]], ['c', 'Maria', 'OC', d[40]],
+      ['d', 'Maria', 'OD', d[20]], ['e', 'Ana', 'OE', d[60]], ['f', 'Ana', 'OF', d[15]]]) {
+      ids[k] = crypto.randomUUID(); const t = quando();
+      semente[k] = { id: ids[k], cliente: cli, referencia: ref, total_pecas: 3, valor_peca_centavos: 10, data_entrada: de, data_saida: null, observacao: '', entrada_por: 'Moacir', saida_por: '', alterado_por: 'Moacir', criado_em: t, alterado_em: t, excluido: 0 };
+    }
+    for (const [k, ds] of [['c', d[10]], ['e', d[59]], ['a', d[10]]]) Object.assign(semente[k], { data_saida: ds, saida_por: 'Moacir', alterado_em: quando() });
+    await api('POST', '/v1/sync', { mudancas: Object.values(semente) }, s.access_token);
+    await w.evaluate(() => window.cc.sync.agora());
+    await w.waitForFunction((n) => window.cc.cortes.pesquisar({ referencia: 'O', limite: 5000 }).then((l) => l.filter((c) => /^O[A-F]$/.test(c.referencia)).length === n), 6, { timeout: 40000, polling: 300 });
     await w.click('text=Pesquisa'); await w.waitForTimeout(400);
     await w.fill('[name=referencia]', 'O'); await w.waitForTimeout(500);
     const refs = () => w.$$eval('.tab-pesquisa .tabela-linha', (ls) => ls.map((l) => l.children[2].textContent).filter((t) => /^O[A-F]$/.test(t)).join(','));
@@ -123,26 +130,22 @@ const diaRel = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return
     await w.fill('[name=cliente]', ''); await w.fill('[name=referencia]', 'OF'); await w.waitForTimeout(450);
     await w.click('.tabela-linha:has-text("OF")'); await w.waitForTimeout(300);
     const erroModal = () => w.evaluate(() => { const e = document.querySelector('.modal .msg-erro'); return e && !e.hidden ? e.textContent : ''; });
-    await w.fill('.caixa-baixa .data-txt', ''); await w.type('.caixa-baixa .data-txt', dataBr(diaRel(-200)));
-    await w.click('.caixa-baixa button:has-text("Dar baixa")'); await w.waitForTimeout(250);
-    assert.match(await erroModal(), /antes da entrada/); ok('baixa antes da entrada recusada');
-    await w.fill('.caixa-baixa .data-txt', ''); await w.type('.caixa-baixa .data-txt', dataBr(diaRel(1)));
-    await w.click('.caixa-baixa button:has-text("Dar baixa")'); await w.waitForTimeout(250);
-    assert.match(await erroModal(), /depois de hoje/); ok('baixa no futuro recusada');
-    await w.fill('.caixa-baixa .data-txt', ''); await w.type('.caixa-baixa .data-txt', dataBr(diaRel(-5)));
+    // Baixa: sem campo de data, sempre no dia do clique.
+    assert.equal(await w.$$eval('.caixa-baixa input, .caixa-baixa .data-cal', (l) => l.length), 0, 'caixa da baixa sem campo de data'); ok('baixa sem campo de data');
     await w.click('.caixa-baixa button:has-text("Dar baixa")'); await w.waitForTimeout(600);
+    assert.equal(await erroModal(), '');
     const corte = () => w.evaluate((i) => window.cc.cortes.pesquisar({ limite: 5000 }).then((l) => l.find((c) => c.id === i)), ids.f);
-    assert.equal((await corte()).data_saida, diaRel(-5)); assert.equal((await corte()).saida_por, 'Moacir'); ok('baixa registrada com o perfil');
-    // outro perfil edita a data de saída
+    assert.equal((await corte()).data_saida, diaRel(0)); assert.equal((await corte()).saida_por, 'Moacir'); ok('baixa registrada hoje com o perfil');
+    // outro perfil edita o corte que saiu: a data de saída não aparece no formulário e não muda
     const p2 = await w.evaluate(() => window.cc.perfis.criar('Kátia'));
     await w.evaluate((id) => window.cc.perfis.escolher(id), p2.id);
     await w.click('.tabela-linha:has-text("OF")'); await w.waitForTimeout(300);
     await w.click('.modal button:has-text("Editar")'); await w.waitForTimeout(300);
-    const datas = await w.$$('.modal .data-txt');
-    await datas[1].fill(''); await datas[1].type(dataBr(diaRel(-2)));
+    assert.equal(await w.$$eval('.modal .data-txt', (l) => l.length), 1, 'só a data de entrada no editar'); ok('editar sem data de saída');
+    await w.fill('.modal [name=observacao]', 'editado pela Kátia');
     await w.click('.modal button:has-text("Salvar alterações")'); await w.waitForTimeout(600);
     let c = await corte();
-    assert.equal(c.data_saida, diaRel(-2), 'data de saída editada'); assert.equal(c.saida_por, 'Moacir'); assert.equal(c.alterado_por, 'Kátia'); ok('editar data de saída');
+    assert.equal(c.data_saida, diaRel(0)); assert.equal(c.observacao, 'editado pela Kátia'); assert.equal(c.saida_por, 'Moacir'); assert.equal(c.alterado_por, 'Kátia'); ok('editar corte que saiu (saída fica)');
     assert.match(await w.textContent('.modal .detalhe'), /Última alteração por Kátia/);
     await w.screenshot({ path: path.join(SHOTS, 'detalhe-editado.png') });
     await w.click('.modal button:has-text("Desfazer baixa")'); await w.waitForTimeout(250);

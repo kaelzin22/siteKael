@@ -25,17 +25,22 @@ const num = (s) => Number(String(s).replace(/[^\d,]/g, '').replace(',', '.'));
     await L.esperarFase(A, 'perfis', 20000);
     await L.escolherPerfil(A, 'Ana');
     const t0 = Date.now();
-    await w.evaluate(async () => {
-      const cli = ['Hotel Alfa', 'Pousada Beta', 'Clínica Gama', 'Escola Delta', 'Academia Épsilon', 'Restaurante Zeta'];
-      let s = 7; const rnd = () => { s = (s * 9301 + 49297) % 233280; return s / 233280; };
-      const dia = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
-      for (let i = 0; i < 200; i++) {
-        const ent = Math.floor(rnd() * 300);
-        const c = await window.cc.cortes.criar({ cliente: cli[i % cli.length], referencia: 'REF-' + i, total_pecas: 1 + Math.floor(rnd() * 500), valor_peca_centavos: 50 + Math.floor(rnd() * 2000), data_entrada: dia(ent) });
-        if (i % 3 === 0) await window.cc.cortes.darBaixa(c.id, dia(Math.floor(rnd() * ent)));
-      }
-    });
-    R.info(`200 cortes criados pela ponte em ${Date.now() - t0} ms`);
+    // 200 cortes; 1 em cada 3 já saiu num dia entre a entrada e hoje. A baixa no app é sempre no dia do clique
+    // (regra do produto, dez/2026): os que saíram em dias passados vêm de "outro computador" pela nuvem.
+    const cli = ['Hotel Alfa', 'Pousada Beta', 'Clínica Gama', 'Escola Delta', 'Academia Épsilon', 'Restaurante Zeta'];
+    let sem = 7; const rnd = () => { sem = (sem * 9301 + 49297) % 233280; return sem / 233280; };
+    const dia = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
+    const pelaPonte = [], saidos = [];
+    for (let i = 0; i < 200; i++) {
+      const ent = Math.floor(rnd() * 300);
+      const c = { cliente: cli[i % cli.length], referencia: 'REF-' + i, total_pecas: 1 + Math.floor(rnd() * 500), valor_peca_centavos: 50 + Math.floor(rnd() * 2000), data_entrada: dia(ent) };
+      if (i % 3 === 0) saidos.push({ ...c, data_saida: dia(Math.floor(rnd() * ent)), entrada_por: 'Ana' }); else pelaPonte.push(c);
+    }
+    await w.evaluate(async (l) => { for (const c of l) await window.cc.cortes.criar(c); }, pelaPonte);
+    await L.semearCortes(amb, U, SENHA, saidos);
+    await w.evaluate(() => window.cc.sync.agora());
+    await w.waitForFunction(() => window.cc.cortes.pesquisar({ limite: 1000 }).then((l) => l.length === 200), null, { timeout: 60000, polling: 500 });
+    R.info(`200 cortes (${pelaPonte.length} pela ponte, ${saidos.length} já saídos pela nuvem) em ${Date.now() - t0} ms`);
     const todos = await w.evaluate(() => window.cc.cortes.pesquisar({ limite: 1000 }));
     const est = todos.filter((c) => !c.data_saida);
     // ---------- Home ----------

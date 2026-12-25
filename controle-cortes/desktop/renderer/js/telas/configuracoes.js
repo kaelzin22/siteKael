@@ -35,8 +35,19 @@
       abrir();
     }));
     const ctx2 = { ...ctx, desenharCab };
-    function abrir() { limpar(conteudo); ({ conta, perfis, backup, computadores, assinatura })[memoria.secao](conteudo, ctx2); }
+    let secao = null; // o que a seção aberta devolveu (ex.: conta → {contaMudou})
+    function abrir() { limpar(conteudo); secao = ({ conta, perfis, backup, computadores, assinatura })[memoria.secao](conteudo, ctx2); }
     abrir();
+    // A conta mudou em outro lugar (chegou pela sincronização: admin deu +1 mês, pagamento caiu, nome trocado em outro
+    // computador): o cabeçalho e a seção aberta não podem ficar com o valor antigo — "Salvar nome" com o nome antigo
+    // ainda no campo desfazia a mudança do outro computador.
+    function contaMudou() {
+      if (!alvo.isConnected) return;
+      desenharCab();
+      if (memoria.secao === 'assinatura') abrir();
+      else if (secao && typeof secao.contaMudou === 'function') secao.contaMudou();
+    }
+    return { contaMudou };
   }
 
   const cartao = (titulo, desc, ...filhos) => h('section', { class: 'cartao config-cartao' },
@@ -45,6 +56,7 @@
   // ---------- Conta ----------
   function conta(alvo, ctx) {
     const c = ctx.login.conta;
+    let nomeMostrado = c.nome; // o que está no campo sem a pessoa ter mexido
     const eNome = caixaErro();
     const bNome = botao({ texto: 'Salvar nome', icone: 'salvar', classe: 'btn-pri', tipo: 'submit' });
     const fNome = h('form', { class: 'form-config', attrs: { novalidate: true } },
@@ -60,7 +72,7 @@
       mostrarErro(eNome, ''); ocupado(bNome, true);
       try {
         await cc().conta.mudarNome(nome);
-        c.nome = nome; UI.app.atualizarLogin(); ctx.desenharCab();
+        c.nome = nome; nomeMostrado = nome; UI.app.atualizarLogin(); ctx.desenharCab();
         toast('Nome da conta atualizado.');
       } catch (err) { if (!UI.app.tratarErro(err, true)) mostrarErro(eNome, err.message); }
       finally { ocupado(bNome, false); }
@@ -90,6 +102,14 @@
     alvo.append(
       cartao('Dados da conta', 'O nome da conta aparece no círculo da tela inicial e no topo do sistema.', fNome),
       cartao('Senha da conta', 'É pedida sempre que a conta é aberta, em qualquer computador. Ao mudar, os outros computadores pedirão a nova senha.', fSenha));
+    return {
+      // Nome trocado em outro computador: o campo acompanha, a menos que a pessoa esteja editando.
+      contaMudou() {
+        if (c.nome === nomeMostrado) return;
+        if (fNome.nome.value === nomeMostrado) { fNome.nome.value = c.nome; mostrarErro(eNome, ''); }
+        nomeMostrado = c.nome;
+      },
+    };
   }
 
   // ---------- Perfis ----------
