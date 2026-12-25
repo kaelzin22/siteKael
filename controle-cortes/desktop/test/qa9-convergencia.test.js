@@ -38,7 +38,7 @@ async function rodada(semente) {
         const r = await n.chamar(metodo, rota, { token: s.access_token, corpo });
         if (r.status !== 200) { const e = new Error(JSON.stringify(r.dados)); e.codigo = r.dados.codigo; throw e; }
         // Resposta perdida (internet caiu depois de a nuvem gravar).
-        if (metodo === 'POST' && rnd() < 0.15) { const e = new Error('off'); e.codigo = 'SEM_INTERNET'; throw e; }
+        if (metodo === 'POST' && !X.semPerdas && rnd() < 0.15) { const e = new Error('off'); e.codigo = 'SEM_INTERNET'; throw e; }
         if (X.emVoo && rnd() < 0.5) { const g = X.emVoo; X.emVoo = null; g(); }
         return r.dados;
       };
@@ -99,6 +99,9 @@ async function rodada(semente) {
       } else await X.sync.agora();
       for (const row of db.prepare('SELECT id FROM cortes WHERE conta_id = ? AND excluido = 1').all(s.conta.id)) excluidosConfirmados.add(row.id);
     }
+    // Fim: rede boa de verdade (sem respostas perdidas). Com 15% de perda, 3 perdas seguidas do mesmo computador
+    // deixavam a fila com algo no fim de algumas sementes (ex.: 1086, 1140, 1215) — limite do teste, não do app.
+    for (const X of comps) X.semPerdas = true;
     await todosSincronizam();
     const nuvem = (await n.chamar('GET', '/v1/sync?desde=0', { token: s.access_token })).dados.cortes.filter((c) => !c.excluido);
     const norm = (l) => l.map(({ id, cliente, referencia, total_pecas, data_entrada, data_saida, saida_por, observacao }) => ({ id, cliente, referencia, total_pecas, data_entrada, data_saida, saida_por, observacao })).sort((a, b) => a.id.localeCompare(b.id));

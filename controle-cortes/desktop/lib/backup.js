@@ -105,7 +105,12 @@ function lerArquivoBackup(caminho, agora = new Date()) {
   if (!st.isFile()) throw invalido('Escolha um arquivo de backup.');
   if (st.size > TAMANHO_MAXIMO) throw invalido('Arquivo grande demais para ser um backup do BN ESTOQUE.');
   let obj;
-  try { obj = JSON.parse(fs.readFileSync(caminho, 'utf8')); } catch { throw invalido('O arquivo não é um backup válido (JSON inválido).'); }
+  let texto;
+  try { texto = fs.readFileSync(caminho, 'utf8'); } catch {
+    // Travado por outro programa ou arquivo do OneDrive ainda não baixado (sem internet).
+    throw invalido('Não foi possível ler o arquivo (em uso por outro programa ou ainda não baixado do OneDrive). Tente de novo em instantes.');
+  }
+  try { obj = JSON.parse(texto); } catch { throw invalido('O arquivo não é um backup válido (JSON inválido).'); }
   if (!obj || typeof obj !== 'object' || obj.app !== 'controle-cortes') throw invalido('Esse arquivo não é um backup do BN ESTOQUE.');
   if (obj.versao !== VERSAO_BACKUP) throw invalido('Versão de backup não suportada.');
   if (!Array.isArray(obj.cortes)) throw invalido('Backup sem a lista de cortes.');

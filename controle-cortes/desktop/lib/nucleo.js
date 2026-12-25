@@ -369,7 +369,8 @@ function criarNucleo({
     });
     ativo = a;
     a.precisaPagarAnterior = precisaPagar(a);
-    conta.aplicarRetencao();
+    // Retenção grava o arquivo: com disco cheio não pode impedir de abrir a conta (roda de novo em cada sincronização).
+    try { conta.aplicarRetencao(); } catch (e) { console.error('Retenção não gravada:', e.code || e.message); }
     a.backup.agendar();
     reavaliar(a);
     a.sync.iniciar().then(() => {
@@ -607,7 +608,8 @@ function criarNucleo({
       if (!p) throw new ErroApp('Perfil não encontrado.', 'NAO_ENCONTRADO');
       a.perfilAtual = { id: p.id, nome: p.nome };
       a.conta.dados.ultimoPerfilId = p.id;
-      a.conta.salvar();
+      // Só lembra o último perfil usado: disco cheio não pode impedir de trabalhar (grava na próxima).
+      try { a.conta.salvar(); } catch { /* grava na próxima */ }
       eventoSync(a);
       return estadoDe(a.conta, a);
     },

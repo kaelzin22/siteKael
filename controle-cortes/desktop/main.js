@@ -4,16 +4,13 @@ const { app, BrowserWindow, ipcMain, dialog, shell, safeStorage, Menu, session }
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const crypto = require('node:crypto');
-const { pathToFileURL } = require('node:url');
 const config = require('./lib/config');
 const { criarApi } = require('./lib/api');
 const { criarNucleo } = require('./lib/nucleo');
 
 const ARQUIVO_TELA = path.join(__dirname, 'renderer', 'index.html');
-const URL_TELA = pathToFileURL(ARQUIVO_TELA).href;
-/** A tela pode usar #âncoras; compara só o arquivo. */
-const ehTelaDoApp = (url) => typeof url === 'string' && url.split('#')[0].split('?')[0] === URL_TELA;
+/** A tela pode usar #âncoras; compara só o arquivo (ver config.ehArquivoDaTela). */
+const ehTelaDoApp = (url) => config.ehArquivoDaTela(url, ARQUIVO_TELA);
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -24,19 +21,6 @@ if (!app.requestSingleInstanceLock()) {
   app.on('second-instance', () => {
     if (janela) { if (janela.isMinimized()) janela.restore(); janela.focus(); }
   });
-
-  /** Identificador deste computador (UUID criado na 1ª execução). */
-  function idDoAparelho() {
-    const arquivo = path.join(app.getPath('userData'), 'aparelho.json');
-    try {
-      const d = JSON.parse(fs.readFileSync(arquivo, 'utf8'));
-      if (typeof d.device_id === 'string' && /^[0-9a-f-]{36}$/.test(d.device_id)) return d.device_id;
-    } catch { /* primeira execução */ }
-    const deviceId = crypto.randomUUID();
-    fs.mkdirSync(path.dirname(arquivo), { recursive: true });
-    fs.writeFileSync(arquivo, JSON.stringify({ device_id: deviceId, criado_em: new Date().toISOString() }));
-    return deviceId;
-  }
 
   const cofre = {
     disponivel: () => safeStorage.isEncryptionAvailable(),
@@ -86,7 +70,7 @@ if (!app.requestSingleInstanceLock()) {
       cofre,
       api: criarApi({ baseUrl: config.nuvemUrl, recusar: config.problemaUrlNuvem(config.nuvemUrl) }),
       chavePublicaPem,
-      deviceId: idDoAparelho(),
+      deviceId: config.idDoAparelho(app.getPath('userData')),
       deviceNome: os.hostname().slice(0, 80) || 'Computador',
       emitir: (evento, dados) => { if (janela && !janela.isDestroyed()) janela.webContents.send(evento, dados); },
       dialogos: {
@@ -153,6 +137,11 @@ if (!app.requestSingleInstanceLock()) {
 
     criarJanela();
     app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) criarJanela(); });
+  }).catch((e) => {
+    // Sem isto o programa ficava aberto sem janela (e, com a trava de instância única, abrir de novo não fazia nada).
+    console.error('Falha ao iniciar:', e);
+    dialog.showErrorBox('BN ESTOQUE', 'Não foi possível iniciar o programa (arquivo em uso por outro programa, sem permissão ou disco cheio). Feche outros programas e abra o BN ESTOQUE de novo.');
+    app.exit(1);
   });
 
   app.on('web-contents-created', (_e, wc) => {
