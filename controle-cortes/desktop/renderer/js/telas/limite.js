@@ -40,7 +40,7 @@
       if (!usando.length) { lista.appendChild(h('li', { class: 'limite-uso-vazio', text: Array.isArray(l) ? 'Nenhum outro computador usando agora. Clique em "Tentar agora".' : 'Sem internet para ver os computadores.' })); return; }
       usando.forEach((a) => lista.appendChild(h('li', null, icone('notebook', 17),
         h('span', { class: 'limite-uso-nome', text: a.nome || 'Computador' }),
-        h('span', { class: 'limite-uso-quando', text: a.ultimo_acesso ? 'ativo ' + fmtDataHora(a.ultimo_acesso) : '' }))));
+        h('span', { class: 'limite-uso-quando', text: a.ultimo_acesso ? 'ativo em ' + fmtDataHora(a.ultimo_acesso) : '' }))));
     }
     bTentar.addEventListener('click', async () => {
       ocupado(bTentar, true);

@@ -49,6 +49,8 @@
     if (!referencia) return { erro: 'Informe a referência.', campo: 'referencia' };
     if (!Number.isInteger(total_pecas) || total_pecas <= 0) return { erro: 'Informe o total de peças (número inteiro maior que zero).', campo: 'total_pecas' };
     if (!Number.isFinite(valor_peca_centavos)) return { erro: 'Valor por peça inválido. Exemplo: 12,50', campo: 'valor_peca' };
+    // Mesmo limite do núcleo (lib/corte.js), com uma mensagem que diz qual é o máximo.
+    if (valor_peca_centavos > 100_000_000) return { erro: 'Valor por peça muito alto (máximo R$ 1.000.000,00).', campo: 'valor_peca' };
     if (!/^\d{4}-\d{2}-\d{2}$/.test(data_entrada)) return { erro: 'Data de entrada inválida. Use dd/mm/aaaa.', campo: 'data_entrada' };
     if (data_entrada > hoje()) return { erro: 'A data de entrada não pode ser depois de hoje.', campo: 'data_entrada' };
     const dados = { cliente, referencia, total_pecas, valor_peca_centavos, data_entrada, observacao: form.observacao.value.trim() };
@@ -85,7 +87,8 @@
         info('Lançado por', c.entrada_por || '—'),
         saiu ? info('Baixa por', c.saida_por || '—') : info('Dias em estoque', fmtNum(dias))),
       c.observacao ? h('div', { class: 'detalhe-obs' }, h('span', { class: 'rotulo-peq', text: 'Observação' }), h('p', { text: c.observacao })) : null,
-      c.alterado_por && c.alterado_em ? h('p', { class: 'detalhe-alterado' }, icone('lapis', 13), h('span', { text: `Última alteração por ${c.alterado_por} em ${UI.fmtDataHora(c.alterado_em)}` })) : null);
+      // Só depois de uma alteração de verdade (no lançamento alterado_em = criado_em; quem lançou já está acima).
+      c.alterado_por && c.alterado_em && c.alterado_em !== c.criado_em ? h('p', { class: 'detalhe-alterado' }, icone('lapis', 13), h('span', { text: `Última alteração por ${c.alterado_por} em ${UI.fmtDataHora(c.alterado_em)}` })) : null);
 
     let m;
     const feito = (msg) => { toast(msg); m.fechar(); aoMudar(); };

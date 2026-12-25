@@ -75,6 +75,7 @@
     function desenharPorCliente() {
       const l = resumo.porCliente;
       porCliCont.textContent = UI.plural(l.length, 'cliente');
+      const devolverFoco = UI.guardarFocoLinha(porCliCorpo); // Enter num cliente (teclado): o foco fica nele
       limpar(porCliCorpo);
       if (!l.length) { porCliCorpo.appendChild(estadoVazio({ icone: 'pessoas', titulo: 'Nenhum cliente com corte em estoque' })); return; }
       const max = Math.max(...l.map((x) => x.valor_centavos), 1);
@@ -82,15 +83,16 @@
       l.forEach((x) => {
         const barra = h('span', { class: 'barra-cheia' });
         barra.style.width = Math.max(3, Math.round((x.valor_centavos / max) * 100)) + '%';
-        const b = h('button', { class: ['porcli-linha', memoria.cliente === x.cliente && 'sel'], type: 'button', attrs: { 'aria-pressed': String(memoria.cliente === x.cliente) } },
+        const b = h('button', { class: ['porcli-linha', memoria.cliente === x.cliente && 'sel'], type: 'button', data: { chave: 'cliente:' + x.cliente }, attrs: { 'aria-pressed': String(memoria.cliente === x.cliente) } },
           h('span', { class: 'porcli-nome' }, h('span', { class: 'radio' }), h('span', { text: x.cliente })),
           h('span', { class: 'porcli-barra' }, barra),
           h('span', { class: 'num', text: fmtNum(x.cortes) }),
-          h('span', { class: 'num', text: fmtNum(x.pecas) }),
-          h('span', { class: 'num forte', text: fmtReal(x.valor_centavos) }));
+          h('span', { class: 'num', text: fmtNum(x.pecas), title: UI.plural(x.pecas, 'peça') }),
+          h('span', { class: 'num forte', text: fmtReal(x.valor_centavos), title: fmtReal(x.valor_centavos) }));
         b.addEventListener('click', () => { memoria.cliente = memoria.cliente === x.cliente ? null : x.cliente; desenharPorCliente(); carregarLista(); });
         porCliCorpo.appendChild(b);
       });
+      devolverFoco();
     }
 
     function desenharFiltro() {
@@ -101,7 +103,12 @@
       filtroEl.hidden = false;
       filtroEl.append(
         h('span', { class: 'filtro-txt' }, icone('filtro', 15), h('span', { text: `${UI.plural(sel.cortes, 'corte')} · ${UI.plural(sel.pecas, 'peça')} · ${fmtReal(sel.valor_centavos)}` })),
-        h('button', { class: 'filtro-x', type: 'button', title: 'Mostrar todos os clientes', on: { click: () => { memoria.cliente = null; desenharPorCliente(); carregarLista(); } } }, icone('x', 15), h('span', { text: 'Ver todos' })));
+        h('button', { class: 'filtro-x', type: 'button', title: 'Mostrar todos os clientes', on: { click: () => {
+          memoria.cliente = null; desenharPorCliente(); carregarLista();
+          // O botão some: o foco (teclado) vai para a linha do cliente em "Por cliente" (ou para o título, se fechado).
+          const linha = [...porCliCorpo.querySelectorAll('[data-chave]')].find((x) => x.dataset.chave === 'cliente:' + sel.cliente);
+          (memoria.aberto && linha ? linha : porCliBtn).focus();
+        } } }, icone('x', 15), h('span', { text: 'Ver todos' })));
     }
 
     let seq = 0;

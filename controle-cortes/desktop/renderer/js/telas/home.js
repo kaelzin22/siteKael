@@ -105,8 +105,10 @@
       finally { ocupado(bReg, false); }
     });
 
-    bMais.addEventListener('click', async () => { limite += PASSO * 2; ocupado(bMais, true); await carregarMovs(); ocupado(bMais, false); });
-    bMenos.addEventListener('click', async () => { limite = PASSO; await carregarMovs(); movCard.scrollIntoView({ block: 'nearest' }); });
+    // O botão clicado pode sumir (não há mais / voltou ao início): o foco (teclado) passa para o outro.
+    const focoNoOutro = (b, outro) => { if (b.hidden && !outro.hidden) outro.focus(); };
+    bMais.addEventListener('click', async () => { limite += PASSO * 2; ocupado(bMais, true); await carregarMovs(); ocupado(bMais, false); focoNoOutro(bMais, bMenos); });
+    bMenos.addEventListener('click', async () => { limite = PASSO; await carregarMovs(); movCard.scrollIntoView({ block: 'nearest' }); focoNoOutro(bMenos, bMais); });
 
     async function carregarMovs(destacarId) {
       let movs;

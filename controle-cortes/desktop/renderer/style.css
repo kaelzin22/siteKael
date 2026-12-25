@@ -50,6 +50,9 @@ button { cursor: pointer; }
 .espaco { flex: 1; }
 ::selection { background: #c9d6ea; }
 :focus-visible { outline: 2px solid var(--noite-4); outline-offset: 2px; }
+/* Fundo escuro (barra de cima, painel "Registrar corte"): o contorno padrão quase não aparece (contraste 2:1). */
+.barra :focus-visible, .painel-registro :focus-visible { outline-color: #aeb9cc; }
+.barra .menu-perfil :focus-visible { outline-color: var(--noite-4); } /* o menu do perfil é claro */
 
 /* Barras de rolagem discretas */
 ::-webkit-scrollbar { width: 12px; height: 12px; }
@@ -270,12 +273,12 @@ select { appearance: none; padding-right: 38px; cursor: pointer; background-imag
 .modal-perigo .modal-ic { background: var(--vermelho-bg); color: var(--vermelho); }
 .modal-titulos { flex: 1; min-width: 0; padding-top: 1px; }
 .modal-titulos h2 { font-size: 18px; overflow-wrap: anywhere; }
-.modal-titulos p { color: var(--texto-2); font-size: 13.5px; margin-top: 2px; }
+.modal-titulos p { color: var(--texto-2); font-size: 13.5px; margin-top: 2px; overflow-wrap: anywhere; }
 .modal-x { width: 34px; height: 34px; border-radius: 9px; border: 0; background: none; color: var(--cinza-2); display: grid; place-items: center; margin: -4px -6px 0 0; }
 .modal-x:hover { background: var(--fundo); color: var(--texto); }
 .modal-corpo { padding: 20px 24px; overflow: auto; }
 .modal-rodape { display: flex; justify-content: flex-end; align-items: center; gap: 10px; padding: 14px 24px 20px; border-top: 1px solid var(--borda-2); }
-.texto-modal { color: var(--texto-2); font-size: 14.5px; line-height: 1.55; }
+.texto-modal { color: var(--texto-2); font-size: 14.5px; line-height: 1.55; overflow-wrap: anywhere; } /* referência longa sem espaço não abre rolagem lateral */
 .form-modal { display: flex; flex-direction: column; gap: 14px; }
 
 /* ---------------- Toasts ---------------- */
@@ -345,7 +348,8 @@ select { appearance: none; padding-right: 38px; cursor: pointer; background-imag
 .cartao { background: #fff; border-radius: var(--raio); box-shadow: var(--sombra); border: 1px solid var(--borda-2); }
 .cartao-topo { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 18px 22px; border-bottom: 1px solid var(--borda-2); }
 .cartao-topo-fino { padding: 12px 22px; min-height: 46px; }
-.titulo-ic { display: flex; align-items: center; gap: 13px; }
+.titulo-ic { display: flex; align-items: center; gap: 13px; min-width: 0; }
+.titulo-ic h2 { overflow-wrap: anywhere; }
 .titulo-ic p { color: var(--texto-2); font-size: 13px; margin-top: 1px; }
 .titulo-ic-bola { width: 42px; height: 42px; border-radius: 12px; display: grid; place-items: center; background: var(--noite-2); color: #fff; flex-shrink: 0; }
 .titulo-ic-bola.claro { background: var(--fundo); color: var(--noite); }
@@ -506,6 +510,7 @@ button.tabela-linha:hover .mov-seta { color: var(--noite); transform: translateX
 .porcli-linha:hover { background: var(--linha-hover); }
 .porcli-linha.sel { background: #e8eef7; }
 .porcli-linha .forte { font-weight: 650; }
+.porcli-linha .num { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } /* valor enorme: reticências (o total inteiro fica no title) */
 .porcli-nome { display: flex; align-items: center; gap: 10px; font-weight: 600; min-width: 0; }
 .porcli-nome span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .radio { width: 16px; height: 16px; border-radius: 50%; border: 1.5px solid var(--cinza); flex-shrink: 0; }
@@ -513,9 +518,9 @@ button.tabela-linha:hover .mov-seta { color: var(--noite); transform: translateX
 .porcli-barra { height: 8px; border-radius: 6px; background: #edf1f6; overflow: hidden; }
 .porcli-barra .barra-cheia { display: block; height: 100%; border-radius: 6px; background: var(--noite-4); }
 .porcli-linha.sel .barra-cheia { background: var(--noite); }
-.filtro-ativo { display: flex; align-items: center; gap: 8px; }
-.filtro-txt { display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px; border-radius: 9px; background: var(--noite); color: #fff; font-size: 13px; font-weight: 600; }
-.filtro-x { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px; border-radius: 9px; border: 1px solid var(--borda); background: #fff; color: var(--texto-2); font-weight: 600; font-size: 13px; }
+.filtro-ativo { display: flex; align-items: center; gap: 8px; flex-shrink: 0; } /* cliente de nome longo no título não espreme o filtro */
+.filtro-txt { display: inline-flex; align-items: center; gap: 8px; height: 32px; white-space: nowrap; padding: 0 12px; border-radius: 9px; background: var(--noite); color: #fff; font-size: 13px; font-weight: 600; }
+.filtro-x { display: inline-flex; align-items: center; gap: 6px; height: 32px; white-space: nowrap; padding: 0 10px; border-radius: 9px; border: 1px solid var(--borda); background: #fff; color: var(--texto-2); font-weight: 600; font-size: 13px; }
 .filtro-x:hover { border-color: var(--cinza); color: var(--texto); }
 
 /* ---------------- CLIENTES (admin) ---------------- */
@@ -663,7 +668,7 @@ button.tabela-linha:hover .mov-seta { color: var(--noite); transform: translateX
 .ordem-rotulo { display: inline-flex; align-items: center; gap: 6px; color: var(--cinza-2); font-size: 12.5px; font-weight: 600; white-space: nowrap; }
 .ordem-rotulo .ordem-det { font-weight: 500; }
 
-.detalhe-alterado { display: flex; align-items: center; gap: 6px; color: var(--cinza-2); font-size: 12.5px; }
+.detalhe-alterado { display: flex; align-items: center; gap: 6px; color: var(--cinza-2); font-size: 12.5px; overflow-wrap: anywhere; }
 
 /* Pagamento */
 .pag-alerta { display: flex; gap: 14px; align-items: flex-start; padding: 16px 18px; border-radius: 14px; background: #fdeaea; border: 1px solid #f3c4c4; color: #7c1d1d; font-size: 14px; line-height: 1.5; }

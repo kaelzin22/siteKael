@@ -112,7 +112,7 @@
         id: uuid(), cliente: ['Loja Bella', 'Jeans & Cia', 'Moda Kids'][i % 3], referencia: 'CAM-' + (1020 + i),
         total_pecas: 40 + i * 15, valor_peca_centavos: 450, data_entrada: de, data_saida: ds, observacao: '',
         entrada_por: 'Ronaldo', saida_por: ds ? 'Ronaldo' : null, alterado_por: 'Ronaldo',
-        criado_em: isoEm(de, '09:00:00'), alterado_em: isoEm(ds || de, '15:00:00'), excluido: 0, rev: i + 1,
+        criado_em: isoEm(de, '09:00:00'), alterado_em: ds ? isoEm(ds, '15:00:00') : isoEm(de, '09:00:00'), excluido: 0, rev: i + 1,
       });
     }
   })();
@@ -319,7 +319,8 @@
     cortes: {
       async criar(d) {
         await latencia(); const p = exigirPerfil();
-        const c = { id: uuid(), ...validarCorte(d, false), data_saida: null, entrada_por: p.nome, saida_por: null, alterado_por: p.nome, criado_em: agoraIso(), alterado_em: agoraIso(), excluido: 0, rev: 0 };
+        const agora = agoraIso(); // lançamento: alterado_em = criado_em (como no núcleo)
+        const c = { id: uuid(), ...validarCorte(d, false), data_saida: null, entrada_por: p.nome, saida_por: null, alterado_por: p.nome, criado_em: agora, alterado_em: agora, excluido: 0, rev: 0 };
         contaAtual().cortes.push(c); mudou(); return comTotal(c);
       },
       async editar(id, campos) {
@@ -521,12 +522,14 @@
 
   // ---------- Painel "Demonstração" (só existe no navegador, nunca no programa instalado) ----------
   // Permite testar o vencimento ao vivo sem mexer no endereço da página.
-  function vencerAgora() {
-    if (!sessao) { avisoDemo('Abra uma conta primeiro.'); return; }
+  // usuario: a conta que estava aberta quando a contagem começou (fechou ou trocou de conta: não vence outra).
+  function vencerAgora(usuario) {
+    if (!sessao || (usuario && sessao.usuario !== usuario)) { avisoDemo(usuario ? 'Contagem cancelada: a conta foi fechada.' : 'Abra uma conta primeiro.'); return; }
     const c = contas[sessao.usuario];
     if (c.super_admin) { avisoDemo('A conta do admin nunca vence. Abra a conta de um cliente.'); return; }
     jaVenceu = true; c.pago_ate = diasAtras(1); c.status = 'atrasada';
     emitirSync();
+    avisoDemo('Assinatura vencida.');
   }
   let timerDemo = null;
   function avisoDemo(t) { estadoDemo.textContent = t; }
@@ -544,11 +547,13 @@
     };
     css(estadoDemo, { marginTop: '8px', color: '#5b6b85', fontSize: '12px', minHeight: '16px' });
     menu.append(titulo,
-      item('Fazer a assinatura vencer agora', () => { clearTimeout(timerDemo); vencerAgora(); avisoDemo('Assinatura vencida.'); }),
+      item('Fazer a assinatura vencer agora', () => { clearTimeout(timerDemo); vencerAgora(); }),
       item('Fazer vencer em 10 segundos', () => {
         if (!sessao) { avisoDemo('Abra uma conta primeiro.'); return; }
+        if (contas[sessao.usuario].super_admin) { avisoDemo('A conta do admin nunca vence. Abra a conta de um cliente.'); return; }
+        const alvo = sessao.usuario;
         clearTimeout(timerDemo); let n = 10; avisoDemo('Vence em 10 s… continue usando o programa.');
-        const tique = () => { n -= 1; if (n <= 0) { vencerAgora(); avisoDemo('Assinatura vencida.'); return; } avisoDemo(`Vence em ${n} s… continue usando o programa.`); timerDemo = setTimeout(tique, 1000); };
+        const tique = () => { n -= 1; if (n <= 0) { vencerAgora(alvo); return; } avisoDemo(`Vence em ${n} s… continue usando o programa.`); timerDemo = setTimeout(tique, 1000); };
         timerDemo = setTimeout(tique, 1000);
       }),
       item('Faltar 2 dias para vencer', () => {

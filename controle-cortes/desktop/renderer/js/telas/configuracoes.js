@@ -10,7 +10,7 @@
     ['conta', 'predio', 'Conta', 'Nome da conta e senha'],
     ['perfis', 'pessoas', 'Perfis', 'Quem usa a conta (até 3)'],
     ['backup', 'salvar', 'Backup', 'Cópia de segurança'],
-    ['computadores', 'notebook', 'Computadores', 'Aparelhos conectados'],
+    ['computadores', 'notebook', 'Computadores', 'Onde a conta está aberta'],
     ['assinatura', 'cartao', 'Assinatura', 'Mensalidade e pagamentos'],
   ];
 
@@ -111,6 +111,7 @@
       cont.textContent = `${l.length} de ${LIM} perfis`;
       cont.classList.toggle('cheio', l.length >= LIM);
       const devolverFoco = UI.guardarFocoLinha(lista); // renomeou: o foco volta para o "Renomear" do mesmo perfil
+      const focoNaLista = lista.contains(document.activeElement); // excluiu (teclado): o botão some com a linha
       limpar(lista);
       if (!l.length) lista.appendChild(estadoVazio({ icone: 'usuario', titulo: 'Nenhum perfil ainda' }));
       l.forEach((p) => {
@@ -153,6 +154,7 @@
       } else {
         area.appendChild(h('span', { class: 'dica', text: `A conta já tem ${LIM} perfis, que é o limite. Para criar outro, exclua um.` }));
       }
+      if (focoNaLista && document.activeElement === document.body) { const b = area.querySelector('button') || lista.querySelector('button:not(:disabled)'); if (b) b.focus(); }
     }
     carregar();
   }
@@ -220,6 +222,7 @@
       const admin = !!(UI.app.estado.login && UI.app.estado.login.conta && UI.app.estado.login.conta.super_admin);
       cont.textContent = admin ? `${l.length} computador${l.length === 1 ? '' : 'es'} · sem limite (administrador)` : `${l.length} de 5 computadores · ${usando} de 3 usando agora`;
       cont.classList.toggle('cheio', !admin && l.length >= 5);
+      const focoNaLista = lista.contains(document.activeElement); // removeu (teclado): o botão some com a linha
       limpar(lista);
       if (!l.length) { lista.appendChild(estadoVazio({ icone: 'notebook', titulo: 'Nenhum computador' })); return; }
       l.forEach((a) => {
@@ -238,6 +241,7 @@
           catch (err) { toast(err.message, 'erro'); }
         });
       });
+      if (focoNaLista && document.activeElement === document.body) { const b = lista.querySelector('button'); if (b) b.focus(); }
     }
     carregar();
   }

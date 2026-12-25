@@ -239,6 +239,13 @@
   function fecharMenu() { if (!els.menu) return; els.menu.hidden = true; if (els.perfilBtn) { els.perfilBtn.setAttribute('aria-expanded', 'false'); els.perfilBtn.classList.remove('aberto'); } }
   document.addEventListener('click', (e) => { if (els.menu && !els.menu.hidden && !els.menu.contains(e.target)) fecharMenu(); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') fecharMenu(); });
+  // Teclado: Tab para fora do botão/menu do perfil fecha o menu (não fica aberto por cima da tela). No keyup o foco
+  // já mudou. Só o Tab da pessoa: um foco feito pelo programa (o Cliente ao abrir a Home) não fecha o menu.
+  document.addEventListener('keyup', (e) => {
+    if (e.key !== 'Tab' || !els.menu || els.menu.hidden) return;
+    const a = document.activeElement;
+    if (!els.menu.contains(a) && a !== els.perfilBtn) fecharMenu();
+  });
 
   // Faixa de aviso quando faltam poucos dias para vencer.
   function desenharFaixa() {
