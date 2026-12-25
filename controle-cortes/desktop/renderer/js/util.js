@@ -40,6 +40,10 @@
 
   // ---------- Formatos ----------
   const hoje = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
+  // Vencimento da assinatura é contado no dia de Brasília (nuvem e núcleo também): com o computador em outro fuso
+  // (Manaus, Acre, Windows em outro país) o "vence hoje"/"vencida" da tela não pode discordar do aviso e da licença.
+  const fmtBrasil = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' });
+  const hojeBrasil = () => fmtBrasil.format(new Date());
   const fmtData = (iso) => (iso ? String(iso).slice(0, 10).split('-').reverse().join('/') : '—');
   const fmtDataHora = (iso) => {
     if (!iso) return '—';
@@ -356,7 +360,7 @@
   }
 
   Object.assign(UI, {
-    h, anexar, $, $$, limpar, esc, hoje, fmtData, fmtDataHora, fmtNum, plural, fmtReal, lerValor, paraCentavos, valorParaCampo,
+    h, anexar, $, $$, limpar, esc, hoje, hojeBrasil, fmtData, fmtDataHora, fmtNum, plural, fmtReal, lerValor, paraCentavos, valorParaCampo,
     diasEntre, diasEmEstoque, totalCorte, iniciais, somarMeses, tempoAtras, debounce, botao, ocupado, campo, campoSenha,
     campoData, definirData, focar, caixaErro, mostrarErro, selo, seloCorte, avatar, estadoVazio, carregando, chave, toast, abrirModal, fecharTodosModais, aoFecharModais, temModalAberto, guardarFocoLinha,
     confirmar, pedirSenha, autocompletar, copiarTexto, norm,

@@ -10,7 +10,7 @@
     let limite = PASSO;
     const perfil = ctx.login.perfilAtual || { nome: '' };
     const primeiroNome = String(perfil.nome || '').split(' ')[0];
-    const dataLonga = new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+    const dataLonga = () => new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 
     // ----- Painel de registro -----
     const { campos, ligar } = UI.corte.camposCorte({});
@@ -53,9 +53,10 @@
 
     const olaEl = h('h1', { text: `Olá, ${primeiroNome}` });
     const quemEl = h('strong', { text: perfil.nome });
+    const dataEl = h('p', { class: 'sub data-hoje', text: dataLonga() });
     limpar(alvo).append(
       h('div', { class: 'pagina-topo' },
-        h('div', null, olaEl, h('p', { class: 'sub data-hoje', text: dataLonga })),
+        h('div', null, olaEl, dataEl),
         h('span', { class: 'quem-lanca', title: 'Os lançamentos e baixas ficam registrados com o nome deste perfil.' }, icone('usuario', 15), h('span', { text: 'Lançando como ' }), quemEl)),
       painel, movCard);
 
@@ -146,7 +147,17 @@
 
     // Perfil renomeado (aqui ou em outro computador): o formulário em andamento não é apagado.
     function perfilMudou(nome) { olaEl.textContent = `Olá, ${String(nome || '').split(' ')[0]}`; quemEl.textContent = nome; }
-    return { atualizar: () => carregarMovs(), perfilMudou };
+    // O dia virou com a Home aberta (meia-noite, computador que dormiu): a data de entrada que ainda era "hoje"
+    // passa para o dia novo (senão o corte lançado de manhã entrava com a data de ontem) e o calendário aceita hoje.
+    let diaTela = hoje();
+    function novoDia() {
+      const d = hoje(); if (d === diaTela) return;
+      const antes = diaTela; diaTela = d;
+      dataEl.textContent = dataLonga();
+      form.data_entrada.max = d;
+      if (form.data_entrada.value === antes) UI.definirData(form.data_entrada, d);
+    }
+    return { atualizar: () => carregarMovs(), perfilMudou, novoDia };
   }
 
   UI.telas.home = { render };

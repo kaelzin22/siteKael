@@ -3,7 +3,7 @@
 'use strict';
 (function () {
   const UI = window.UI;
-  const { h, icone, limpar, botao, ocupado, campo, campoSenha, campoData, caixaErro, mostrarErro, toast, abrirModal, fmtData, fmtNum, fmtReal, fmtDataHora, tempoAtras, selo, estadoVazio, carregando, somarMeses, hoje, norm, avatar } = UI;
+  const { h, icone, limpar, botao, ocupado, campo, campoSenha, campoData, caixaErro, mostrarErro, toast, abrirModal, fmtData, fmtNum, fmtReal, fmtDataHora, tempoAtras, selo, estadoVazio, carregando, somarMeses, hojeBrasil, norm, avatar } = UI;
   const cc = () => window.cc;
   const memoria = { busca: '', filtro: 'todos' };
 
@@ -11,7 +11,7 @@
   function situacao(x) {
     if (x.status === 'cancelada') return 'bloqueada';
     if (x.status === 'pendente' && !x.pago_ate) return 'pendente';
-    if (x.licenca_ativa === false || x.status === 'atrasada' || x.status === 'pendente' || (x.pago_ate && x.pago_ate < hoje())) return 'vencida';
+    if (x.licenca_ativa === false || x.status === 'atrasada' || x.status === 'pendente' || (x.pago_ate && x.pago_ate < hojeBrasil())) return 'vencida';
     return 'ativa';
   }
   const NOMES = { ativa: 'Ativa', vencida: 'Vencida', pendente: 'Pendente', bloqueada: 'Bloqueada' };
@@ -25,7 +25,7 @@
   const FORMAS = { PIX: 'Pix', BOLETO: 'Boleto' };
   function textoDias(x) {
     // dias_restantes do back-end nunca é negativo; com pago_ate calculamos aqui para mostrar "venceu há N dias".
-    const d = x.pago_ate ? UI.diasEntre(hoje(), x.pago_ate) : (typeof x.dias_restantes === 'number' ? x.dias_restantes : null);
+    const d = x.pago_ate ? UI.diasEntre(hojeBrasil(), x.pago_ate) : (typeof x.dias_restantes === 'number' ? x.dias_restantes : null);
     if (d == null) return '';
     if (d < 0) return d === -1 ? 'venceu ontem' : `venceu há ${-d} dias`;
     if (d === 0) return 'vence hoje';
@@ -105,7 +105,7 @@
             h('span', { text: 'acesso ' + tempoAtras(x.ultimo_acesso) })),
           h('span', { class: 'acoes-cel' }, bMes, bBloq, bMais)));
         bMes.addEventListener('click', () => {
-          const base = x.pago_ate && x.pago_ate > hoje() ? x.pago_ate : hoje();
+          const base = x.pago_ate && x.pago_ate > hojeBrasil() ? x.pago_ate : hojeBrasil(); // como a nuvem (dia de Brasília)
           const novo = somarMeses(base, 1);
           acao(x, { acao: 'mais_um_mes', titulo: 'Dar mais um mês', icone: 'calendarioMais', textoOk: 'Dar mais um mês',
             mensagem: `${x.nome} fica liberada até ${fmtData(novo)}. Use só em casos especiais: o pagamento normal já libera sozinho.`,
@@ -113,7 +113,7 @@
         });
         bBloq.addEventListener('click', () => {
           if (sit === 'bloqueada') {
-            const pago = x.pago_ate && x.pago_ate >= hoje();
+            const pago = x.pago_ate && x.pago_ate >= hojeBrasil();
             acao(x, { acao: 'desbloquear', titulo: 'Desbloquear conta', icone: 'cadeadoAberto', textoOk: 'Desbloquear',
               mensagem: pago ? `${x.nome} volta a ter acesso (pago até ${fmtData(x.pago_ate)}).` : `${x.nome} deixa de estar bloqueada, mas o pagamento está vencido: o acesso volta quando pagar (ou dê mais um mês).`,
               sucesso: `${x.nome} desbloqueada.` });

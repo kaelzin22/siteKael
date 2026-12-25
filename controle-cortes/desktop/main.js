@@ -140,6 +140,12 @@ if (!app.requestSingleInstanceLock()) {
         const valor = await fn(...(Array.isArray(args) ? args : []));
         return { ok: true, valor };
       } catch (e) {
+        // Falha ao gravar no disco (cheio, travado por antivírus/OneDrive, sem permissão): mensagem clara.
+        // Os erros de sistema têm e.code (ex.: 'ENOSPC'); os do app têm e.codigo.
+        if (e && !e.codigo && ['ENOSPC', 'EPERM', 'EBUSY', 'EACCES', 'EROFS', 'EDQUOT'].includes(e.code)) {
+          console.error(`Erro de disco em ${nome}:`, e.code);
+          return { ok: false, erro: { message: 'Não foi possível gravar neste computador (disco cheio, arquivo em uso por outro programa ou sem permissão). Libere espaço ou feche outros programas e tente de novo.', codigo: 'ERRO_DISCO' } };
+        }
         if (!e || !e.codigo) console.error(`Erro em ${nome}:`, e);
         return { ok: false, erro: { message: (e && e.codigo && e.message) || 'Erro inesperado.', codigo: (e && e.codigo) || 'ERRO' } };
       }

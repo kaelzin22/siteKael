@@ -103,8 +103,11 @@
   }
 
   async function sairDaConta() {
+    // Fechar espera até ~2 s (libera a vaga na nuvem). Um 2º clique nesse meio tempo volta na hora: o 1º, que
+    // termina depois, não redesenha a tela inicial por cima do que a pessoa já começou (ex.: abrir outra conta).
+    const abertura = estado.aberturas;
     try { await cc().sairDaConta(); } catch (err) { /* mesmo sem internet a conta é fechada neste computador */ }
-    mostrarInicial();
+    if (abertura === estado.aberturas) mostrarInicial();
   }
 
   function trocarPerfil() { mostrarEscolherPerfil(); }
@@ -324,6 +327,18 @@
     estado.tela = r || null;
     els.conteudo.parentNode.scrollTop = 0;
   }
+
+  // O dia mudou com o programa aberto (meia-noite, computador que dormiu de um dia para o outro): a tela aberta
+  // se ajusta (data de hoje no lançamento, dias em estoque).
+  let diaAberto = UI.hoje();
+  setInterval(() => {
+    const d = UI.hoje(); if (d === diaAberto) return;
+    diaAberto = d;
+    const t = estado.tela;
+    if (estado.fase !== 'app' || !t) return;
+    if (t.novoDia) t.novoDia();
+    else if (t.atualizar) { if (UI.temModalAberto()) estado.atualizarAoFecharModal = true; else t.atualizar(); }
+  }, 30_000);
 
   UI.aoFecharModais(() => {
     if (!estado.atualizarAoFecharModal) return;

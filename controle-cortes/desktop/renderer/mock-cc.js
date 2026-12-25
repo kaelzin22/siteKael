@@ -37,6 +37,10 @@
   const hoje = () => dataLocal(new Date());
   const diasAtras = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return dataLocal(d); };
   const diasFrente = (n) => diasAtras(-n);
+  // Assinatura: dia de Brasília, como a nuvem e o app (com o navegador em outro fuso o "vence hoje" não pode desencontrar).
+  const fmtBr = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' });
+  const hojeBr = () => fmtBr.format(new Date());
+  const diaBr = (n) => { const d = new Date(hojeBr() + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
   const isoEm = (data, hora) => new Date(`${data}T${hora}`).toISOString();
   const diasEntre = (a, b) => Math.round((Date.parse(b + 'T12:00:00') - Date.parse(a + 'T12:00:00')) / 86400000);
   const somarMes = (iso) => { const d = new Date(iso + 'T12:00:00'); d.setMonth(d.getMonth() + 1); return dataLocal(d); };
@@ -49,7 +53,7 @@
   const contas = {
     boaesperanca: {
       id: 'c1', nome: 'Lavanderia Boa Esperança', usuario: 'boaesperanca', senha: '123456', super_admin: false,
-      status: 'ativa', pago_ate: cenario === 'pagar' ? diasAtras(1) : diasFrente(18),
+      status: 'ativa', pago_ate: cenario === 'pagar' ? diaBr(-1) : diaBr(18),
       perfis: [perfil('Moacir', 120), perfil('Mikael', 90), perfil('Kátia', 40)],
       historico: [
         { pago_em: isoEm(diasAtras(12), '10:14:00'), valor_centavos: MENSALIDADE, forma: 'PIX', referencia: 'Mensalidade' },
@@ -64,7 +68,7 @@
     },
     silva: {
       id: 'c2', nome: 'Confecções Silva', usuario: 'silva', senha: '123456', super_admin: false,
-      status: 'ativa', pago_ate: diasFrente(4), perfis: [perfil('Ronaldo', 30)],
+      status: 'ativa', pago_ate: diaBr(4), perfis: [perfil('Ronaldo', 30)],
       historico: [{ pago_em: isoEm(diasAtras(26), '11:20:00'), valor_centavos: MENSALIDADE, forma: 'PIX', referencia: 'Mensalidade' }],
       aparelhos: [{ id: 'ap3', nome: 'ESCRITORIO-SILVA', ultimo_acesso: agoraIso(), este: true }],
       cortes: [], observacao: '', criado_em: isoEm(diasAtras(30), '08:00:00'), ultimo_acesso: new Date(Date.now() - 5 * 3600e3).toISOString(),
@@ -119,10 +123,10 @@
 
   // Contas só de exemplo na lista do admin (não dá para entrar nelas).
   const contasFicticias = [
-    { conta_id: 'c3', nome: 'Tinturaria Avenida', usuario: 'avenida', perfis: ['Júlia', 'Pedro'], status: 'atrasada', pago_ate: diasAtras(2), aparelhos: 3, cortes: 1287, ultimo_pagamento: isoEm(diasAtras(33), '10:00:00'), criado_em: isoEm(diasAtras(300), '10:00:00'), ultimo_acesso: new Date(Date.now() - 26 * 3600e3).toISOString(), observacao: 'Pediu para pagar dia 25.' },
+    { conta_id: 'c3', nome: 'Tinturaria Avenida', usuario: 'avenida', perfis: ['Júlia', 'Pedro'], status: 'atrasada', pago_ate: diaBr(-2), aparelhos: 3, cortes: 1287, ultimo_pagamento: isoEm(diasAtras(33), '10:00:00'), criado_em: isoEm(diasAtras(300), '10:00:00'), ultimo_acesso: new Date(Date.now() - 26 * 3600e3).toISOString(), observacao: 'Pediu para pagar dia 25.' },
     { conta_id: 'c4', nome: 'Ateliê Fernanda', usuario: 'fer.rocha', perfis: [], status: 'pendente', pago_ate: null, aparelhos: 1, cortes: 0, ultimo_pagamento: null, criado_em: isoEm(diasAtras(5), '10:00:00'), ultimo_acesso: new Date(Date.now() - 5 * 86400e3).toISOString(), observacao: '' },
-    { conta_id: 'c5', nome: 'Lavanderia Tavares', usuario: 'tavares', perfis: ['Marcos', 'Lu', 'Beto'], status: 'ativa', pago_ate: diasFrente(24), aparelhos: 2, cortes: 733, ultimo_pagamento: isoEm(diasAtras(6), '14:30:00'), criado_em: isoEm(diasAtras(160), '10:00:00'), ultimo_acesso: new Date(Date.now() - 40 * 60e3).toISOString(), observacao: '' },
-    { conta_id: 'c6', nome: 'Costura Patrícia', usuario: 'patricia', perfis: ['Patrícia'], status: 'cancelada', pago_ate: diasAtras(41), aparelhos: 0, cortes: 95, ultimo_pagamento: isoEm(diasAtras(71), '08:10:00'), criado_em: isoEm(diasAtras(400), '10:00:00'), ultimo_acesso: new Date(Date.now() - 45 * 86400e3).toISOString(), observacao: 'Cancelou em outubro.' },
+    { conta_id: 'c5', nome: 'Lavanderia Tavares', usuario: 'tavares', perfis: ['Marcos', 'Lu', 'Beto'], status: 'ativa', pago_ate: diaBr(24), aparelhos: 2, cortes: 733, ultimo_pagamento: isoEm(diasAtras(6), '14:30:00'), criado_em: isoEm(diasAtras(160), '10:00:00'), ultimo_acesso: new Date(Date.now() - 40 * 60e3).toISOString(), observacao: '' },
+    { conta_id: 'c6', nome: 'Costura Patrícia', usuario: 'patricia', perfis: ['Patrícia'], status: 'cancelada', pago_ate: diaBr(-41), aparelhos: 0, cortes: 95, ultimo_pagamento: isoEm(diasAtras(71), '08:10:00'), criado_em: isoEm(diasAtras(400), '10:00:00'), ultimo_acesso: new Date(Date.now() - 45 * 86400e3).toISOString(), observacao: 'Cancelou em outubro.' },
   ];
 
   // ---------------- Sessão, licença e eventos ----------------
@@ -135,11 +139,11 @@
   const sync = { online, pendentes: online ? 0 : 2, ultimaSync: new Date(Date.now() - 4 * 60e3).toISOString(), sincronizando: false, erro: null, recebidos: 0 };
   const ouvintes = {};
   function emitir(nome, dados) { (ouvintes[nome] || []).forEach((fn) => { try { fn(copia(dados)); } catch (e) { console.error(e); } }); }
-  const ativa = (c) => c.super_admin || (c.status === 'ativa' && !!c.pago_ate && c.pago_ate >= hoje());
+  const ativa = (c) => c.super_admin || (c.status === 'ativa' && !!c.pago_ate && c.pago_ate >= hojeBr());
   // Como o back-end: nunca negativo (0 = vence hoje); null sem pago_ate e para o super admin.
-  const diasRestantes = (c) => (c.super_admin || !c.pago_ate ? null : Math.max(0, diasEntre(hoje(), c.pago_ate)));
+  const diasRestantes = (c) => (c.super_admin || !c.pago_ate ? null : Math.max(0, diasEntre(hojeBr(), c.pago_ate)));
   // Status efetivo: conta ativa com pago_ate < hoje aparece "atrasada".
-  const statusEfetivo = (c) => (c.status === 'ativa' && !c.super_admin && (!c.pago_ate || c.pago_ate < hoje()) ? 'atrasada' : c.status);
+  const statusEfetivo = (c) => (c.status === 'ativa' && !c.super_admin && (!c.pago_ate || c.pago_ate < hojeBr()) ? 'atrasada' : c.status);
   // Demonstração do limite de 3 computadores usando ao mesmo tempo / 5 com a conta.
   let limiteUsoDemo = false, limite5Demo = false;
   function estadoSync() {
@@ -173,7 +177,7 @@
     if (cenario === 'vencendo' && !jaVenceu && !c.super_admin && ativa(c)) {
       timerVencer = setTimeout(() => {
         if (!sessao || sessao.usuario !== c.usuario) return;
-        jaVenceu = true; c.pago_ate = diasAtras(1);
+        jaVenceu = true; c.pago_ate = diaBr(-1);
         console.info('[mock-cc] licença venceu agora (cenário vencendo)');
         emitirSync();
       }, VENCER_EM_MS);
@@ -181,7 +185,7 @@
   }
   function aprovarPagamento(usuario) {
     const c = contas[usuario]; if (!c || !cobranca || cobranca.usuario !== usuario) return null;
-    const base = c.pago_ate && c.pago_ate > hoje() ? c.pago_ate : hoje();
+    const base = c.pago_ate && c.pago_ate > hojeBr() ? c.pago_ate : hojeBr();
     c.pago_ate = somarMes(base); c.status = 'ativa';
     c.historico.unshift({ pago_em: agoraIso(), valor_centavos: cobranca.valor_centavos, forma: cobranca.forma, referencia: 'Mensalidade' });
     cobranca = null; clearTimeout(timerAprovar);
@@ -473,7 +477,7 @@
         const real = Object.values(contas).find((c) => c.id === conta_id && !c.super_admin);
         const x = real || contasFicticias.find((c) => c.conta_id === conta_id);
         if (!x) throw falha('Conta não encontrada.', 'NAO_ENCONTRADO');
-        const h = hoje();
+        const h = hojeBr();
         const statusPelaData = () => (x.pago_ate && x.pago_ate >= h ? 'ativa' : x.pago_ate ? 'atrasada' : 'pendente');
         if (acao === 'mais_um_mes') { x.pago_ate = somarMes(x.pago_ate && x.pago_ate > h ? x.pago_ate : h); x.status = 'ativa'; }
         else if (acao === 'bloquear') x.status = 'cancelada';
@@ -493,8 +497,8 @@
   // Linha da lista do admin (mesmo formato para contas reais e fictícias).
   function clienteAdmin(x) {
     if (x.conta_id) {
-      const lic = x.status === 'ativa' && !!x.pago_ate && x.pago_ate >= hoje();
-      return { ...copia(x), status: x.status === 'ativa' && !lic ? 'atrasada' : x.status, dias_restantes: x.pago_ate ? Math.max(0, diasEntre(hoje(), x.pago_ate)) : null, licenca_ativa: lic };
+      const lic = x.status === 'ativa' && !!x.pago_ate && x.pago_ate >= hojeBr();
+      return { ...copia(x), status: x.status === 'ativa' && !lic ? 'atrasada' : x.status, dias_restantes: x.pago_ate ? Math.max(0, diasEntre(hojeBr(), x.pago_ate)) : null, licenca_ativa: lic };
     }
     return {
       conta_id: x.id, nome: x.nome, usuario: x.usuario, perfis: x.perfis.map((p) => p.nome), status: statusEfetivo(x), pago_ate: x.pago_ate,
@@ -527,7 +531,7 @@
     if (!sessao || (usuario && sessao.usuario !== usuario)) { avisoDemo(usuario ? 'Contagem cancelada: a conta foi fechada.' : 'Abra uma conta primeiro.'); return; }
     const c = contas[sessao.usuario];
     if (c.super_admin) { avisoDemo('A conta do admin nunca vence. Abra a conta de um cliente.'); return; }
-    jaVenceu = true; c.pago_ate = diasAtras(1); c.status = 'atrasada';
+    jaVenceu = true; c.pago_ate = diaBr(-1); c.status = 'atrasada';
     emitirSync();
     avisoDemo('Assinatura vencida.');
   }
@@ -559,7 +563,7 @@
       item('Faltar 2 dias para vencer', () => {
         if (!sessao) { avisoDemo('Abra uma conta primeiro.'); return; }
         const c = contas[sessao.usuario]; if (c.super_admin) { avisoDemo('A conta do admin nunca vence.'); return; }
-        clearTimeout(timerDemo); c.status = 'ativa'; c.pago_ate = diasFrente(2); emitirSync(); avisoDemo('Veja o aviso vermelho no canto de baixo, à direita.');
+        clearTimeout(timerDemo); c.status = 'ativa'; c.pago_ate = diaBr(2); emitirSync(); avisoDemo('Veja o aviso vermelho no canto de baixo, à direita.');
       }),
       item('Simular 3 outros computadores usando a conta', () => {
         if (!sessao) { avisoDemo('Abra uma conta primeiro.'); return; }

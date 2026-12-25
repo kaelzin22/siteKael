@@ -29,10 +29,10 @@
   // Situação para mostrar (a licença manda: ativa só se pago até hoje).
   // Dias até o vencimento (negativo = já venceu). O back-end manda dias_restantes ≥ 0; com pago_ate calculamos aqui.
   function diasAte(est) {
-    if (est.pago_ate) return UI.diasEntre(UI.hoje(), est.pago_ate);
+    if (est.pago_ate) return UI.diasEntre(UI.hojeBrasil(), est.pago_ate);
     return typeof est.dias_restantes === 'number' ? est.dias_restantes : null;
   }
-  const estaVencida = (est) => est.licenca_ativa === false || est.status === 'atrasada' || (est.pago_ate && est.pago_ate < UI.hoje());
+  const estaVencida = (est) => est.licenca_ativa === false || est.status === 'atrasada' || (est.pago_ate && est.pago_ate < UI.hojeBrasil());
   function situacao(est) {
     if (est.status === 'cancelada') return ['Bloqueada', 'perigo'];
     if (est.status === 'pendente' && !est.pago_ate) return ['Aguardando pagamento', 'aviso'];
