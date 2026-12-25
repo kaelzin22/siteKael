@@ -222,7 +222,9 @@ function criarNucleo({
       // Relógio muito atrasado em relação à nuvem continua barrado pela data de emissão da licença.
       // SEGURANÇA: só para licença com assinatura válida e emitida DEPOIS da que já temos — senão um
       // servidor falso poderia reapresentar uma licença antiga (verdadeira) e zerar a proteção do relógio.
-      d.maiorHorarioVisto = null;
+      // (O horário de agora, e não "nenhum": é o que a conferência logo abaixo gravaria — numa segunda gravação
+      // do dados.json inteiro a cada sincronização.)
+      d.maiorHorarioVisto = relogio().getTime();
     }
     if (typeof r.refresh_token === 'string') conta.guardarRefresh(r.refresh_token);
     conta.salvar();

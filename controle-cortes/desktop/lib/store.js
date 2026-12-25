@@ -30,18 +30,42 @@ const nomeSeguro = (usuario) => {
 };
 const nomePasta = (usuario) => nomeSeguro(usuario).toLowerCase(); // Windows não diferencia maiúsculas
 
+// Windows: antivírus, indexador ou OneDrive (Documentos) abrem o arquivo logo depois de gravado e o "renomear por
+// cima" falha por alguns milissegundos (EPERM/EBUSY). Tenta de novo um pouco antes de desistir.
+const PRESO = new Set(['EPERM', 'EACCES', 'EBUSY']);
+const ESPERAS_RENOMEAR_MS = [10, 25, 50, 100, 200];
+const pausa = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+function renomearComInsistencia(de, para) {
+  for (let i = 0; ; i++) {
+    try {
+      return fs.renameSync(de, para);
+    } catch (e) {
+      if (!PRESO.has(e && e.code) || i >= ESPERAS_RENOMEAR_MS.length) throw e;
+      pausa(ESPERAS_RENOMEAR_MS[i]);
+    }
+  }
+}
+
 function gravarAtomico(arquivo, conteudo) {
   fs.mkdirSync(path.dirname(arquivo), { recursive: true });
   const tmp = `${arquivo}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
   const fd = fs.openSync(tmp, 'w', 0o600);
   try {
     try {
-      fs.writeSync(fd, conteudo);
+      // writeSync pode gravar só uma parte (disco quase cheio): sem conferir, o arquivo cortado ao meio
+      // substituía o bom e a conta "sumia" do computador (JSON inválido) com o que ainda não tinha subido.
+      const buf = Buffer.from(conteudo);
+      for (let pos = 0; pos < buf.length;) {
+        const n = fs.writeSync(fd, buf, pos, buf.length - pos);
+        if (!(n > 0)) throw Object.assign(new Error('Gravação incompleta (disco cheio?).'), { code: 'ENOSPC' });
+        pos += n;
+      }
       fs.fsyncSync(fd);
     } finally {
       fs.closeSync(fd);
     }
-    fs.renameSync(tmp, arquivo);
+    renomearComInsistencia(tmp, arquivo);
   } catch (e) {
     // Disco cheio ou arquivo preso (antivírus/OneDrive no Windows): o backup tenta de novo a cada alteração,
     // e cada .tmp esquecido ocuparia o tamanho do arquivo inteiro.
@@ -185,7 +209,15 @@ class ContaLocal {
     const agora = this.agora().toISOString();
     const c = { id: novoId(), ...v, entrada_por: nomePerfil, saida_por: '', alterado_por: nomePerfil, criado_em: agora, alterado_em: agora, excluido: 0, rev: null };
     this.dados.cortes[c.id] = c;
-    return this._marcar(c);
+    try {
+      return this._marcar(c);
+    } catch (e) {
+      // Não gravou (disco cheio, arquivo preso): desfaz. Senão o corte "que deu erro" subia para a nuvem mesmo
+      // assim e, lançado de novo pelo usuário, ficava em dobro no estoque.
+      delete this.dados.cortes[c.id];
+      this.dados.outbox = this.dados.outbox.filter((x) => x !== c.id);
+      throw e;
+    }
   }
 
   editar(id, campos, nomePerfil = '') {

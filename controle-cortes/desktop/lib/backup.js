@@ -37,14 +37,16 @@ function criarBackup({ pastaDocumentos, usuario, obterCortes, debounceMs = 1000,
    * (ex.: cortes lançados sem internet que nunca subiram), guarda-o como "anterior" antes de sobrescrever.
    */
   function preservarAnterior(cortes) {
-    conferirAnterior = false;
     let antigo;
-    try { antigo = JSON.parse(fs.readFileSync(arquivo, 'utf8')); } catch { return; }
-    if (!antigo || !Array.isArray(antigo.cortes)) return;
+    try { antigo = JSON.parse(fs.readFileSync(arquivo, 'utf8')); } catch { conferirAnterior = false; return; }
     const atuais = new Set(cortes.map((c) => c.id));
-    if (!antigo.cortes.some((c) => c && !atuais.has(c.id))) return;
-    const carimbo = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
-    fs.copyFileSync(arquivo, path.join(pasta, `backup-bn-estoque-anterior-${carimbo}.json`));
+    if (antigo && Array.isArray(antigo.cortes) && antigo.cortes.some((c) => c && !atuais.has(c.id))) {
+      const carimbo = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+      fs.copyFileSync(arquivo, path.join(pasta, `backup-bn-estoque-anterior-${carimbo}.json`));
+    }
+    // Só depois da cópia: se ela falhou (disco cheio, arquivo preso), a gravação desta vez não acontece e a
+    // próxima confere de novo — antes, a próxima sobrescrevia o backup antigo sem guardar a cópia.
+    conferirAnterior = false;
   }
 
   function salvarAgora() {

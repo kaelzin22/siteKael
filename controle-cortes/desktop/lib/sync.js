@@ -6,6 +6,8 @@ const LOTE_ENVIO = 500;
 // A nuvem recusa corpos acima de 1 MB (CORPO_GRANDE). 500 cortes com textos longos (acentos, €...)
 // passam disso; sem este limite a fila travava para sempre.
 const LIMITE_BYTES_ENVIO = 512 * 1024;
+// Em internet lenta o envio que falha vai diminuindo até este tamanho (ver enviarPendentes).
+const MINIMO_BYTES_ENVIO = 16 * 1024;
 const ESPERA_APOS_ALTERACAO_MS = 400;
 
 /**
@@ -26,6 +28,7 @@ function criarSincronizador({ chamar, conta, aoMudar = () => {}, antesDeSincroni
   // sincronização chegaria à nuvem DEPOIS do "parei de usar" (DELETE /v1/uso) e ocuparia a vaga de novo.
   let encerrado = false;
   const PARADO = Symbol('parado');
+  let bytesPorEnvio = LIMITE_BYTES_ENVIO;
   const seguir = () => { if (encerrado) throw PARADO; };
 
   const publico = () => ({
@@ -42,16 +45,26 @@ function criarSincronizador({ chamar, conta, aoMudar = () => {}, antesDeSincroni
     let voltas = 0;
     while (conta.dados.outbox.length && voltas++ < 1000) {
       let lote = conta.pendentes(LOTE_ENVIO);
-      while (lote.length > 1 && Buffer.byteLength(JSON.stringify({ mudancas: lote })) > LIMITE_BYTES_ENVIO) {
+      while (lote.length > 1 && Buffer.byteLength(JSON.stringify({ mudancas: lote })) > bytesPorEnvio) {
         lote = lote.slice(0, Math.ceil(lote.length / 2));
       }
       if (!lote.length) { conta.dados.outbox = conta.dados.outbox.filter((id) => conta.dados.cortes[id]); continue; } // ids sem corte (arquivo editado à mão): tira só eles
       seguir();
       const antes = conta.dados.outbox.length;
-      const resp = await chamar('POST', '/v1/sync', { mudancas: lote });
+      let resp;
+      try {
+        resp = await chamar('POST', '/v1/sync', { mudancas: lote });
+      } catch (e) {
+        // A nuvem espera o envio inteiro por 30–60 s no máximo: em internet lenta (~100 kbps de subida) um lote de
+        // 512 KB nunca chegava e a fila ficava parada para sempre (tentando o mesmo lote). A próxima vai com a metade.
+        // (Volta ao tamanho normal quando a fila esvazia.)
+        bytesPorEnvio = Math.max(MINIMO_BYTES_ENVIO, Math.floor(bytesPorEnvio / 2));
+        throw e;
+      }
       conta.confirmarEnvio(resp, lote);
       if (conta.dados.outbox.length >= antes) break; // nada saiu da fila (mudou de novo enquanto subia)
     }
+    if (!conta.dados.outbox.length) bytesPorEnvio = LIMITE_BYTES_ENVIO;
   }
 
   async function baixarNovidades() {
@@ -61,8 +74,10 @@ function criarSincronizador({ chamar, conta, aoMudar = () => {}, antesDeSincroni
       const resp = await chamar('GET', `/v1/sync?desde=${Number(conta.dados.ultimo_rev) || 0}`);
       recebidos += conta.aplicarDoServidor(Array.isArray(resp.cortes) ? resp.cortes : [], { reset: !!resp.reset, reenviar: !!resp.reenviar });
       if (Number.isSafeInteger(resp.rev_atual)) conta.dados.ultimo_rev = resp.rev_atual;
-      conta.salvar();
+      // Última página: gravada logo em seguida pelo fim da rodada (gravar duas vezes reescrevia o dados.json
+      // inteiro — ~20 MB numa conta grande — a cada 30 s, mesmo sem nada novo).
       if (!resp.mais) break;
+      conta.salvar();
     }
     return recebidos;
   }
