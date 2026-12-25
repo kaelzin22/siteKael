@@ -19,7 +19,8 @@ const textoCorte = (v, campo, max, obrigatorio) => {
   if (v == null) v = '';
   if (typeof v !== 'string') throw new ErroHttp(400, `Campo "${campo}" inválido.`, 'DADOS_INVALIDOS');
   const t = v.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/ +/g, ' ').trim();
-  if (obrigatorio && !t) throw new ErroHttp(400, `Informe ${campo}.`, 'DADOS_INVALIDOS');
+  // Só caracteres invisíveis (espaço de largura zero etc.) também conta como vazio.
+  if (obrigatorio && !t.replace(/[\p{Cf}\p{Z}\s]/gu, '')) throw new ErroHttp(400, `Informe ${campo}.`, 'DADOS_INVALIDOS');
   if (t.length > max) throw new ErroHttp(400, `Campo "${campo}" muito longo (máximo ${max}).`, 'DADOS_INVALIDOS');
   return t;
 };

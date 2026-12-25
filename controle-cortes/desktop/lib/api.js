@@ -43,6 +43,11 @@ function criarApi({ baseUrl, fetch = globalThis.fetch, timeoutMs = 8000, timeout
       // Proxy/portal de wi-fi respondendo HTML, servidor fora do ar etc.
       throw new ErroApp('O servidor respondeu de forma inesperada. Tente de novo em instantes.', resp.status >= 500 ? 'SEM_INTERNET' : 'RESPOSTA_INVALIDA', resp.status);
     }
+    // A nuvem sempre responde objeto ou lista: "null", número ou texto (proxy, nuvem com defeito) virava TypeError
+    // ("Erro inesperado") em quem lê a resposta.
+    if (resp.ok && (dados === null || typeof dados !== 'object')) {
+      throw new ErroApp('O servidor respondeu de forma inesperada. Tente de novo em instantes.', 'RESPOSTA_INVALIDA', resp.status);
+    }
     if (!resp.ok) {
       const servidorFora = resp.status === 502 || resp.status === 503 || resp.status === 504;
       throw new ErroApp(

@@ -98,9 +98,11 @@ const fimDoDiaBrasil = (data) => new Date(`${data}T23:59:59-03:00`);
 /** Dias de `de` até `ate` (datas 'YYYY-MM-DD'); negativo se `ate` já passou. */
 const diasEntre = (de, ate) => Math.round((Date.parse(ate + 'T00:00:00Z') - Date.parse(de + 'T00:00:00Z')) / 86400_000);
 
+// O fuso pode tirar o ano de 0000–9999 ("0000-01-01T00:00+23:59" = "-000001-12-31T00:01Z"): gravado assim, o
+// mesmo corte era recusado ("Data de alteração inválida") quando o computador o mandava de volta.
 const isoValido = (s) => typeof s === 'string' && s.length <= 40
   && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,6})?)?(Z|[+-]\d{2}:\d{2})$/.test(s)
-  && !Number.isNaN(Date.parse(s));
+  && !Number.isNaN(Date.parse(s)) && /^\d{4}-/.test(new Date(s).toISOString());
 
 // ---------- textos ----------
 const limpar = (s, max) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, max);

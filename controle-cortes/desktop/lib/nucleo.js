@@ -191,14 +191,27 @@ function criarNucleo({
   }
   const precisaPagar = (a) => !situacaoLicenca(a.conta).valida;
 
+  const contaDaNuvem = (r) => (r && r.conta && typeof r.conta === 'object' && typeof r.conta.id === 'string' && r.conta.id ? r.conta : null);
+  /** Sessão (registrar/entrar) com a conta pedida; senão a resposta não serve (nuvem com defeito). */
+  function exigirSessao(r, usuario) {
+    const c = contaDaNuvem(r);
+    if (!c || typeof c.usuario !== 'string' || !mesmoUsuario(c.usuario, usuario)) {
+      throw new ErroApp('O servidor respondeu de forma inesperada. Tente de novo em instantes.', 'RESPOSTA_INVALIDA');
+    }
+    return r;
+  }
+
   /** Atualiza a conta local com a resposta da nuvem (Sessão ou /v1/eu). */
   function aplicarRespostaNuvem(conta, r) {
     const d = conta.dados;
-    if (r.conta && d.conta.id && r.conta.id !== d.conta.id) {
+    // Só uma conta com id: `conta` estragada (nuvem com defeito: texto, objeto sem id) passava por "outra conta" e
+    // apagava a cópia local inteira — inclusive os cortes que ainda não tinham subido.
+    const rConta = contaDaNuvem(r);
+    if (rConta && d.conta.id && rConta.id !== d.conta.id) {
       // Mesmo usuário, outra conta (conta recriada na nuvem): descarta a cópia local antiga.
       d.cortes = {}; d.outbox = []; d.ultimo_rev = 0; d.ultimaSync = null; d.perfis = []; d.ultimoPerfilId = null;
     }
-    if (r.conta) {
+    if (rConta) {
       d.conta = {
         id: String(r.conta.id),
         nome: typeof r.conta.nome === 'string' ? r.conta.nome.slice(0, 80) : d.conta.nome,
@@ -447,10 +460,12 @@ function criarNucleo({
   const online = (metodo, rota, corpo) => exigirConta().sessao.chamar(metodo, rota, corpo);
 
   // ---------- antes de abrir a conta ----------
-  async function registrar({ nome, usuario, senha } = {}) {
+  // `dados || {}`: null vindo da tela (o padrão `= {}` só vale para undefined) virava TypeError ("Erro inesperado").
+  async function registrar(dados) {
+    let { nome, usuario, senha } = dados || {};
     usuario = validarUsuario(usuario);
     validarSenhaInformada(senha);
-    const r = await api.chamar('POST', '/v1/registrar', { corpo: { nome, usuario, senha, device_id: deviceId, device_nome: deviceNome } });
+    const r = exigirSessao(await api.chamar('POST', '/v1/registrar', { corpo: { nome, usuario, senha, device_id: deviceId, device_nome: deviceNome } }), usuario);
     if (ativo) await desativar(); // espera o "parei de usar" da abertura anterior chegar antes da nova
     const conta = store.abrir(r.conta.usuario) || store.criar(r.conta.usuario);
     aplicarRespostaNuvem(conta, r);
@@ -460,12 +475,13 @@ function criarNucleo({
   }
 
   /** Abre a conta. SEMPRE com senha (não existe "manter conectado"). */
-  async function entrar({ usuario, senha } = {}) {
+  async function entrar(dados) {
+    let { usuario, senha } = dados || {};
     usuario = validarUsuario(usuario);
     validarSenhaInformada(senha);
     let r;
     try {
-      r = await api.chamar('POST', '/v1/entrar', { corpo: { usuario, senha, device_id: deviceId, device_nome: deviceNome } });
+      r = exigirSessao(await api.chamar('POST', '/v1/entrar', { corpo: { usuario, senha, device_id: deviceId, device_nome: deviceNome } }), usuario);
     } catch (e) {
       // MUITAS_TENTATIVAS: alguém errando a senha de propósito não pode trancar o dono para fora — nas
       // contas já abertas neste computador a senha é conferida aqui (hash local), como sem internet.
@@ -493,7 +509,8 @@ function criarNucleo({
   }
 
   /** Apaga os dados desta conta neste computador (pede a senha; o backup em Documentos fica). */
-  async function removerContaDoComputador({ usuario, senha } = {}) {
+  async function removerContaDoComputador(dados) {
+    let { usuario, senha } = dados || {};
     usuario = validarUsuario(usuario);
     const conta = abrirLocal(usuario);
     if (!conta) throw new ErroApp('Conta não encontrada neste computador.', 'NAO_ENCONTRADO');
@@ -628,7 +645,8 @@ function criarNucleo({
       aplicarRespostaNuvem(a.conta, { conta: r.conta });
       return { nome: a.conta.dados.conta.nome };
     },
-    async mudarSenha({ atual, nova } = {}) {
+    async mudarSenha(dados) {
+      const { atual, nova } = dados || {};
       const a = exigirConta();
       await a.sessao.chamar('POST', '/v1/conta/senha', { atual, nova });
       a.conta.definirSenha(nova);
@@ -695,7 +713,7 @@ function criarNucleo({
       if (r && r.licenca_ativa && precisaPagar(a)) atualizarDaNuvem(a).catch(() => {});
       return r;
     },
-    async gerar({ forma, cpf_cnpj, nome } = {}) { return online('POST', '/v1/pagamento', { forma, cpf_cnpj, nome }); },
+    async gerar(dados) { const { forma, cpf_cnpj, nome } = dados || {}; return online('POST', '/v1/pagamento', { forma, cpf_cnpj, nome }); },
     /** Só em modo teste (a nuvem responde 404 em produção). Libera na hora. */
     async simular() {
       const a = exigirConta();
@@ -708,7 +726,7 @@ function criarNucleo({
   const aparelhos = {
     async listar() {
       const l = await online('GET', '/v1/aparelhos');
-      return Array.isArray(l) ? l.map((x) => ({ ...x, atual: !!x.este })) : l;
+      return Array.isArray(l) ? l.map((x) => ({ ...x, atual: !!(x && x.este) })) : l;
     },
     async remover(id) {
       return online('DELETE', '/v1/aparelhos/' + validarId(id, 'Computador'));
@@ -718,7 +736,8 @@ function criarNucleo({
   const admin = {
     async clientes() { return online('GET', '/v1/admin/clientes'); },
     /** Ação da aba Clientes; a nuvem exige e confere a senha do admin em cada ação. */
-    async acao(contaId, { acao, senha, pago_ate, observacao } = {}) {
+    async acao(contaId, dados) {
+      const { acao, senha, pago_ate, observacao } = dados || {};
       contaId = validarId(contaId, 'Cliente');
       if (typeof acao !== 'string' || !ACOES_ADMIN.has(acao)) throw new ErroApp('Ação inválida.', 'DADOS_INVALIDOS');
       if (typeof senha !== 'string' || !senha) throw new ErroApp('Digite a sua senha de administrador para confirmar.', 'SENHA_INCORRETA');

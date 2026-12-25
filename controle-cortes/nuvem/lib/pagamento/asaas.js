@@ -23,20 +23,33 @@ function criarAsaas({ apiKey, baseUrl = BASE_PADRAO, fetch = globalThis.fetch } 
     } catch {
       throw new ErroHttp(502, 'Não foi possível falar com o sistema de pagamento. Tente de novo.', 'ERRO_PAGAMENTO');
     }
-    const dados = await resp.json().catch(() => ({}));
+    let dados = await resp.json().catch(() => ({}));
+    // JSON que não é objeto ("null", lista): sem isto, dados.errors / c.id lançavam TypeError (500 "Erro interno").
+    if (!dados || typeof dados !== 'object' || Array.isArray(dados)) dados = {};
     if (!resp.ok) {
-      const detalhe = Array.isArray(dados.errors) && dados.errors[0] ? dados.errors[0].description : '';
+      const detalhe = Array.isArray(dados.errors) && dados.errors[0] && typeof dados.errors[0].description === 'string' ? dados.errors[0].description : '';
       throw new ErroHttp(502, `O sistema de pagamento recusou a cobrança.${detalhe ? ' ' + detalhe : ''}`, 'ERRO_PAGAMENTO');
     }
     return dados;
   }
+
+  /**
+   * Id do cliente/cobrança criado. Resposta 200 sem id (ex.: ASAAS_BASE_URL errado devolvendo uma página HTML)
+   * gravava a cobrança com id vazio: o banco recusava e o app via 500 "Erro interno no servidor".
+   */
+  const idDe = (dados) => {
+    if (typeof dados.id !== 'string' || !dados.id) {
+      throw new ErroHttp(502, 'O sistema de pagamento respondeu de forma inesperada. Tente de novo em instantes.', 'ERRO_PAGAMENTO');
+    }
+    return dados.id;
+  };
 
   /** Cria (ou reaproveita) o cliente no Asaas. Retorna o id do cliente. */
   async function garantirCliente({ clienteId, nome, cpfCnpj, contaId }) {
     if (modoTeste) return clienteId || 'cus_teste_' + contaId.slice(0, 8);
     if (clienteId) return clienteId;
     const c = await chamar('POST', '/customers', { name: nome, cpfCnpj, externalReference: contaId });
-    return c.id;
+    return idDe(c);
   }
 
   /**
@@ -53,6 +66,7 @@ function criarAsaas({ apiKey, baseUrl = BASE_PADRAO, fetch = globalThis.fetch } 
       description: descricao,
       externalReference: contaId,
     });
+    idDe(pagamento);
     const r = {
       cobranca_id: pagamento.id, forma, valor_centavos: valorCentavos, vencimento,
       boleto_url: pagamento.bankSlipUrl || pagamento.invoiceUrl || null, modo_teste: false,

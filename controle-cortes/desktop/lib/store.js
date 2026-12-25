@@ -126,6 +126,18 @@ const CAMPOS_MESCLA = ['cliente', 'referencia', 'total_pecas', 'valor_peca_centa
 const GRUPOS_MESCLA = [['cliente'], ['referencia'], ['total_pecas'], ['valor_peca_centavos'], ['data_entrada'],
   ['data_saida', 'saida_por'], ['observacao'], ['entrada_por']];
 
+const carimboOk = (s) => typeof s === 'string' && !Number.isNaN(Date.parse(s));
+/**
+ * Campos de um corte vivo vindo da nuvem, nas mesmas regras do app; null se estragado (nuvem com defeito). Gravado
+ * como veio, um só corte com data/cliente fora do formato quebrava a ordenação de Estoque, Pesquisa e Resumo ("Erro
+ * inesperado" até a nuvem corrigir) e um alterado_em ilegível fazia editar/excluir lançar RangeError.
+ */
+function camposDaNuvem(s) {
+  if (!carimboOk(s.alterado_em) || !carimboOk(s.criado_em)) return null;
+  if (!['entrada_por', 'saida_por', 'alterado_por'].every((k) => s[k] == null || typeof s[k] === 'string')) return null;
+  try { return validarCampos(s); } catch (e) { if (e instanceof ErroApp) return null; throw e; }
+}
+
 class ContaLocal {
   constructor(arquivo, dados, cofre, relogio) {
     this.arquivo = arquivo;
@@ -204,7 +216,7 @@ class ContaLocal {
    * nuvem tinha dado ao outro computador (alteração dele mais nova). Exclusão na nuvem: fica como está (vence lá).
    */
   _rebasear(atual, enviado, s) {
-    if (!s || s.excluido || typeof s.id !== 'string' || s.id.toLowerCase() !== atual.id) return;
+    if (!s || s.excluido || typeof s.id !== 'string' || s.id.toLowerCase() !== atual.id || !camposDaNuvem(s)) return;
     const novo = { ...atual };
     for (const g of GRUPOS_MESCLA) {
       if (g.every((k) => (atual[k] ?? null) === (enviado[k] ?? null))) for (const k of g) novo[k] = s[k] ?? (k === 'data_saida' ? null : '');
@@ -412,6 +424,8 @@ class ContaLocal {
     }
     for (const s of cortes) {
       if (!s || typeof s.id !== 'string' || !REGEX_UUID.test(s.id)) continue;
+      const campos = s.excluido ? null : camposDaNuvem(s);
+      if (!s.excluido && !campos) continue; // estragado: fica a cópia local
       const id = s.id.toLowerCase();
       const local = this.dados.cortes[id];
       // Pendente local preservado se for exclusão (sempre vence) ou alteração mais nova que a da nuvem.
@@ -436,6 +450,7 @@ class ContaLocal {
       }
       const limpo = {};
       for (const k of CAMPOS_CORTE) limpo[k] = s[k] ?? null;
+      Object.assign(limpo, campos);
       limpo.id = id;
       limpo.excluido = 0;
       limpo.observacao ||= '';

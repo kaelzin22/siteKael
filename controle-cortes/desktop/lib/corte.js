@@ -44,7 +44,8 @@ function texto(v, campo, max, obrigatorio) {
   if (v == null) v = '';
   if (typeof v !== 'string') throw erro(`Campo "${campo}" inválido.`);
   const t = v.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/ +/g, ' ').trim();
-  if (obrigatorio && !t) throw erro(`Informe ${campo}.`);
+  // Só caracteres invisíveis (espaço de largura zero etc.) também conta como vazio.
+  if (obrigatorio && !t.replace(/[\p{Cf}\p{Z}\s]/gu, '')) throw erro(`Informe ${campo}.`);
   if (t.length > max) throw erro(`Campo "${campo}" muito longo (máximo ${max} caracteres).`);
   return t;
 }

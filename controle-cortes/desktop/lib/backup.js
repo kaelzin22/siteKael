@@ -96,7 +96,10 @@ function criarBackup({ pastaDocumentos, usuario, obterCortes, debounceMs = 1000,
 }
 
 const invalido = (msg) => new ErroApp(msg, 'BACKUP_INVALIDO');
-const isoOk = (s) => typeof s === 'string' && s.length <= 40 && /^\d{4}-\d{2}-\d{2}T/.test(s) && !Number.isNaN(Date.parse(s));
+// Ano fora de 0000–9999 depois do fuso ("0000-01-01T00:00+23:59" = "-000001-..."): a nuvem recusa o corte
+// ("Data de alteração inválida") e ele ficava só neste computador, sem nunca subir.
+const isoOk = (s) => typeof s === 'string' && s.length <= 40 && /^\d{4}-\d{2}-\d{2}T/.test(s) && !Number.isNaN(Date.parse(s))
+  && /^\d{4}-/.test(new Date(s).toISOString());
 
 /** Lê e valida um arquivo de backup. Retorna {cortes, invalidos, usuario, gerado_em}. */
 function lerArquivoBackup(caminho, agora = new Date()) {
