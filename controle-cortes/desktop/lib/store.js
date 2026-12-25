@@ -366,6 +366,33 @@ class ContaLocal {
     return this.dados.outbox.slice(0, max).map((id) => this.dados.cortes[id]).filter(Boolean).map((c) => ({ ...c }));
   }
 
+  /**
+   * O envio falhou sem saber se a nuvem gravou (resposta perdida). A versão enviada vai junto da `base` nos próximos
+   * envios (`base.enviados`): se a nuvem tem um campo igual ao que este computador mandou, foi ele mesmo que mudou —
+   * senão, editado de novo aqui e alterado depois em OUTRO campo por outro computador, a mescla tratava a própria
+   * versão antiga deste computador como "mudada na nuvem" e desfazia a correção feita aqui.
+   * Corte novo (nunca confirmado, sem `base`): a versão enviada vira a `base` — se chegou, é o que a nuvem tem; sem
+   * ela valia "última escrita vence" e a correção feita aqui perdia para a alteração de outro campo feita depois.
+   */
+  envioIncerto(enviados) {
+    let mudou = false;
+    for (const e of enviados) {
+      const atual = this.dados.cortes[e.id];
+      if (!atual || atual.excluido || e.excluido) continue;
+      const v = {};
+      for (const k of CAMPOS_MESCLA) v[k] = e[k] ?? null;
+      if (!atual.base) { atual.base = v; mudou = true; continue; }
+      const mesmo = (x) => CAMPOS_MESCLA.every((k) => (x[k] ?? null) === v[k]);
+      const lista = Array.isArray(atual.base.enviados) ? atual.base.enviados : [];
+      if (mesmo(atual.base) || lista.some(mesmo)) continue;
+      atual.base.enviados = [...lista, v].slice(-20);
+      mudou = true;
+    }
+    // Gravado já (o programa pode ser fechado antes da próxima gravação); só quando muda: sem internet o mesmo envio
+    // falha a cada 30 s. Falha ao gravar não atrapalha o envio (fica em memória).
+    if (mudou) { try { this.salvar(); } catch { /* grava na próxima */ } }
+  }
+
   /** Resposta do POST /v1/sync. `enviados` = cópias enviadas (para saber se mudou de novo enquanto subia). */
   confirmarEnvio(resposta, enviados) {
     const porId = new Map(enviados.map((c) => [c.id, c]));

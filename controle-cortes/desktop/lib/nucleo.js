@@ -12,12 +12,14 @@ const { ErroApp } = require('./api');
 const { criarStore } = require('./store');
 const { criarBackup, lerArquivoBackup } = require('./backup');
 const { criarSincronizador } = require('./sync');
-const { hojeLocal, hojeBrasil, diasEntre, texto, REGEX_UUID } = require('./corte');
+const { hojeLocal, hojeBrasil, diasEntre, somarMeses, texto, REGEX_UUID } = require('./corte');
 const licencaLib = require('./licenca');
 
 const REGEX_USUARIO = /^[A-Za-z0-9._-]{3,40}$/;
 /** Maior espera aceita por setTimeout (acima disso o Node dispara na hora). */
 const MAX_TIMER_MS = 2 ** 31 - 1;
+/** Data e hora ISO (ex.: criado_em vindo da nuvem); outra coisa não vai para o arquivo local nem para a tela. */
+const dataHoraValida = (v) => typeof v === 'string' && v.length <= 40 && /^\d{4}-\d{2}-\d{2}T/.test(v) && !Number.isNaN(Date.parse(v));
 const ACOES_ADMIN = new Set(['mais_um_mes', 'bloquear', 'desbloquear', 'definir_vencimento', 'observacao']);
 
 const temporizadorPadrao = {
@@ -223,10 +225,17 @@ function criarNucleo({
       };
     }
     if (Array.isArray(r.perfis)) {
+      // Sessão e /v1/eu mandam só {id, nome}: a data de criação (de GET /v1/perfis) que já estava guardada fica.
+      const criadoEm = new Map(d.perfis.filter((p) => p && p.criado_em).map((p) => [p.id, p.criado_em]));
       d.perfis = r.perfis
         .filter((p) => p && typeof p.id === 'string' && REGEX_UUID.test(p.id) && typeof p.nome === 'string')
         .slice(0, 10)
-        .map((p) => ({ id: p.id.toLowerCase(), nome: p.nome.slice(0, 40) }));
+        // criado_em: a tela de Configurações → Perfis mostra "Criado em dd/mm/aaaa" (a nuvem manda; fica no cache).
+        .map((p) => {
+          const id = p.id.toLowerCase();
+          const criado = dataHoraValida(p.criado_em) ? p.criado_em : criadoEm.get(id);
+          return { id, nome: p.nome.slice(0, 40), ...(criado ? { criado_em: criado } : {}) };
+        });
     }
     if (typeof r.licenca === 'string' && licencaMaisNova(r.licenca, d.licenca)) {
       d.licenca = r.licenca;
@@ -563,12 +572,42 @@ function criarNucleo({
 
   const nomeDoPerfil = (a) => a.perfilAtual.nome;
 
+  // Regras de data do programa (decisão do produto):
+  // - entrada: no máximo 12 meses para trás e nunca depois de hoje (ao registrar, e ao editar se mudou);
+  // - baixa: sempre no dia do clique; a data de saída não é escolhida nem editada.
+  // Um ano digitado errado fazia a retenção (12 meses após a saída) apagar o corte na hora, em todo lugar.
+  // A conta local (sync, backup) continua aceitando qualquer data válida que já exista.
+  function conferirEntrada(data) {
+    if (typeof data !== 'string') return; // a validação da conta dá a mensagem certa
+    const hoje = hojeLocal(relogio());
+    if (data > hoje) throw new ErroApp('A data de entrada não pode ser depois de hoje.', 'DADOS_INVALIDOS');
+    if (data < somarMeses(hoje, -12)) throw new ErroApp('A data de entrada pode ser de no máximo 12 meses atrás.', 'DADOS_INVALIDOS');
+  }
+
+  const vivoOuNulo = (a, id) => { try { return a.conta._vivo(id); } catch { return null; } };
+
   const cortes = {
-    async criar(campos = {}) { const a = exigirUso(); const c = a.conta.criar(campos, nomeDoPerfil(a)); alterou(a); return c; },
-    async editar(id, campos = {}) { const a = exigirUso(); const c = a.conta.editar(id, campos, nomeDoPerfil(a)); alterou(a); return c; },
-    async darBaixa(id, dataSaida) {
+    async criar(campos = {}) {
       const a = exigirUso();
-      const c = a.conta.darBaixa(id, dataSaida || hojeLocal(relogio()), nomeDoPerfil(a));
+      conferirEntrada((campos || {}).data_entrada);
+      const c = a.conta.criar(campos, nomeDoPerfil(a)); alterou(a); return c;
+    },
+    async editar(id, campos = {}) {
+      const a = exigirUso();
+      const { data_saida, ...resto } = campos || {}; // saída não se edita: é o dia em que deram baixa
+      if (resto.data_entrada !== undefined) {
+        const atual = vivoOuNulo(a, id);
+        if (!atual || resto.data_entrada !== atual.data_entrada) conferirEntrada(resto.data_entrada);
+      }
+      const c = a.conta.editar(id, resto, nomeDoPerfil(a)); alterou(a); return c;
+    },
+    async darBaixa(id) {
+      const a = exigirUso();
+      const atual = vivoOuNulo(a, id);
+      const hoje = hojeLocal(relogio());
+      // Entrada "amanhã" vinda de outro computador com relógio/fuso adiantado: a saída não fica antes dela.
+      const dia = atual && typeof atual.data_entrada === 'string' && atual.data_entrada > hoje ? atual.data_entrada : hoje;
+      const c = a.conta.darBaixa(id, dia, nomeDoPerfil(a));
       alterou(a);
       return c;
     },
@@ -595,12 +634,12 @@ function criarNucleo({
         // só não foi gravada — mostrar a lista não pode falhar por isso.
         if (e.codigo !== 'SEM_INTERNET' && !(e.code && !e.codigo)) throw e;
       }
-      return a.conta.dados.perfis.map((p) => ({ id: p.id, nome: p.nome }));
+      return a.conta.dados.perfis.map((p) => ({ id: p.id, nome: p.nome, criado_em: p.criado_em || null }));
     },
     async criar(nome) {
       const a = exigirVaga(exigirLicenca());
       const p = await a.sessao.chamar('POST', '/v1/perfis', { nome: nomePerfilValido(nome) });
-      const lista = a.conta.dados.perfis.filter((x) => x.id !== p.id).concat({ id: p.id, nome: p.nome });
+      const lista = a.conta.dados.perfis.filter((x) => x.id !== p.id).concat({ id: p.id, nome: p.nome, criado_em: p.criado_em });
       aplicarRespostaNuvem(a.conta, { perfis: lista });
       return { id: p.id, nome: p.nome };
     },
@@ -608,7 +647,7 @@ function criarNucleo({
       const a = exigirVaga(exigirLicenca());
       id = validarId(id, 'Perfil');
       const p = await a.sessao.chamar('PUT', '/v1/perfis/' + id, { nome: nomePerfilValido(nome) });
-      aplicarRespostaNuvem(a.conta, { perfis: a.conta.dados.perfis.map((x) => (x.id === p.id ? { id: p.id, nome: p.nome } : x)) });
+      aplicarRespostaNuvem(a.conta, { perfis: a.conta.dados.perfis.map((x) => (x.id === p.id ? { ...x, id: p.id, nome: p.nome } : x)) });
       return { id: p.id, nome: p.nome };
     },
     async excluir(id) {

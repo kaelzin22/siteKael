@@ -310,7 +310,7 @@ test('dois computadores no mesmo corte: o que estava sem internet não desfaz a 
   A.rede.offline = true;
   await esperar(5);
   // B dá baixa e sincroniza
-  await B.nucleo.cortes.darBaixa(c.id, '2026-12-05');
+  const baixa = await B.nucleo.cortes.darBaixa(c.id, '2020-01-01'); // a data pedida é ignorada: baixa é sempre hoje
   assert.equal((await B.nucleo.sync.agora()).erro, null);
   await esperar(5);
   await A.nucleo.cortes.editar(c.id, { referencia: 'REF-M2' });
@@ -319,12 +319,12 @@ test('dois computadores no mesmo corte: o que estava sem internet não desfaz a 
   assert.equal((await A.nucleo.sync.agora()).erro, null);
   const emA = (await A.nucleo.cortes.pesquisar({ referencia: 'REF-M' }))[0];
   assert.equal(emA.referencia, 'REF-M2');
-  assert.equal(emA.data_saida, '2026-12-05', 'a baixa dada em B continua em A');
+  assert.equal(emA.data_saida, baixa.data_saida, 'a baixa dada em B continua em A');
   assert.equal(emA.base, undefined, 'campo interno não vai para a tela');
   await B.nucleo.sync.agora();
   const emB = (await B.nucleo.cortes.pesquisar({ referencia: 'REF-M' }))[0];
   assert.equal(emB.referencia, 'REF-M2');
-  assert.equal(emB.data_saida, '2026-12-05');
+  assert.equal(emB.data_saida, baixa.data_saida);
   assert.equal(A.nucleo._ativo().conta.dados.cortes[c.id].base, undefined, 'base some depois de confirmada');
   assert.equal(A.nucleo._ativo().conta.dados.outbox.length, 0);
 });

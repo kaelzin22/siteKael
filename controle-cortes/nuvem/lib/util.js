@@ -59,7 +59,9 @@ function lerCorpo(req, limiteBytes) {
         reject(new ErroHttp(400, 'JSON inválido.', 'JSON_INVALIDO'));
       }
     });
-    req.on('error', reject);
+    // Conexão caída no meio do corpo (cliente desistiu, rede caiu, prazo de 30 s): não é erro do servidor — sem isto
+    // cada pedido interrompido (qualquer um, sem login) ia para o log como "Erro interno" com a pilha inteira.
+    req.on('error', () => reject(new ErroHttp(400, 'Pedido interrompido antes do fim.', 'DADOS_INVALIDOS')));
   });
 }
 

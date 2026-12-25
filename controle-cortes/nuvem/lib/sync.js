@@ -11,6 +11,7 @@ const RETENCAO_MESES = 12;
 const RETENCAO_LAPIDE_MESES = 13;
 const FUTURO_TOLERADO_MS = 5 * 60 * 1000;
 const NOME_PERFIL_MAX = 40;
+const MAX_ENVIADOS = 20;
 
 const COLUNAS = `id, cliente, referencia, total_pecas, valor_peca_centavos, data_entrada, data_saida, observacao,
   entrada_por, saida_por, alterado_por, criado_em, alterado_em, excluido, rev`;
@@ -34,8 +35,15 @@ const inteiro = (v, campo, min, max) => {
  * Versão da nuvem que o computador tinha antes de alterar o corte (opcional). Inválida = ignorada
  * (cai na regra antiga: última escrita vence).
  */
-function lerBase(b) {
+function lerBase(b, comEnviados = true) {
   if (!b || typeof b !== 'object' || Array.isArray(b)) return null;
+  if (comEnviados) {
+    const base = lerBase(b, false);
+    // `enviados`: versões deste corte que o computador já mandou sem saber se chegaram (resposta perdida). O que a
+    // nuvem tem igual a uma delas veio dele mesmo, não do outro lado da mescla.
+    if (base) base.enviados = Array.isArray(b.enviados) ? b.enviados.slice(-MAX_ENVIADOS).map((e) => lerBase(e, false)).filter(Boolean) : [];
+    return base;
+  }
   try {
     const saida = b.data_saida == null || b.data_saida === '' ? null : b.data_saida;
     if (!dataValida(b.data_entrada) || (saida !== null && !dataValida(saida))) return null;
@@ -71,8 +79,11 @@ function mesclar(atual, c) {
   const clienteMaisNovo = c.alterado_em > atual.alterado_em;
   const m = {};
   for (const g of GRUPOS_MESCLA) {
-    const mudouCliente = !igual(c, c.base, g);
-    const mudouNuvem = !igual(atual, c.base, g);
+    // A nuvem tem o que este computador mesmo mandou antes (resposta perdida): não é alteração do outro lado —
+    // senão a correção feita aqui depois perdia para a própria versão antiga dele (ou para nada, se voltou ao valor base).
+    const daqui = !igual(atual, c.base, g) && c.base.enviados.some((e) => igual(atual, e, g));
+    const mudouCliente = daqui || !igual(c, c.base, g);
+    const mudouNuvem = !daqui && !igual(atual, c.base, g);
     const fonte = mudouCliente && (!mudouNuvem || clienteMaisNovo) ? c : atual;
     for (const k of g) m[k] = fonte[k] ?? (k === 'data_saida' ? null : '');
   }

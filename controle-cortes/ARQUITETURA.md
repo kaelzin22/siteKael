@@ -111,6 +111,10 @@ Dados locais: `userData/contas/<usuario>/dados.json`; backup em `Documentos/BN E
   O app também manda o `rev` da base: se ele é MAIOR que o rev atual do corte na nuvem (nuvem restaurada de backup), a base
   é ignorada (última escrita vence). Alteração local pendente com `base` não é descartada por versão mais nova da nuvem
   (a mescla resolve no próximo envio); editada de novo durante o envio, é "rebaseada" no que a nuvem gravou.
+  Envio sem resposta (a nuvem pode ter gravado): o app guarda a versão enviada em `base.enviados` (até 20) e manda
+  junto nos próximos envios; campo que na nuvem está igual a uma delas conta como mudado só por ESTE computador (vale
+  o valor atual dele). Corte novo nessa situação (sem `base`) passa a usar a versão enviada como `base`. Sem isso, a
+  correção feita depois da resposta perdida sumia quando outro computador mudava outro campo do corte (QA 13).
 - **Ajustes de contrato da rodada de QA (dez/2026)**:
   - `POST /v1/conta/senha`: 10 senhas atuais erradas por sessão em 15 min → 429 `MUITAS_TENTATIVAS`. Trocar a senha também libera as vagas de uso dos computadores derrubados.
   - `GET /v1/sync?desde=N` com N maior que o `rev_atual` da conta (banco restaurado de backup) → `reset: true` e
@@ -436,9 +440,13 @@ quem os ignora) e decisões que não estavam escritas. Onde o resto do documento
   conta recriada), se o backup existente tem cortes que ela não tem, ele é copiado para
   `backup-controle-cortes-anterior-<data-hora>.json` (mesma pasta) antes de ser sobrescrito. `backup.carregar` recusa
   backup de outra conta (`BACKUP_INVALIDO`). Uma cópia em memória por conta (sair e entrar de novo não cria outra).
-- `cortes.editar(id, campos)` também aceita `data_saida` quando o corte **já saiu** (corrige a data da baixa; `saida_por`
-  não muda). Em corte em estoque ela é ignorada (baixa só por `darBaixa`). `cortes.darBaixa` num corte que já saiu →
-  `JA_SAIU`. A tela recusa datas de entrada/saída depois de hoje.
+- **Datas (decisão do produto)**: a **baixa é sempre no dia do clique** — `cortes.darBaixa(id)` ignora qualquer data
+  recebida e usa hoje (ou a data de entrada, se ela vier "do futuro" de outro computador); a tela não tem campo de data
+  na baixa. `cortes.editar` **não altera `data_saida`** (o campo é ignorado). A **data de entrada** vai de **12 meses
+  atrás até hoje** em `cortes.criar` e em `cortes.editar` quando muda (corte antigo pode ser editado sem mexer na
+  data). Motivo: um ano digitado errado na saída fazia a retenção apagar o corte na hora, em todo lugar. A conta local
+  (sincronização, backup) continua aceitando qualquer data válida que já exista. `cortes.darBaixa` num corte que já
+  saiu → `JA_SAIU`.
 - Uma licença nova recebida da nuvem (assinatura válida e emitida depois da guardada) zera o "maior horário visto".
 - Variáveis: `CC_NUVEM_URL` (padrão `http://localhost:3000`), `CC_LICENCA_PUBLICA` (só rodando pelo código-fonte).
   Chave pública: `npm run copiar-chave` copia `nuvem/dados/licenca-publica.pem` para `desktop/lib/licenca-publica.pem`.

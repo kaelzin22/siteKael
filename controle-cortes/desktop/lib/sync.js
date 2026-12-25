@@ -61,6 +61,8 @@ function criarSincronizador({ chamar, conta, aoMudar = () => {}, antesDeSincroni
         // 512 KB nunca chegava e a fila ficava parada para sempre (tentando o mesmo lote). A próxima vai com a metade.
         // (Volta ao tamanho normal quando a fila esvazia.)
         bytesPorEnvio = Math.max(MINIMO_BYTES_ENVIO, Math.floor(bytesPorEnvio / 2));
+        // Sem resposta a nuvem pode ter gravado: guarda o que foi enviado para a próxima mescla (ver envioIncerto).
+        conta.envioIncerto(lote);
         throw e;
       }
       conta.confirmarEnvio(resp, lote);

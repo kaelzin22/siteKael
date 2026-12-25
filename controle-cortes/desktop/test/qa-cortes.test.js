@@ -111,7 +111,7 @@ test('tela: valor por peça aceita formatos brasileiros e recusa letras/sinal', 
   assert.equal(3 * UI.paraCentavos('0,10'), 30);
 });
 
-test('tela: datas de entrada e de saída no futuro são recusadas no formulário', () => {
+test('tela: entrada no futuro ou com mais de 12 meses é recusada; saída não se edita no formulário', () => {
   const UI = carregarTela();
   const hoje = UI.hoje();
   const dia = (n) => new Date(Date.parse(hoje + 'T12:00:00Z') + n * 86400000).toISOString().slice(0, 10);
@@ -121,9 +121,17 @@ test('tela: datas de entrada e de saída no futuro são recusadas no formulário
   assert.deepEqual(UI.corte.lerCorte(form({})).dados.valor_peca_centavos, 10);
   assert.equal(UI.corte.lerCorte(form({ data_entrada: amanha })).campo, 'data_entrada');
   assert.equal(UI.corte.lerCorte(form({ data_entrada: '2099-01-01' })).campo, 'data_entrada');
-  assert.equal(UI.corte.lerCorte(form({ data_entrada: d1, data_saida: amanha })).campo, 'data_saida');
-  assert.equal(UI.corte.lerCorte(form({ data_entrada: d1, data_saida: d0 })).campo, 'data_saida');
-  assert.equal(UI.corte.lerCorte(form({ data_entrada: d1, data_saida: d2 })).dados.data_saida, d2);
+  // A saída é o dia da baixa: o formulário não a lê (nem com um campo data_saida presente).
+  assert.equal(UI.corte.lerCorte(form({ data_entrada: d1, data_saida: d0 })).dados.data_saida, undefined);
+  assert.equal(UI.corte.lerCorte(form({ data_entrada: d2 })).dados.data_entrada, d2);
+  // 12 meses: o limite vale; um dia antes, não; na edição, a data antiga do próprio corte continua valendo.
+  const limite = UI.corte.minEntrada();
+  assert.equal(UI.corte.lerCorte(form({ data_entrada: limite })).dados.data_entrada, limite);
+  const antes = new Date(Date.parse(limite + 'T12:00:00Z') - 86400000).toISOString().slice(0, 10);
+  assert.equal(UI.corte.lerCorte(form({ data_entrada: antes })).campo, 'data_entrada');
+  assert.equal(UI.corte.lerCorte(form({ data_entrada: '2016-05-01' })).campo, 'data_entrada');
+  assert.equal(UI.corte.lerCorte(form({ data_entrada: antes }), { data_entrada: antes }).dados.data_entrada, antes);
+  assert.equal(UI.corte.lerCorte(form({ data_entrada: '2016-05-01' }), { data_entrada: antes }).campo, 'data_entrada');
   assert.equal(UI.corte.lerCorte(form({ valor_peca: '1e3' })).campo, 'valor_peca');
   assert.equal(UI.corte.lerCorte(form({ total_pecas: '0' })).campo, 'total_pecas');
 });

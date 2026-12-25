@@ -177,11 +177,14 @@ test('integração: sincronização, sem internet, retenção e backup', async (
 
   await t.test('baixa antiga feita sem internet + fechar o app: ao reabrir sobe e chega no outro computador', async () => {
     const hoje = hojeLocal();
-    const c = await A.nucleo.cortes.criar({ ...base, cliente: 'Antigo', data_entrada: somarMeses(hoje, -20) });
+    // Datas antigas não entram mais pela tela (entrada ≤ 12 meses, baixa = hoje); aqui o corte antigo é posto direto
+    // na conta local, como se viesse de uma versão anterior do programa.
+    const contaA = A.nucleo._ativo().conta;
+    const c = contaA.criar({ ...base, cliente: 'Antigo', data_entrada: somarMeses(hoje, -20) }, 'Moacir');
     await A.nucleo.sync.agora(); await B.nucleo.sync.agora();
     A.rede.offline = true;
     for (let i = 0; i < 100; i++) await A.nucleo.cortes.criar({ ...base, cliente: 'Offline ' + i });
-    await A.nucleo.cortes.darBaixa(c.id, somarMeses(hoje, -14));
+    contaA.darBaixa(c.id, somarMeses(hoje, -14), 'Moacir');
     fs.writeFileSync(arquivoDados(A) + '.123.abc.tmp', '{"lixo'); // .tmp sobrando de um crash
     const A2 = await reabrir(A, 'A', true);
     assert.equal(A2.nucleo._ativo().conta.dados.outbox.length, 101);
