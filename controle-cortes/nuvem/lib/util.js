@@ -69,8 +69,13 @@ const formatoData = new Intl.DateTimeFormat('en-CA', { timeZone: FUSO, year: 'nu
 /** 'YYYY-MM-DD' do dia atual no Brasil. */
 const hojeBrasil = (agora = new Date()) => formatoData.format(agora);
 
-const dataValida = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s)
-  && new Date(s + 'T00:00:00Z').toISOString().slice(0, 10) === s;
+// Mês/dia fora do intervalo ("2026-13-01", "2026-12-32") é "Invalid Date": toISOString() lançaria RangeError (erro
+// interno / "Erro inesperado") em vez de recusar o campo.
+const dataValida = (s) => {
+  if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const d = new Date(s + 'T00:00:00Z');
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
+};
 
 /** Soma meses a uma data 'YYYY-MM-DD' (31/01 + 1 mês = 28 ou 29/02). */
 function somarMeses(data, meses) {

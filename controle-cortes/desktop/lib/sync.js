@@ -39,7 +39,9 @@ function criarSincronizador({ chamar, conta, aoMudar = () => {}, antesDeSincroni
     erro: estado.erro,
     recebidos: estado.recebidos,
   });
-  const avisar = () => { try { aoMudar(publico()); } catch { /* tela fechada */ } };
+  // Falha aqui (gravar a trava de uso, avisar a tela) não pode derrubar a sincronização — mas fica no log:
+  // engolida em silêncio, um erro de programação nunca seria visto.
+  const avisar = () => { try { aoMudar(publico()); } catch (e) { console.error('Falha ao avisar a tela:', e && e.syscall ? e.code : e); } };
 
   async function enviarPendentes() {
     let voltas = 0;
@@ -100,6 +102,8 @@ function criarSincronizador({ chamar, conta, aoMudar = () => {}, antesDeSincroni
     } catch (e) {
       estado.recebidos = 0;
       if (e !== PARADO) { // PARADO: conta fechada no meio da rodada (não é erro)
+        // Sem .codigo = erro de disco (e.code) ou de programação (TypeError...): vira 'ERRO' na tela, e vai para o log.
+        if (!e || !e.codigo) console.error('Falha na sincronização:', e && e.syscall ? e.code : e);
         estado.erro = e && e.codigo ? e.codigo : 'ERRO';
         estado.online = estado.erro !== 'SEM_INTERNET';
         if (estado.erro === 'ASSINATURA_INATIVA' && aoAssinaturaInativa) {

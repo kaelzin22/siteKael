@@ -137,7 +137,10 @@ function lerArquivoBackup(caminho, agora = new Date()) {
         criado_em: criado, alterado_em: alterado, excluido: 0, rev: null,
       });
       vistos.add(id);
-    } catch {
+    } catch (e) {
+      // Erro que não é de validação (ErroApp) é defeito do programa: no log — senão uma falha assim (ex.: função
+      // escondida por uma variável de mesmo nome) aparecia só como "todos os cortes inválidos".
+      if (!(e instanceof ErroApp)) console.error('Erro ao ler corte do backup:', e);
       invalidos++;
     }
   }
