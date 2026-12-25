@@ -111,7 +111,8 @@ function texto(valor, nomeCampo, { min = 0, max }) {
   if (valor == null) valor = '';
   if (typeof valor !== 'string') falha(400, `Campo "${nomeCampo}" inválido.`, 'DADOS_INVALIDOS');
   const t = valor.replace(/\s+/g, ' ').trim();
-  if (t.length < min) falha(400, `Informe ${nomeCampo}.`, 'DADOS_INVALIDOS');
+  // Só caracteres invisíveis (espaço de largura zero, marcas de direção...) também conta como vazio.
+  if (t.length < min || (min > 0 && !t.replace(/[\p{Cf}\p{Z}\s]/gu, ''))) falha(400, `Informe ${nomeCampo}.`, 'DADOS_INVALIDOS');
   if (t.length > max) falha(400, `Campo "${nomeCampo}" muito longo (máximo ${max}).`, 'DADOS_INVALIDOS');
   return t;
 }

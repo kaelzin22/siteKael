@@ -124,3 +124,14 @@ test('fuzz: valores de todo tipo em todas as rotas nunca dão 500 e não gravam 
     assert.ok(typeof c.cliente === 'string' && c.cliente && typeof c.referencia === 'string' && c.referencia);
   }
 });
+
+test('nome de conta e de perfil só com caracteres invisíveis é recusado', async (t) => {
+  const n = await subirNuvem();
+  t.after(() => n.fechar());
+  const r = await n.chamar('POST', '/v1/registrar', { corpo: { nome: '\u200b\u200c', usuario: 'invisivel1', senha: 'segredo123', device_id: n.novoDevice(), device_nome: 'PC' } });
+  assert.equal(r.status, 400);
+  const s = await n.registrar();
+  await n.liberar(s.conta.id);
+  const p = await n.chamar('POST', '/v1/perfis', { token: s.access_token, corpo: { nome: '\u200e\ufeff' } });
+  assert.equal(p.status, 400);
+});

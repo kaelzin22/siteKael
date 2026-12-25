@@ -55,7 +55,7 @@
     fNome.addEventListener('submit', async (e) => {
       e.preventDefault();
       const nome = fNome.nome.value.trim();
-      if (!nome) return mostrarErro(eNome, 'Informe o nome da conta.');
+      if (!UI.temTexto(nome)) return mostrarErro(eNome, 'Informe o nome da conta.');
       if (nome === c.nome) return mostrarErro(eNome, 'O nome é o mesmo de antes.');
       mostrarErro(eNome, ''); ocupado(bNome, true);
       try {

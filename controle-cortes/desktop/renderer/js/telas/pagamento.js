@@ -186,7 +186,7 @@
       };
       const erro = caixaErro();
       const bGerar = botao({ texto: 'Gerar cobrança de ' + fmtReal(est.valor_centavos || VALOR_PADRAO), icone: 'documento', classe: 'btn-pri btn-grande', tipo: 'submit' });
-      const cDoc = campo({ rotulo: 'CPF ou CNPJ', nome: 'cpf_cnpj', placeholder: '000.000.000-00', attrs: { inputmode: 'numeric', maxlength: 18 } });
+      const cDoc = campo({ rotulo: 'CPF ou CNPJ', nome: 'cpf_cnpj', placeholder: '000.000.000-00', attrs: { inputmode: 'numeric', maxlength: 40 } }); // colado com espaços ou "CNPJ: ": a máscara fica só com os 14 dígitos
       const cNome = campo({ rotulo: 'Nome do pagador', nome: 'nome', valor: conta.nome || '', placeholder: 'Nome completo ou razão social', attrs: { maxlength: 100 } });
       const form = h('form', { class: 'form-pag', attrs: { novalidate: true } },
         h('h2', { text: 'Forma de pagamento' }),
@@ -201,7 +201,7 @@
         e.preventDefault();
         const dig = form.cpf_cnpj.value.replace(/\D/g, '');
         if (dig.length !== 11 && dig.length !== 14) { mostrarErro(erro, 'Informe um CPF (11 dígitos) ou CNPJ (14 dígitos).'); return inpDoc.focus(); }
-        if (!form.nome.value.trim()) return mostrarErro(erro, 'Informe o nome do pagador.');
+        if (!UI.temTexto(form.nome.value)) return mostrarErro(erro, 'Informe o nome do pagador.');
         mostrarErro(erro, ''); ocupado(bGerar, true);
         try {
           const cob = await cc().pagamento.gerar({ forma, cpf_cnpj: dig, nome: form.nome.value.trim() });

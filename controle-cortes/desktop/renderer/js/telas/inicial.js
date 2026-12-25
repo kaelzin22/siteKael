@@ -94,7 +94,7 @@
       e.preventDefault();
       const d = Object.fromEntries(new FormData(form));
       d.nome = d.nome.trim(); d.usuario = d.usuario.trim();
-      if (!d.nome) { mostrarErro(erro, 'Informe o nome da conta.'); return form.nome.focus(); }
+      if (!UI.temTexto(d.nome)) { mostrarErro(erro, 'Informe o nome da conta.'); return form.nome.focus(); }
       if (!RE_USUARIO.test(d.usuario)) { mostrarErro(erro, 'Usuário inválido: use 3 a 40 caracteres (letras, números, ponto, hífen ou _), sem espaços.'); return form.usuario.focus(); }
       if (d.senha.length < 6) { mostrarErro(erro, 'A senha precisa ter pelo menos 6 caracteres.'); return form.senha.focus(); }
       if (d.senha !== d.senha2) { mostrarErro(erro, 'As senhas não são iguais. Digite de novo.'); return form.senha2.focus(); }

@@ -55,21 +55,33 @@
   const plural = (n, um, varios = um + 's') => `${fmtNum(n)} ${Number(n) === 1 ? um : varios}`;
   const fmtReal = (c) => (Number(c || 0) / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
   const lerValor = (s) => {
-    const t = String(s ?? '').trim().replace(/\s|R\$/g, '');
+    const t = String(s ?? '').trim().replace(/\s|R\$/gi, '');
     // Só dígitos, ponto e vírgula (nada de letras, sinal, "1e3" ou "0x1F").
     if (!/^[\d.,]*\d[\d.,]*$/.test(t)) return NaN;
-    // "1.234,56" → 1234.56 · "1.234" → 1234 (ponto de milhar) · "12.50" → 12.5
-    const n = Number(t.includes(',') ? t.replace(/\./g, '').replace(',', '.') : /^\d{1,3}(\.\d{3})+$/.test(t) ? t.replace(/\./g, '') : t);
+    // No máximo 2 casas de centavos e ponto só como milhar antes da vírgula: "1,234.56" (formato americano) virava
+    // R$ 1,23, "0.001" virava R$ 1,00 e "12,345" era arredondado sem aviso — agora são recusados (a pessoa corrige).
+    let n;
+    if (/^(\d*|\d{1,3}(\.\d{3})+),\d{0,2}$/.test(t)) n = Number(t.replace(/\./g, '').replace(',', '.')); // "1.234,56" → 1234.56
+    else if (/^[1-9]\d{0,2}(\.\d{3})+$/.test(t)) n = Number(t.replace(/\./g, '')); // "1.234" → 1234 (ponto de milhar)
+    else if (/^\d*\.?\d{0,2}$/.test(t)) n = Number(t); // "12.50" → 12.5
+    else return NaN;
     return Number.isFinite(n) ? n : NaN;
   };
+  // Nome feito só de caracteres invisíveis (largura zero, marcas de direção, preenchimentos) conta como vazio:
+  // senão a conta/perfil/cliente ficava salvo com um nome em branco na tela.
+  const temTexto = (s) => String(s ?? '').replace(/[\s\p{Cc}\p{Cf}\u115F\u1160\u2800\u3164\uFFA0]/gu, '') !== '';
   const paraCentavos = (s) => { const n = lerValor(s); return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) : NaN; };
   const valorParaCampo = (c) => (Number(c || 0) / 100).toFixed(2).replace('.', ',');
   const diasEntre = (a, b) => Math.round((Date.parse(b + 'T12:00:00') - Date.parse(a + 'T12:00:00')) / 86400000);
   const diasEmEstoque = (c) => Math.max(0, diasEntre(c.data_entrada, c.data_saida || hoje()));
   const totalCorte = (c) => (c.valor_total_centavos != null ? c.valor_total_centavos : c.total_pecas * c.valor_peca_centavos);
+  // Letras por "caractere que a pessoa vê": nome com emoji ("😀 Zé") ou acento decomposto não pode virar meio
+  // caractere (um "�" no círculo do perfil).
+  const segmentador = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter('pt-BR', { granularity: 'grapheme' }) : null;
+  const letras = (s) => (segmentador ? [...segmentador.segment(s)].map((x) => x.segment) : Array.from(s));
   const iniciais = (nome) => {
-    const p = String(nome || '?').trim().split(/\s+/).filter(Boolean);
-    return ((p[0] || '?')[0] + (p.length > 1 ? p[p.length - 1][0] : (p[0] || '')[1] || '')).toUpperCase();
+    const p = String(nome || '?').trim().split(/\s+/).filter(Boolean).map(letras);
+    return ((p[0] || ['?'])[0] + (p.length > 1 ? p[p.length - 1][0] : (p[0] || [])[1] || '')).toUpperCase();
   };
   // Como a nuvem e o núcleo: 31/01 + 1 mês = 28/02 (último dia do mês), não 03/03.
   const somarMeses = (iso, n) => {
@@ -368,7 +380,7 @@
   }
 
   Object.assign(UI, {
-    h, anexar, $, $$, limpar, esc, hoje, hojeBrasil, fmtData, fmtDataHora, fmtNum, plural, fmtReal, lerValor, paraCentavos, valorParaCampo,
+    h, anexar, $, $$, limpar, esc, hoje, hojeBrasil, fmtData, fmtDataHora, fmtNum, plural, fmtReal, lerValor, temTexto, paraCentavos, valorParaCampo,
     diasEntre, diasEmEstoque, totalCorte, iniciais, somarMeses, tempoAtras, debounce, botao, ocupado, campo, campoSenha,
     campoData, definirData, focar, caixaErro, mostrarErro, selo, seloCorte, avatar, estadoVazio, carregando, chave, toast, abrirModal, fecharTodosModais, aoFecharModais, temModalAberto, guardarFocoLinha,
     confirmar, pedirSenha, autocompletar, copiarTexto, norm,

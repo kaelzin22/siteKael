@@ -25,7 +25,7 @@
       form.addEventListener('submit', async (e) => {
         e.preventDefault();
         const nome = form.nome.value.trim();
-        if (!nome) { mostrarErro(erro, 'Informe o nome do perfil.'); return form.nome.focus(); }
+        if (!UI.temTexto(nome)) { mostrarErro(erro, 'Informe o nome do perfil.'); return form.nome.focus(); }
         if (nome.length > 40) return mostrarErro(erro, 'O nome pode ter no máximo 40 caracteres.');
         mostrarErro(erro, ''); ocupado(bOk, true);
         tarefa = (async () => { await acao(nome); ok = true; })();
@@ -93,7 +93,7 @@
         form.addEventListener('submit', async (e) => {
           e.preventDefault();
           const nome = form.nome.value.trim();
-          if (!nome) { mostrarErro(erro, 'Informe o nome do perfil.'); return form.nome.focus(); }
+          if (!UI.temTexto(nome)) { mostrarErro(erro, 'Informe o nome do perfil.'); return form.nome.focus(); }
           mostrarErro(erro, ''); ocupado(bCriar, true);
           try { await cc().perfis.criar(nome); toast(`Perfil "${nome}" criado.`); await recarregar(); }
           catch (err) { if (!UI.app.tratarErro(err, true)) mostrarErro(erro, err.message); }

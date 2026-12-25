@@ -17,8 +17,8 @@
     const campos = {
       cliente: campo({ rotulo: 'Cliente', nome: 'cliente', valor: v.cliente, placeholder: 'Nome do cliente', icone: 'predio', attrs: { maxlength: 120 } }),
       referencia: campo({ rotulo: 'Referência', nome: 'referencia', valor: v.referencia, placeholder: 'ex.: CAM-1024', icone: 'etiqueta', attrs: { maxlength: 60 } }),
-      total_pecas: campo({ rotulo: 'Total de peças', nome: 'total_pecas', tipo: 'text', valor: v.total_pecas, placeholder: '0', icone: 'caixa', attrs: { inputmode: 'numeric', maxlength: 7 } }),
-      valor_peca: campo({ rotulo: 'Valor por peça', nome: 'valor_peca', valor: v.valor_peca_centavos != null ? valorParaCampo(v.valor_peca_centavos) : '', placeholder: '0,00', prefixo: 'R$', attrs: { inputmode: 'decimal', maxlength: 12 } }),
+      total_pecas: campo({ rotulo: 'Total de peças', nome: 'total_pecas', tipo: 'text', valor: v.total_pecas, placeholder: '0', icone: 'caixa', attrs: { inputmode: 'numeric', maxlength: 13 } }),
+      valor_peca: campo({ rotulo: 'Valor por peça', nome: 'valor_peca', valor: v.valor_peca_centavos != null ? valorParaCampo(v.valor_peca_centavos) : '', placeholder: '0,00', prefixo: 'R$', attrs: { inputmode: 'decimal', maxlength: 16 } }),
       data_entrada: campoData({ rotulo: 'Data de entrada', nome: 'data_entrada', valor: v.data_entrada || hoje(), max: hoje() }),
       observacao: campo({ rotulo: 'Observação', nome: 'observacao', tipo: 'textarea', valor: v.observacao, placeholder: 'Opcional', attrs: { maxlength: 500 } }),
     };
@@ -28,7 +28,7 @@
       inpPecas.addEventListener('input', () => { const s = inpPecas.selectionStart; const nv = inpPecas.value.replace(/\D/g, ''); if (nv !== inpPecas.value) { inpPecas.value = nv; inpPecas.setSelectionRange(s - 1, s - 1); } });
       const calc = () => {
         const pecas = Number(form.total_pecas.value), cent = paraCentavos(form.valor_peca.value);
-        aoTotal(pecas > 0 && Number.isFinite(cent) ? pecas * cent : null);
+        aoTotal(pecas > 0 && pecas <= 10_000_000 && Number.isFinite(cent) ? pecas * cent : null);
       };
       ['total_pecas', 'valor_peca'].forEach((n) => form[n].addEventListener('input', calc));
       form.valor_peca.addEventListener('blur', () => { const c = paraCentavos(form.valor_peca.value); if (Number.isFinite(c)) form.valor_peca.value = valorParaCampo(c); });
@@ -45,9 +45,12 @@
     const total_pecas = Number(form.total_pecas.value);
     const valor_peca_centavos = paraCentavos(form.valor_peca.value);
     const data_entrada = form.data_entrada.value;
-    if (!cliente) return { erro: 'Informe o cliente.', campo: 'cliente' };
-    if (!referencia) return { erro: 'Informe a referência.', campo: 'referencia' };
+    if (!UI.temTexto(cliente)) return { erro: 'Informe o cliente.', campo: 'cliente' };
+    if (!UI.temTexto(referencia)) return { erro: 'Informe a referência.', campo: 'referencia' };
     if (!Number.isInteger(total_pecas) || total_pecas <= 0) return { erro: 'Informe o total de peças (número inteiro maior que zero).', campo: 'total_pecas' };
+    // Mesmo limite do núcleo. O campo aceita colar "1.000.000" (com pontos): com maxlength 7 a colagem era cortada em
+    // "1.000.0" e virava 10000 peças sem aviso.
+    if (total_pecas > 10_000_000) return { erro: 'Total de peças muito alto (máximo 10.000.000).', campo: 'total_pecas' };
     if (!Number.isFinite(valor_peca_centavos)) return { erro: 'Valor por peça inválido. Exemplo: 12,50', campo: 'valor_peca' };
     // Mesmo limite do núcleo (lib/corte.js), com uma mensagem que diz qual é o máximo.
     if (valor_peca_centavos > 100_000_000) return { erro: 'Valor por peça muito alto (máximo R$ 1.000.000,00).', campo: 'valor_peca' };
