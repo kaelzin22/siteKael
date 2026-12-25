@@ -12,6 +12,16 @@
     return cacheClientes;
   }
 
+  // Data de entrada: no máximo 12 meses para trás (mesma regra do núcleo). Um ano digitado errado fazia o corte
+  // sumir pela retenção. 29/02 menos 12 meses vira 28/02.
+  function minEntrada() {
+    const [a, m, d] = hoje().split('-').map(Number);
+    const ultimo = new Date(Date.UTC(a - 1, m, 0)).getUTCDate();
+    return `${a - 1}-${String(m).padStart(2, '0')}-${String(Math.min(d, ultimo)).padStart(2, '0')}`;
+  }
+  // Corte antigo que já está no estoque: a data dele continua valendo na edição (só não pode ir para antes do limite).
+  const minParaCampo = (atual) => (atual && atual < minEntrada() ? atual : minEntrada());
+
   // Cria os campos do corte. Retorna {campos:{...}, ligar(form, aoTotal)}.
   function camposCorte(v = {}) {
     const campos = {
@@ -19,10 +29,9 @@
       referencia: campo({ rotulo: 'Referência', nome: 'referencia', valor: v.referencia, placeholder: 'ex.: CAM-1024', icone: 'etiqueta', attrs: { maxlength: 60 } }),
       total_pecas: campo({ rotulo: 'Total de peças', nome: 'total_pecas', tipo: 'text', valor: v.total_pecas, placeholder: '0', icone: 'caixa', attrs: { inputmode: 'numeric', maxlength: 13 } }),
       valor_peca: campo({ rotulo: 'Valor por peça', nome: 'valor_peca', valor: v.valor_peca_centavos != null ? valorParaCampo(v.valor_peca_centavos) : '', placeholder: '0,00', prefixo: 'R$', attrs: { inputmode: 'decimal', maxlength: 16 } }),
-      data_entrada: campoData({ rotulo: 'Data de entrada', nome: 'data_entrada', valor: v.data_entrada || hoje(), max: hoje() }),
+      data_entrada: campoData({ rotulo: 'Data de entrada', nome: 'data_entrada', valor: v.data_entrada || hoje(), min: minParaCampo(v.data_entrada), max: hoje() }),
       observacao: campo({ rotulo: 'Observação', nome: 'observacao', tipo: 'textarea', valor: v.observacao, placeholder: 'Opcional', attrs: { maxlength: 500 } }),
     };
-    if (v.data_saida) campos.data_saida = campoData({ rotulo: 'Data de saída', nome: 'data_saida', valor: v.data_saida, max: hoje() });
     function ligar(form, aoTotal) {
       const inpPecas = form.querySelector('[name=total_pecas]');
       inpPecas.addEventListener('input', () => { const s = inpPecas.selectionStart; const nv = inpPecas.value.replace(/\D/g, ''); if (nv !== inpPecas.value) { inpPecas.value = nv; inpPecas.setSelectionRange(s - 1, s - 1); } });
@@ -39,8 +48,8 @@
     return { campos, ligar };
   }
 
-  // Lê e valida. Retorna {dados} ou {erro, campo}.
-  function lerCorte(form) {
+  // Lê e valida. Retorna {dados} ou {erro, campo}. `original`: o corte sendo editado (a data dele, mesmo antiga, vale).
+  function lerCorte(form, original) {
     const cliente = form.cliente.value.trim(), referencia = form.referencia.value.trim();
     const total_pecas = Number(form.total_pecas.value);
     const valor_peca_centavos = paraCentavos(form.valor_peca.value);
@@ -56,14 +65,10 @@
     if (valor_peca_centavos > 100_000_000) return { erro: 'Valor por peça muito alto (máximo R$ 1.000.000,00).', campo: 'valor_peca' };
     if (!/^\d{4}-\d{2}-\d{2}$/.test(data_entrada)) return { erro: 'Data de entrada inválida. Use dd/mm/aaaa.', campo: 'data_entrada' };
     if (data_entrada > hoje()) return { erro: 'A data de entrada não pode ser depois de hoje.', campo: 'data_entrada' };
-    const dados = { cliente, referencia, total_pecas, valor_peca_centavos, data_entrada, observacao: form.observacao.value.trim() };
-    if (form.data_saida) {
-      const ds = form.data_saida.value;
-      if (!ds) return { erro: 'Data de saída inválida. Use dd/mm/aaaa.', campo: 'data_saida' };
-      if (ds < data_entrada) return { erro: 'A data de saída não pode ser antes da entrada.', campo: 'data_saida' };
-      if (ds > hoje()) return { erro: 'A data de saída não pode ser depois de hoje.', campo: 'data_saida' };
-      dados.data_saida = ds;
+    if (data_entrada < minEntrada() && !(original && data_entrada === original.data_entrada)) {
+      return { erro: `A data de entrada pode ser de no máximo 12 meses atrás (a partir de ${fmtData(minEntrada())}).`, campo: 'data_entrada' };
     }
+    const dados = { cliente, referencia, total_pecas, valor_peca_centavos, data_entrada, observacao: form.observacao.value.trim() };
     return { dados };
   }
 
@@ -97,24 +102,18 @@
     const feito = (msg) => { toast(msg); m.fechar(); aoMudar(); };
 
     if (!saiu) {
-      const campoSaida = campoData({ rotulo: 'Data de saída', nome: 'data_saida', valor: hoje(), classe: 'campo-inline', min: c.data_entrada, max: hoje() });
-      const data = campoSaida.querySelector('.data-iso');
+      // A baixa é sempre no dia do clique (regra do produto): não há data para escolher.
       const erro = caixaErro();
       const bBaixa = botao({ texto: 'Dar baixa', icone: 'saida', classe: 'btn-pri' });
       bBaixa.addEventListener('click', async () => {
-        if (!data.value) return mostrarErro(erro, 'Data de saída inválida. Use dd/mm/aaaa.');
-        if (data.value < c.data_entrada) return mostrarErro(erro, 'A data de saída não pode ser antes da entrada.');
-        if (data.value > hoje()) return mostrarErro(erro, 'A data de saída não pode ser depois de hoje.');
+        if (bBaixa.disabled) return;
         mostrarErro(erro, ''); ocupado(bBaixa, true);
-        try { await cc().cortes.darBaixa(c.id, data.value); feito('Baixa registrada: Ref. ' + c.referencia); }
+        try { const novo = await cc().cortes.darBaixa(c.id); feito(`Baixa registrada em ${fmtData(novo && novo.data_saida || hoje())}: Ref. ${c.referencia}`); }
         catch (err) { mostrarErro(erro, err.message); UI.app.tratarErro(err, true); }
         finally { ocupado(bBaixa, false); }
       });
-      // Enter na data de saída dá baixa (não há <form> aqui).
-      campoSaida.querySelector('.data-txt').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); if (!bBaixa.disabled) bBaixa.click(); } });
       corpo.appendChild(h('div', { class: 'caixa-baixa' },
-        h('div', { class: 'caixa-baixa-txt' }, h('strong', { text: 'Dar baixa (saída do corte)' }), h('span', { text: 'Registra que o corte saiu do estoque nesta data.' })),
-        campoSaida,
+        h('div', { class: 'caixa-baixa-txt' }, h('strong', { text: 'Dar baixa (saída do corte)' }), h('span', { text: 'Registra que o corte saiu do estoque hoje.' })),
         bBaixa));
       corpo.appendChild(erro);
     }
@@ -153,7 +152,7 @@
     const form = h('form', { class: 'form-corte-editar', attrs: { novalidate: true } },
       h('div', { class: 'grade-2' }, campos.cliente, campos.referencia),
       h('div', { class: 'grade-3' }, campos.total_pecas, campos.valor_peca, h('div', { class: 'total-caixa' }, h('span', { class: 'rotulo', text: 'Valor total' }), total)),
-      h('div', { class: campos.data_saida ? 'grade-2' : 'grade-1' }, campos.data_entrada, campos.data_saida),
+      h('div', { class: 'grade-1' }, campos.data_entrada),
       campos.observacao, erro);
     form.id = 'f-editar-corte';
     const bSalvar = botao({ texto: 'Salvar alterações', icone: 'salvar', classe: 'btn-pri', tipo: 'submit', attrs: { form: form.id } });
@@ -163,7 +162,7 @@
     bCancelar.addEventListener('click', () => { m.fechar(); abrir(c, aoMudar); });
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
-      const r = lerCorte(form);
+      const r = lerCorte(form, c);
       if (r.erro) { mostrarErro(erro, r.erro); UI.focar(form, r.campo); return; }
       // Só o que a pessoa mudou: o detalhe pode ser uma cópia velha (outro computador mexeu no corte enquanto
       // ele estava aberto) e mandar os outros campos desfaria a mudança do outro computador.
@@ -179,5 +178,5 @@
     });
   }
 
-  UI.corte = { abrir, editar, camposCorte, lerCorte, carregarClientes, clientes: () => cacheClientes };
+  UI.corte = { abrir, editar, camposCorte, lerCorte, minEntrada, carregarClientes, clientes: () => cacheClientes };
 })();

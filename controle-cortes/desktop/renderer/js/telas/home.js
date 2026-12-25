@@ -156,6 +156,7 @@
       const antes = diaTela; diaTela = d;
       dataEl.textContent = dataLonga();
       form.data_entrada.max = d;
+      form.data_entrada.min = UI.corte.minEntrada(); // o limite de 12 meses anda junto com o dia
       if (form.data_entrada.value === antes) UI.definirData(form.data_entrada, d);
     }
     return { atualizar: () => carregarMovs(), perfilMudou, novoDia };
