@@ -48,7 +48,9 @@
           h('div', { class: 'tabela-cab' }, ['Cliente', 'Referência', 'Entrada', btnDias, 'Peças', 'Valor por peça', 'Valor total', ''].map((t) => (typeof t === 'string' ? h('span', { text: t }) : h('span', null, t)))),
           corpo)));
 
-    porCliBtn.addEventListener('click', () => {
+    // Dois cliques (costume do Windows): o 2º fechava de novo o que o 1º abriu (ou o contrário) e nada parecia mudar.
+    porCliBtn.addEventListener('click', (e) => {
+      if (UI.cliqueRepetido(e)) return;
       memoria.aberto = !memoria.aberto;
       porCliCorpo.hidden = !memoria.aberto; porCliBtn.classList.toggle('aberto', memoria.aberto);
       porCliBtn.setAttribute('aria-expanded', String(memoria.aberto));
@@ -143,7 +145,7 @@
           h('span', { class: 'num', text: fmtReal(c.valor_peca_centavos) }),
           h('span', { class: 'num forte', text: fmtReal(totalCorte(c)) }),
           h('span', { class: 'mov-seta' }, icone('direita', 16)));
-        linha.addEventListener('click', () => UI.corte.abrir(c, atualizar));
+        linha.addEventListener('click', (e) => { if (!UI.cliqueRepetido(e)) UI.corte.abrir(c, atualizar); });
         corpo.appendChild(linha);
       });
       devolverFoco();

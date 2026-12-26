@@ -134,7 +134,8 @@ function infoFoco() {
     await L.esperar(250);
 
     // ---------- Estoque ----------
-    await w.evaluate(() => window.cc.cortes.criar({ cliente: 'Hotel Teclado', referencia: 'TEC-2', total_pecas: 5, valor_peca_centavos: 100, data_entrada: '2026-12-01' }));
+    const hojeT = await w.evaluate(() => window.UI.hoje());
+    await w.evaluate((d) => window.cc.cortes.criar({ cliente: 'Hotel Teclado', referencia: 'TEC-2', total_pecas: 5, valor_peca_centavos: 100, data_entrada: d }), L.diaAntes(hojeT, 24));
     await k('Control+3');
     await w.waitForSelector('.tab-estoque .tabela-linha');
     await L.esperar(200);
@@ -152,7 +153,7 @@ function infoFoco() {
     const fVer = await w.evaluate(() => document.activeElement.className);
     if (fVer && fVer !== 'filtro-x') R.ok('"Ver todos": foco vai para ' + fVer); else R.bug('"Ver todos" pelo teclado: foco perdido (' + (fVer || 'body') + ')');
     // Home: "Mostrar mais" até o fim e "Mostrar menos"
-    for (let i = 0; i < 9; i++) await w.evaluate((i) => window.cc.cortes.criar({ cliente: 'Lote', referencia: 'L-' + i, total_pecas: 1, valor_peca_centavos: 100, data_entrada: '2026-12-02' }), i);
+    for (let i = 0; i < 9; i++) await w.evaluate(([i, d]) => window.cc.cortes.criar({ cliente: 'Lote', referencia: 'L-' + i, total_pecas: 1, valor_peca_centavos: 100, data_entrada: d }), [i, L.diaAntes(hojeT, 23)]);
     await k('Control+1');
     await w.waitForSelector('.mais-btn:not([hidden])');
     await L.esperar(200);

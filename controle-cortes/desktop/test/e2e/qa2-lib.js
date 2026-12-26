@@ -44,6 +44,15 @@ async function pararNuvem(amb) {
 
 const esperar = (ms) => new Promise((ok) => setTimeout(ok, ms));
 
+/**
+ * Dia `n` dias antes de `hoje` (YYYY-MM-DD; passe o `window.UI.hoje()` do app). Cortes de teste com data fixa
+ * ('2026-12-01') deixam de ser aceitos com o passar do tempo (a entrada vai de 12 meses atrás até hoje).
+ */
+function diaAntes(hoje, n) {
+  const [a, m, d] = String(hoje).split('-').map(Number);
+  return new Date(Date.UTC(a, m - 1, d - n)).toISOString().slice(0, 10);
+}
+
 async function api(amb, metodo, rota, corpo, token) {
   const r = await fetch(amb.url + rota, {
     method: metodo,
@@ -230,5 +239,5 @@ function relatorio() {
 
 module.exports = {
   criarAmbiente, iniciarNuvem, pararNuvem, api, entrarApi, semearCortes, admin, abrir, deviceIdDe, fase, esperarFase, foto,
-  entrarUI, registrarUI, escolherPerfil, fecharJanela, matar, encerrarTudo, esperar, relatorio, DESKTOP,
+  entrarUI, registrarUI, escolherPerfil, fecharJanela, matar, encerrarTudo, esperar, diaAntes, relatorio, DESKTOP,
 };

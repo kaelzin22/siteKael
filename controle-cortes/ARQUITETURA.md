@@ -413,6 +413,8 @@ quem os ignora) e decisões que não estavam escritas. Onde o resto do documento
   licencaValida, precisaPagar, perfilAtual}`. `recebidos > 0` = chegaram cortes de outro computador.
   O **evento** `sync` traz também `conta` (mesmo formato de `EstadoLogin.conta`): pagou/admin mudou o vencimento/
   renomearam a conta em outro lugar → a tela atualiza a barra e a faixa "vence em N dias" sem sair da conta.
+  Traz também `perfis` (`[{id, nome}]`, a lista guardada): perfil criado/renomeado/excluído em outro computador →
+  "Quem está usando?" e Configurações → Perfis se atualizam.
   A cada rodada (30 s e após cada alteração) o app chama `/v1/eu` (licença e perfis atualizados) antes de subir e
   baixar cortes. Cortes recebidos também disparam o backup automático.
 - **Vencimento na hora**: ao abrir a conta e a cada licença nova o núcleo agenda um timer para `valido_ate`

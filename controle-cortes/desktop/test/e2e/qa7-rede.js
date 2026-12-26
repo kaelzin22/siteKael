@@ -80,7 +80,8 @@ const syncTxt = (w) => w.evaluate(() => { const b = document.querySelector('.syn
     await L.esperarFase(A, 'pagamento');
     await w.click('button:has-text("Simular pagamento (teste)")');
     await L.escolherPerfil(A, 'Ana');
-    await w.evaluate(() => window.cc.cortes.criar({ cliente: 'Loja A', referencia: 'R1', total_pecas: 10, valor_peca_centavos: 100, data_entrada: '2026-12-01' }));
+    const hojeR = await w.evaluate(() => window.UI.hoje());
+    await w.evaluate((d) => window.cc.cortes.criar({ cliente: 'Loja A', referencia: 'R1', total_pecas: 10, valor_peca_centavos: 100, data_entrada: d }), L.diaAntes(hojeR, 24));
     await w.evaluate(() => window.cc.sync.agora());
     await L.fecharJanela(A);
 

@@ -65,12 +65,15 @@
       : venceu ? 'Sua assinatura venceu'
         : !obrigatorio ? 'Pagar mensalidade'
           : 'Sua assinatura precisa ser ativada';
+    // Conta renomeada em outro computador (chega pela sincronização): o topo acompanha.
+    const chip = h('span', { class: 'conta-chip' });
+    const desenharChip = () => limpar(chip).append(avatar(conta.nome, 'avatar-p avatar-conta'),
+      h('span', { class: 'conta-chip-txt' }, h('strong', { text: conta.nome || '' }), h('span', { text: '@' + (conta.usuario || '') })));
+    desenharChip();
     limpar(raiz).appendChild(h('div', { class: 'tela-pagamento' },
       h('header', { class: 'pag-topo' },
         h('div', { class: 'marca marca-escura' }, h('span', { class: 'marca-ic' }, UI.logo(30)), h('span', { class: 'marca-nome', text: UI.NOME_APP })),
-        h('div', { class: 'pag-topo-dir' },
-          h('span', { class: 'conta-chip' }, avatar(conta.nome, 'avatar-p avatar-conta'),
-            h('span', { class: 'conta-chip-txt' }, h('strong', { text: conta.nome || '' }), h('span', { text: '@' + (conta.usuario || '') }))),
+        h('div', { class: 'pag-topo-dir' }, chip,
           !obrigatorio ? botao({ texto: 'Voltar ao sistema', icone: 'voltar', classe: 'btn-sec', aoClicar: () => UI.app.mostrarApp() }) : null,
           botao({ texto: 'Sair da conta', icone: 'sair', classe: obrigatorio ? 'btn-sec' : 'btn-fantasma', aoClicar: () => UI.app.sairDaConta() }))),
       h('main', { class: 'pag-meio' },
@@ -138,6 +141,9 @@
       catch (err) {
         consultou = false;
         if (err && err.codigo === 'NAO_PRECISA_PAGAR') { UI.app.aposPagamento(); return; }
+        // Sessão encerrada (senha trocada / computador desconectado em outro lugar): a tela inicial já avisa; sem isto
+        // vinha um 2º aviso igual por cima dela.
+        if (err && ['SESSAO_EXPIRADA', 'NAO_AUTENTICADO', 'SESSAO_REVOGADA', 'APARELHO_REMOVIDO'].includes(err.codigo)) { UI.app.tratarErro(err); return; }
         // Sem resposta da nuvem (ex.: venceu sem internet): se está travado, a licença não vale — mostra "Vencida".
         est = { status: conta.status, pago_ate: conta.pago_ate, dias_restantes: conta.dias_restantes, licenca_ativa: obrigatorio ? false : undefined, valor_centavos: VALOR_PADRAO, cobranca_atual: null, historico: [] };
         toast(err.message || 'Não foi possível consultar a assinatura.', 'erro');
@@ -278,6 +284,7 @@
 
     return {
       aoSync, obrigatorio,
+      contaMudou() { if (vivo) desenharChip(); },
       desmontar() { vivo = false; clearInterval(timer); },
     };
   }

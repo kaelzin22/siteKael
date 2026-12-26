@@ -223,6 +223,12 @@
       else if (!e.shiftKey && (i < 0 || i === l.length - 1)) { e.preventDefault(); l[0].focus(); }
     }
   });
+  // Enter SEGURADO (repetição automática do teclado): o 1º Enter abre a confirmação com o foco no "Excluir"/"Desconectar"
+  // e a repetição do mesmo Enter confirmava sozinha (excluía corte/perfil, desconectava o computador). A repetição não
+  // aciona nada; soltar e apertar de novo, sim. Numa caixa de texto de várias linhas a repetição continua valendo.
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && e.repeat && !(e.target && e.target.tagName === 'TEXTAREA')) e.preventDefault();
+  }, true);
   // Foco que vai parar atrás do modal (clique, timer de uma tela por trás) volta para o modal: Enter não age por trás.
   document.addEventListener('focusin', (e) => {
     const m = modaisAbertos[modaisAbertos.length - 1];
@@ -309,6 +315,10 @@
     };
   }
   function fecharTodosModais() { [...modaisAbertos].reverse().forEach((m) => m.fechar()); }
+  // 2º clique de um clique duplo que COMEÇOU em outro botão (ex.: "Mostrar mais" desceu com a lista que cresceu,
+  // "Excluir corte" fechou a confirmação e o detalhe): caiu numa linha da lista e abria outro corte. A linha só abre
+  // com o 1º clique (um clique duplo na própria linha já abriu o corte no 1º). Teclado (Enter) chega com detail 0.
+  const cliqueRepetido = (e) => !!(e && e.detail > 1);
 
   // confirmar({titulo, mensagem, textoOk, perigo}) → Promise<boolean>
   function confirmar({ titulo, mensagem, textoOk = 'Confirmar', perigo = false, icone: ic }) {
@@ -407,6 +417,6 @@
     h, anexar, $, $$, limpar, esc, hoje, hojeBrasil, fmtData, fmtDataHora, fmtNum, plural, fmtReal, lerValor, temTexto, paraCentavos, valorParaCampo,
     diasEntre, diasEmEstoque, totalCorte, iniciais, somarMeses, tempoAtras, debounce, botao, ocupado, campo, campoSenha,
     campoData, definirData, focar, caixaErro, mostrarErro, selo, seloCorte, avatar, estadoVazio, carregando, chave, toast, abrirModal, fecharTodosModais, aoFecharModais, temModalAberto, guardarFocoLinha,
-    confirmar, pedirSenha, autocompletar, copiarTexto, norm,
+    confirmar, pedirSenha, autocompletar, copiarTexto, norm, cliqueRepetido,
   });
 })();

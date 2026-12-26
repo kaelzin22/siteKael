@@ -151,7 +151,8 @@
   function estadoSync() {
     const c = sessao && contas[sessao.usuario];
     const p = c ? c.perfis.find((x) => x.id === sessao.perfilId) : null;
-    return { ...sync, erro: limiteUsoDemo ? 'LIMITE_EM_USO' : sync.erro, licencaValida: c ? ativa(c) : false, precisaPagar: c ? !ativa(c) : false, limiteEmUso: limiteUsoDemo, perfilAtual: p ? { id: p.id, nome: p.nome } : null, conta: c ? contaPublica(c) : null };
+    // Como o núcleo: a lista de perfis vai junto (perfil criado/renomeado/excluído em outro computador chega à tela).
+    return { ...sync, erro: limiteUsoDemo ? 'LIMITE_EM_USO' : sync.erro, licencaValida: c ? ativa(c) : false, precisaPagar: c ? !ativa(c) : false, limiteEmUso: limiteUsoDemo, perfilAtual: p ? { id: p.id, nome: p.nome } : null, conta: c ? contaPublica(c) : null, perfis: c ? c.perfis.map((x) => ({ id: x.id, nome: x.nome })) : [] };
   }
   function emitirSync() { if (sessao) emitir('sync', estadoSync()); }
 

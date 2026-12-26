@@ -111,8 +111,10 @@ async function conferir(W, amb, onde) {
     await w.waitForSelector('.toast:has-text("Entrada registrada")', { timeout: 8000 });
     await conferir(W, amb, 'home-toast-longo');
     // valor zero
-    await w.evaluate(() => window.cc.cortes.criar({ cliente: 'Cliente Grátis', referencia: 'ZERO-1', total_pecas: 1, valor_peca_centavos: 0, data_entrada: new Date().toISOString().slice(0, 10) }));
-    await w.evaluate(() => window.cc.cortes.criar({ cliente: 'Cliente Grátis', referencia: 'ZERO-2', total_pecas: 2, valor_peca_centavos: 1, data_entrada: '2026-01-05' }));
+    // Datas relativas ao dia do app (data fixa deixa de valer com a regra dos 12 meses; o dia em UTC pode ser amanhã aqui).
+    const hojeX = await w.evaluate(() => window.UI.hoje());
+    await w.evaluate((d) => window.cc.cortes.criar({ cliente: 'Cliente Grátis', referencia: 'ZERO-1', total_pecas: 1, valor_peca_centavos: 0, data_entrada: d }), hojeX);
+    await w.evaluate((d) => window.cc.cortes.criar({ cliente: 'Cliente Grátis', referencia: 'ZERO-2', total_pecas: 2, valor_peca_centavos: 1, data_entrada: d }), L.diaAntes(hojeX, 300));
     await w.click('.aba[data-aba=pesquisa]'); await w.click('.aba[data-aba=home]');
     await w.waitForSelector('.mov-linha');
     await conferir(W, amb, 'home-lista-longa');

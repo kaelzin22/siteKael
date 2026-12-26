@@ -75,7 +75,7 @@
           h('span', { class: 'num', text: fmtNum(c.total_pecas) }),
           h('span', { class: 'num forte', text: fmtReal(totalCorte(c)) }),
           h('span', { class: 'mov-seta' }, icone('direita', 16)));
-        linha.addEventListener('click', () => UI.corte.abrir(c, buscar));
+        linha.addEventListener('click', (e) => { if (!UI.cliqueRepetido(e)) UI.corte.abrir(c, buscar); });
         corpo.appendChild(linha);
       });
       devolverFoco();

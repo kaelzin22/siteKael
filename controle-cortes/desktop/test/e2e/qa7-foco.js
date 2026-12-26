@@ -28,9 +28,10 @@ const foco = (w) => w.evaluate(() => { const a = document.activeElement; return 
     await w.evaluate(() => window.UI.app.trocarPerfil());
     await L.escolherPerfil(W, 'Beto');
     // 30 cortes (30 entradas → "Mostrar mais" de 8 → 24 → 40)
-    await w.evaluate(async () => {
-      for (let i = 0; i < 30; i++) await window.cc.cortes.criar({ cliente: ['Loja A', 'Loja B'][i % 2], referencia: 'R' + i, total_pecas: 10 + i, valor_peca_centavos: 250, data_entrada: '2026-12-0' + (1 + (i % 9)) });
-    });
+    const hojeF = await w.evaluate(() => window.UI.hoje());
+    await w.evaluate(async (dias) => {
+      for (let i = 0; i < 30; i++) await window.cc.cortes.criar({ cliente: ['Loja A', 'Loja B'][i % 2], referencia: 'R' + i, total_pecas: 10 + i, valor_peca_centavos: 250, data_entrada: dias[i % 9] });
+    }, [0, 1, 2, 3, 4, 5, 6, 7, 8].map((k) => L.diaAntes(hojeF, 24 - k)));
     await w.evaluate(() => window.UI.app.irPara('home'));
     await w.waitForSelector('.mais-btn:not([hidden])');
     await L.esperar(400); // a Home põe o foco no Cliente 50 ms depois de abrir

@@ -67,7 +67,8 @@ async function conferir(M, amb, onde) {
     await L.entrarUI(C, U, SENHA);
     for (const p of PERFIS) await L.escolherPerfil(C, p).then(() => C.w.evaluate(() => window.UI.app.trocarPerfil()));
     await L.escolherPerfil(C, PERFIS[0]);
-    await C.w.evaluate(() => window.cc.cortes.criar({ cliente: 'X', referencia: 'Y', total_pecas: 1, valor_peca_centavos: 100, data_entrada: '2026-12-01' }));
+    const hojeC = await C.w.evaluate(() => window.UI.hoje());
+    await C.w.evaluate((d) => window.cc.cortes.criar({ cliente: 'X', referencia: 'Y', total_pecas: 1, valor_peca_centavos: 100, data_entrada: d }), L.diaAntes(hojeC, 24));
     await C.w.evaluate(() => window.cc.sync.agora());
     await L.admin(amb, 'observacao', U, { observacao: 'Combinou pagar sempre no dia 10; ligar antes. '.repeat(7).slice(0, 300) });
 

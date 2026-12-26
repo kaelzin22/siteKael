@@ -36,28 +36,35 @@
     });
   }
 
-  async function mostrar(raiz, { login }) {
+  // → {perfisMudaram(lista), contaMudou()}: perfis/nome da conta mudados em outro computador (evento sync).
+  function mostrar(raiz, { login }) {
     const conta = login.conta || {};
     const meio = h('main', { class: 'perfis-meio' }, carregando());
+    const chip = h('span', { class: 'conta-chip', title: 'Conta aberta' });
+    const desenharChip = () => limpar(chip).append(avatar(conta.nome, 'avatar-p avatar-conta'),
+      h('span', { class: 'conta-chip-txt' }, h('strong', { text: conta.nome || '' }), h('span', { text: '@' + (conta.usuario || '') })));
+    desenharChip();
     limpar(raiz).appendChild(h('div', { class: 'tela-perfis tela-escolher' },
       h('header', { class: 'perfis-topo' },
         h('div', { class: 'marca marca-escura' }, h('span', { class: 'marca-ic' }, UI.logo(30)), h('span', { class: 'marca-nome', text: UI.NOME_APP })),
-        h('div', { class: 'perfis-topo-dir' },
-          h('span', { class: 'conta-chip', title: 'Conta aberta' }, avatar(conta.nome, 'avatar-p avatar-conta'),
-            h('span', { class: 'conta-chip-txt' }, h('strong', { text: conta.nome || '' }), h('span', { text: '@' + (conta.usuario || '') }))),
+        h('div', { class: 'perfis-topo-dir' }, chip,
           botao({ texto: 'Sair da conta', icone: 'sair', classe: 'btn-sec', aoClicar: () => UI.app.sairDaConta() }))),
       meio,
       h('footer', { class: 'perfis-rodape' }, icone('info', 15), h('span', { text: 'Perfis não têm senha. Todos veem os mesmos registros, e cada alteração mostra quem fez.' }))));
 
     let perfis = login.perfis || [];
-    try { perfis = await cc().perfis.listar(); } catch (err) { if (UI.app.tratarErro(err, true)) return; }
-    if (UI.app.estado.fase !== 'perfis') return;
-    desenhar();
+    let vivo = true, carregou = false, desenhado = false;
+    (async () => {
+      try { perfis = await cc().perfis.listar(); } catch (err) { if (UI.app.tratarErro(err, true)) return; }
+      if (!vivo || UI.app.estado.fase !== 'perfis') return;
+      carregou = true;
+      desenhar();
+    })();
 
     async function recarregar() {
       try { perfis = await cc().perfis.listar(); } catch (err) { UI.app.tratarErro(err); }
       UI.app.estado.login.perfis = perfis.map((p) => ({ id: p.id, nome: p.nome }));
-      if (UI.app.estado.fase === 'perfis') desenhar();
+      if (vivo && UI.app.estado.fase === 'perfis') desenhar();
     }
 
     function criar() {
@@ -75,10 +82,17 @@
         raiz.querySelectorAll('.perfil-circulo').forEach((b) => { b.disabled = false; });
         if (bola) bola.classList.remove('entrando');
         UI.app.tratarErro(err);
+        // Excluído em outro computador (a tela estava com a lista velha): a lista se corrige.
+        if (err && err.codigo === 'NAO_ENCONTRADO') recarregar();
       }
     }
 
     function desenhar() {
+      const focoId = meio.contains(document.activeElement) && document.activeElement.dataset ? document.activeElement.dataset.id : null;
+      // 1º desenho, foco nesta lista ou em lugar nenhum: o foco vai para um perfil (Enter entra). Senão (ex.: no
+      // "Sair da conta" ou num modal aberto) o redesenho pela sincronização não puxa o foco.
+      const puxarFoco = !desenhado || meio.contains(document.activeElement) || document.activeElement === document.body;
+      desenhado = true;
       limpar(meio);
       if (!perfis.length) {
         // Primeiro perfil: formulário direto na tela.
@@ -122,8 +136,23 @@
         h('div', { class: 'perfis-lista' }, circulos, mais),
         h('span', { class: ['contador', 'contador-perfis', !podeCriar && 'cheio'] }, icone('usuarios3', 15), h('span', { text: `${perfis.length} de ${LIMITE} perfis` }),
           !podeCriar ? h('span', { class: 'contador-extra', text: ' · limite atingido' }) : null));
-      const primeiro = meio.querySelector('.perfil-ultimo') || meio.querySelector('.perfil-circulo'); if (primeiro) primeiro.focus();
+      // Redesenho pela sincronização: o foco fica no mesmo perfil (não puxa para o primeiro nem rouba de um modal aberto).
+      const mesmo = focoId && circulos.find((b) => b.dataset.id === focoId);
+      const primeiro = mesmo || meio.querySelector('.perfil-ultimo') || meio.querySelector('.perfil-circulo');
+      if (primeiro && puxarFoco) primeiro.focus();
     }
+
+    return {
+      desmontar() { vivo = false; },
+      // Lista nova chegou pela sincronização (perfil criado/renomeado/excluído em outro computador).
+      perfisMudaram(lista) {
+        if (!vivo || !carregou || !Array.isArray(lista)) return;
+        perfis = lista.map((p) => ({ id: p.id, nome: p.nome }));
+        if (meio.querySelector('form.primeiro-perfil') && perfis.length === 0) return; // não apaga o nome sendo digitado
+        desenhar();
+      },
+      contaMudou() { if (vivo) desenharChip(); },
+    };
   }
 
   UI.telas.perfis = { mostrar, pedirNomePerfil, LIMITE };

@@ -163,9 +163,10 @@ async function conferir(pc, amb, onde) {
     f = await foco(w); R.info('Home: foco inicial em ' + f);
 
     // ================= Telas do app a 560 =================
-    await w.evaluate(async () => {
-      for (let i = 0; i < 14; i++) await window.cc.cortes.criar({ cliente: ['Loja A', 'Loja B', 'Confecção Muito Comprida de Nome'][i % 3], referencia: 'R-' + i, total_pecas: 10 + i, valor_peca_centavos: 250, data_entrada: '2026-12-0' + (1 + (i % 9)), observacao: i % 4 ? '' : 'observação '.repeat(20) });
-    });
+    const hoje560 = await w.evaluate(() => window.UI.hoje());
+    await w.evaluate(async (dias) => {
+      for (let i = 0; i < 14; i++) await window.cc.cortes.criar({ cliente: ['Loja A', 'Loja B', 'Confecção Muito Comprida de Nome'][i % 3], referencia: 'R-' + i, total_pecas: 10 + i, valor_peca_centavos: 250, data_entrada: dias[i % 9], observacao: i % 4 ? '' : 'observação '.repeat(20) });
+    }, [0, 1, 2, 3, 4, 5, 6, 7, 8].map((k) => L.diaAntes(hoje560, 24 - k)));
     for (const aba of ['home', 'pesquisa', 'estoque']) {
       await w.evaluate((a) => window.UI.app.irPara(a), aba); await L.esperar(700);
       await conferir(P, amb, aba + '-560');

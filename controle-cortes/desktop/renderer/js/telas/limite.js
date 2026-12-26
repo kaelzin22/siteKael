@@ -12,12 +12,15 @@
     const lista = h('ul', { class: 'limite-uso-lista' });
     const bTentar = botao({ texto: 'Tentar agora', icone: 'atualizar', classe: 'btn-pri' });
     const passo = (n, t) => h('li', { class: 'limite-passo' }, h('span', { class: 'limite-num', text: String(n) }), h('span', { text: t }));
+    // Conta renomeada em outro computador (chega pela sincronização): o topo acompanha.
+    const chip = h('span', { class: 'conta-chip', title: 'Conta aberta' });
+    const desenharChip = () => limpar(chip).append(avatar(conta.nome, 'avatar-p avatar-conta'),
+      h('span', { class: 'conta-chip-txt' }, h('strong', { text: conta.nome || '' }), h('span', { text: '@' + (conta.usuario || '') })));
+    desenharChip();
     limpar(raiz).appendChild(h('div', { class: 'tela-perfis tela-limite-uso' },
       h('header', { class: 'perfis-topo' },
         h('div', { class: 'marca marca-escura' }, h('span', { class: 'marca-ic' }, UI.logo(30)), h('span', { class: 'marca-nome', text: UI.NOME_APP })),
-        h('div', { class: 'perfis-topo-dir' },
-          h('span', { class: 'conta-chip', title: 'Conta aberta' }, avatar(conta.nome, 'avatar-p avatar-conta'),
-            h('span', { class: 'conta-chip-txt' }, h('strong', { text: conta.nome || '' }), h('span', { text: '@' + (conta.usuario || '') }))),
+        h('div', { class: 'perfis-topo-dir' }, chip,
           botao({ texto: 'Sair da conta', icone: 'sair', classe: 'btn-sec', aoClicar: () => UI.app.sairDaConta() }))),
       h('main', { class: 'perfis-meio' },
         h('div', { class: 'limite-uso-cartao' },
@@ -63,7 +66,7 @@
     });
     carregarLista();
     const timer = setInterval(carregarLista, 30_000);
-    return { desmontar() { vivo = false; clearInterval(timer); }, aoSync() { carregarLista(); } };
+    return { desmontar() { vivo = false; clearInterval(timer); }, aoSync() { carregarLista(); }, contaMudou() { if (vivo) desenharChip(); } };
   }
 
   UI.telas = UI.telas || {};

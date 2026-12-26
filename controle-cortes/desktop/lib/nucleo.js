@@ -12,7 +12,7 @@ const { ErroApp } = require('./api');
 const { criarStore } = require('./store');
 const { criarBackup, lerArquivoBackup } = require('./backup');
 const { criarSincronizador } = require('./sync');
-const { hojeLocal, hojeBrasil, diasEntre, somarMeses, texto, REGEX_UUID } = require('./corte');
+const { hojeLocal, hojeBrasil, diasEntre, somarMeses, dataValida, texto, REGEX_UUID } = require('./corte');
 const licencaLib = require('./licenca');
 
 const REGEX_USUARIO = /^[A-Za-z0-9._-]{3,40}$/;
@@ -271,7 +271,9 @@ function criarNucleo({
     const lic = situacaoLicenca(a.conta);
     a.precisaPagarAnterior = !lic.valida;
     // `conta` (nome, pago_ate, dias...) vai junto: pagou/renomeou em outro computador → a tela se atualiza.
-    emitir('sync', { ...st, licencaValida: lic.valida, precisaPagar: !lic.valida, limiteEmUso: !!a.conta.dados.limiteEmUso, perfilAtual: a.perfilAtual ? { ...a.perfilAtual } : null, conta: contaParaTela(a.conta, lic.valida) });
+    // `perfis` também: perfil criado/renomeado/excluído em outro computador → "Quem está usando?" e Configurações →
+    // Perfis acompanham (antes ficavam com a lista velha até sair e voltar).
+    emitir('sync', { ...st, licencaValida: lic.valida, precisaPagar: !lic.valida, limiteEmUso: !!a.conta.dados.limiteEmUso, perfilAtual: a.perfilAtual ? { ...a.perfilAtual } : null, conta: contaParaTela(a.conta, lic.valida), perfis: a.conta.dados.perfis.map((p) => ({ id: p.id, nome: p.nome })) });
   }
 
   /**
@@ -578,7 +580,9 @@ function criarNucleo({
   // Um ano digitado errado fazia a retenção (12 meses após a saída) apagar o corte na hora, em todo lugar.
   // A conta local (sync, backup) continua aceitando qualquer data válida que já exista.
   function conferirEntrada(data) {
-    if (typeof data !== 'string') return; // a validação da conta dá a mensagem certa
+    // Data que não existe, vazia ou fora do formato ("2028-02-30", "", "29/02/2028"): a validação da conta dá a
+    // mensagem certa ("Data de entrada inválida.") — comparada como texto, caía em "depois de hoje"/"12 meses".
+    if (!dataValida(data)) return;
     const hoje = hojeLocal(relogio());
     if (data > hoje) throw new ErroApp('A data de entrada não pode ser depois de hoje.', 'DADOS_INVALIDOS');
     const min = somarMeses(hoje, -12);
@@ -597,8 +601,10 @@ function criarNucleo({
       const a = exigirUso();
       const { data_saida, ...resto } = campos || {}; // saída não se edita: é o dia em que deram baixa
       if (resto.data_entrada !== undefined) {
+        // Corte que não existe (excluído em outro computador com a edição aberta aqui): "não encontrado" vem de
+        // conta.editar — a regra dos 12 meses dava a mensagem errada para um corte antigo com a data sem mudar.
         const atual = vivoOuNulo(a, id);
-        if (!atual || resto.data_entrada !== atual.data_entrada) conferirEntrada(resto.data_entrada);
+        if (atual && resto.data_entrada !== atual.data_entrada) conferirEntrada(resto.data_entrada);
       }
       const c = a.conta.editar(id, resto, nomeDoPerfil(a)); alterou(a); return c;
     },

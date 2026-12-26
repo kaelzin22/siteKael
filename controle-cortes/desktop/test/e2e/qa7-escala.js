@@ -80,9 +80,10 @@ async function conferir(pc, amb, onde) {
     await L.entrarUI(P, U, SENHA);
     await L.esperar(300);
     await L.escolherPerfil(P, 'Maria Aparecida dos Santos');
-    await w.evaluate(async (cli) => {
-      for (let i = 0; i < 12; i++) await window.cc.cortes.criar({ cliente: i % 2 ? cli.slice(0, 120) : 'Loja B', referencia: 'REF-' + 'Ç'.repeat(20) + i, total_pecas: 1000 + i, valor_peca_centavos: 99999999, data_entrada: '2026-12-0' + (1 + (i % 9)), observacao: 'obs '.repeat(100) });
-    }, CLI);
+    const hojeE = await w.evaluate(() => window.UI.hoje());
+    await w.evaluate(async ([cli, dias]) => {
+      for (let i = 0; i < 12; i++) await window.cc.cortes.criar({ cliente: i % 2 ? cli.slice(0, 120) : 'Loja B', referencia: 'REF-' + 'Ç'.repeat(20) + i, total_pecas: 1000 + i, valor_peca_centavos: 99999999, data_entrada: dias[i % 9], observacao: 'obs '.repeat(100) });
+    }, [CLI, [0, 1, 2, 3, 4, 5, 6, 7, 8].map((k) => L.diaAntes(hojeE, 24 - k))]);
     for (const aba of ['home', 'pesquisa', 'estoque', 'configuracoes']) {
       await w.evaluate((a) => window.UI.app.irPara(a), aba); await L.esperar(700);
       await conferir(P, amb, aba + '-125');

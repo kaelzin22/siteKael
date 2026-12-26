@@ -47,7 +47,15 @@
       if (memoria.secao === 'assinatura') abrir();
       else if (secao && typeof secao.contaMudou === 'function') secao.contaMudou();
     }
-    return { contaMudou };
+    // Perfil criado/renomeado/excluído em outro computador: a lista de Perfis aberta acompanha.
+    function perfisMudaram() {
+      if (alvo.isConnected && secao && typeof secao.perfisMudaram === 'function') secao.perfisMudaram();
+    }
+    // Fim de uma sincronização: a seção que mostra dados só da nuvem (Computadores) se atualiza.
+    function sincronizou() {
+      if (alvo.isConnected && secao && typeof secao.sincronizou === 'function') secao.sincronizou();
+    }
+    return { contaMudou, perfisMudaram, sincronizou };
   }
 
   const cartao = (titulo, desc, ...filhos) => h('section', { class: 'cartao config-cartao' },
@@ -113,7 +121,7 @@
   }
 
   // ---------- Perfis ----------
-  async function perfis(alvo, ctx) {
+  function perfis(alvo, ctx) {
     const LIM = UI.telas.perfis.LIMITE;
     const lista = h('div', { class: 'perfis-conta' }, carregando());
     const cont = h('span', { class: 'contador' });
@@ -158,7 +166,7 @@
           });
           if (!ok) return;
           try { await cc().perfis.excluir(p.id); toast('Perfil excluído.'); carregar(); }
-          catch (err) { UI.app.tratarErro(err); }
+          catch (err) { UI.app.tratarErro(err); if (err && err.codigo === 'NAO_ENCONTRADO') carregar(); } // já excluído em outro computador: a lista se corrige
         });
       });
       devolverFoco();
@@ -177,6 +185,7 @@
       if (focoNaLista && document.activeElement === document.body) { const b = area.querySelector('button') || lista.querySelector('button:not(:disabled)'); if (b) b.focus(); }
     }
     carregar();
+    return { perfisMudaram: () => { if (lista.isConnected) carregar(); } };
   }
 
   // ---------- Backup ----------
@@ -230,24 +239,28 @@
   }
 
   // ---------- Computadores ----------
-  async function computadores(alvo) {
+  function computadores(alvo) {
     const lista = h('div', { class: 'aparelhos' }, carregando());
     const cont = h('span', { class: 'contador' });
     alvo.append(cartao('Computadores conectados', 'A conta pode estar em até 5 computadores, e até 3 podem usar ao mesmo tempo. Remova um computador que você não usa mais para liberar a vaga.', cont, lista));
+    let seq = 0;
     async function carregar() {
+      const meu = ++seq;
       let l;
       try { l = await cc().aparelhos.listar(); }
-      catch (err) { limpar(lista).appendChild(estadoVazio({ icone: 'alerta', titulo: 'Não foi possível carregar', texto: err.message })); return; }
+      catch (err) { if (!UI.app.tratarErro(err, true) && meu === seq) limpar(lista).appendChild(estadoVazio({ icone: 'alerta', titulo: 'Não foi possível carregar', texto: err.message })); return; }
+      if (meu !== seq) return; // pedidos seguidos (sincronização + remover): vale o último
       const usando = l.filter((a) => a.em_uso).length;
       const admin = !!(UI.app.estado.login && UI.app.estado.login.conta && UI.app.estado.login.conta.super_admin);
       cont.textContent = admin ? `${l.length} computador${l.length === 1 ? '' : 'es'} · sem limite (administrador)` : `${l.length} de 5 computadores · ${usando} de 3 usando agora`;
       cont.classList.toggle('cheio', !admin && l.length >= 5);
       const focoNaLista = lista.contains(document.activeElement); // removeu (teclado): o botão some com a linha
+      const devolverFoco = UI.guardarFocoLinha(lista); // redesenho pela sincronização: o foco fica no mesmo "Remover"
       limpar(lista);
       if (!l.length) { lista.appendChild(estadoVazio({ icone: 'notebook', titulo: 'Nenhum computador' })); return; }
       l.forEach((a) => {
         const este = !!(a.este || a.atual);
-        const bRem = este ? null : botao({ texto: 'Remover', icone: 'lixo', classe: 'btn-perigo-sec btn-peq' });
+        const bRem = este ? null : botao({ texto: 'Remover', icone: 'lixo', classe: 'btn-perigo-sec btn-peq', attrs: { 'data-chave': 'remover:' + a.id } });
         lista.appendChild(h('div', { class: ['aparelho', este && 'atual'] },
           h('span', { class: 'aparelho-ic' }, icone('notebook', 22)),
           h('div', { class: 'aparelho-txt' },
@@ -258,12 +271,26 @@
           const ok = await confirmar({ titulo: 'Desconectar computador?', mensagem: `"${a.nome}" vai sair da conta e precisará do usuário e da senha da conta para entrar de novo.`, textoOk: 'Desconectar', perigo: true });
           if (!ok) return;
           try { await cc().aparelhos.remover(a.id); toast('Computador desconectado.'); carregar(); }
-          catch (err) { toast(err.message, 'erro'); }
+          catch (err) {
+            // Sessão encerrada / sem vaga / venceu: a tela muda com UM aviso (antes vinha um 2º toast por cima).
+            UI.app.tratarErro(err);
+            if (err && err.codigo === 'NAO_ENCONTRADO') carregar(); // já removido em outro computador: a lista se corrige
+          }
         });
       });
+      devolverFoco();
       if (focoNaLista && document.activeElement === document.body) { const b = lista.querySelector('button'); if (b) b.focus(); }
     }
     carregar();
+    // Computador removido/adicionado em outro computador, "Usando agora" que mudou: a lista acompanha a sincronização
+    // (no máximo a cada 3 s; antes ficava como estava até sair e voltar).
+    let ultimaAuto = 0;
+    return {
+      sincronizou() {
+        if (!lista.isConnected || Date.now() - ultimaAuto < 3000) return;
+        ultimaAuto = Date.now(); carregar();
+      },
+    };
   }
 
   // ---------- Assinatura ----------
@@ -279,7 +306,10 @@
       cartao('Histórico de pagamentos', null, hist));
     let e;
     try { e = await cc().pagamento.estado(); }
-    catch (err) { e = { status: ctx.login.conta.status, pago_ate: ctx.login.conta.pago_ate, dias_restantes: ctx.login.conta.dias_restantes, historico: [] }; toast(err.message, 'erro'); }
+    catch (err) {
+      if (UI.app.tratarErro(err, true)) return; // sessão encerrada etc.: a tela já mudou (com um aviso só)
+      e = { status: ctx.login.conta.status, pago_ate: ctx.login.conta.pago_ate, dias_restantes: ctx.login.conta.dias_restantes, historico: [] }; toast(err.message, 'erro');
+    }
     const P = UI.telas.pagamento;
     const [nomeSit, tipoSit] = P.situacao(e);
     const vencida = P.estaVencida(e);

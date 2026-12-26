@@ -68,7 +68,7 @@
   function mostrarEscolherPerfil() {
     trocarFase('perfis');
     document.body.className = 'fora';
-    UI.telas.perfis.mostrar(raiz, { login: estado.login });
+    estado.telaCheia = UI.telas.perfis.mostrar(raiz, { login: estado.login }) || null;
   }
 
   // Perfil escolhido → app.
@@ -138,20 +138,36 @@
     if (s.sessaoEncerrada) { tratarErro({ codigo: 'SESSAO_EXPIRADA', message: s.mensagem }); return; }
     const antes = estado.sync;
     estado.sync = s;
+    // Perfis e conta mudados em outro computador (ou pagou / o admin mudou o vencimento): valem em qualquer tela.
+    const chavePerfis = (l) => JSON.stringify((Array.isArray(l) ? l : []).map((p) => [p.id, p.nome]));
+    const mudouPerfis = Array.isArray(s.perfis) && chavePerfis(s.perfis) !== chavePerfis(estado.login.perfis);
+    if (mudouPerfis) estado.login.perfis = s.perfis.map((p) => ({ id: p.id, nome: p.nome }));
+    const ca = estado.login.conta;
+    const mudouConta = !!(s.conta && ca && ['nome', 'status', 'pago_ate', 'dias_restantes'].some((k) => s.conta[k] !== ca[k]));
+    if (mudouConta) Object.assign(ca, s.conta);
     if (estado.fase === 'pagamento') {
       const t = estado.telaCheia;
       // Estava pagando adiantado (sistema liberado) e a licença venceu agora: vira a tela de pagamento obrigatória.
       if (s.precisaPagar === true && t && t.obrigatorio === false && !ehAdmin()) { estado.login.precisaPagar = true; mostrarPagamento({ venceu: true }); return; }
+      if (mudouConta && t && t.contaMudou) t.contaMudou();
       if (t && t.aoSync) t.aoSync(s);
       return;
     }
     if (s.precisaPagar === true && (estado.fase === 'app' || estado.fase === 'perfis' || estado.fase === 'limite')) { venceu(); return; }
     if (estado.fase === 'limite') {
       if (s.limiteEmUso === false) liberouUso();
-      else if (estado.telaCheia && estado.telaCheia.aoSync) estado.telaCheia.aoSync(s);
+      else if (estado.telaCheia && estado.telaCheia.aoSync) { if (mudouConta && estado.telaCheia.contaMudou) estado.telaCheia.contaMudou(); estado.telaCheia.aoSync(s); }
       return;
     }
     if (s.limiteEmUso === true && !ehAdmin() && (estado.fase === 'app' || estado.fase === 'perfis')) { mostrarLimiteUso(); return; }
+    // "Quem está usando?": perfil criado/renomeado/excluído ou conta renomeada em outro computador (antes a tela ficava
+    // com os círculos velhos e o clique num perfil já excluído só dava "Perfil não encontrado").
+    if (estado.fase === 'perfis') {
+      const t = estado.telaCheia;
+      if (mudouPerfis && t && t.perfisMudaram) t.perfisMudaram(estado.login.perfis);
+      if (mudouConta && t && t.contaMudou) t.contaMudou();
+      return;
+    }
     if (estado.fase !== 'app') return;
     // Perfil renomeado ou excluído em outro computador.
     if ('perfilAtual' in s) {
@@ -167,11 +183,12 @@
       }
     }
     // Pagou (ou o admin mudou o vencimento / renomearam a conta) em outro lugar: faixa e barra se atualizam.
-    const ca = estado.login.conta;
-    if (s.conta && ca && ['nome', 'status', 'pago_ate', 'dias_restantes'].some((k) => s.conta[k] !== ca[k])) {
-      Object.assign(ca, s.conta); atualizarBarra(); desenharFaixa();
+    if (mudouConta) {
+      atualizarBarra(); desenharFaixa();
       if (estado.tela && estado.tela.contaMudou) estado.tela.contaMudou(); // ex.: Configurações → Assinatura/Conta abertas
     }
+    if (mudouPerfis && estado.tela && estado.tela.perfisMudaram) estado.tela.perfisMudaram(); // Configurações → Perfis aberta
+    if (!s.sincronizando && s.online && estado.tela && estado.tela.sincronizou) estado.tela.sincronizou(); // ex.: Computadores aberta
     desenharSync();
     // Com um modal aberto (ex.: detalhe de um corte) a lista não é redesenhada agora: fica para quando ele fechar.
     if ((s.recebidos > 0 || s.recebidas > 0) && estado.tela && estado.tela.atualizar) {
@@ -208,7 +225,8 @@
       h('div', { class: 'rolagem' }, els.conteudo));
 
     atualizarBarra();
-    els.perfilBtn.addEventListener('click', (e) => { e.stopPropagation(); alternarMenu(); });
+    // Dois cliques no perfil (costume do Windows): o 2º fechava o menu que o 1º abriu.
+    els.perfilBtn.addEventListener('click', (e) => { e.stopPropagation(); if (!UI.cliqueRepetido(e)) alternarMenu(); });
     els.sync.addEventListener('click', sincronizarAgora);
     desenharFaixa();
     if (estado.sync) desenharSync();

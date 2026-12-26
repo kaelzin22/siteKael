@@ -231,6 +231,12 @@ const todos = (w) => w.evaluate(() => window.cc.cortes.pesquisar({ cliente: '', 
     }
 
     // Válidos: o que fica salvo é o que a tela mostrava.
+    // Data colada: um dia recente com dia do mês < 10 (testa "5/12/2026" sem o zero). Relativa a hoje: uma data fixa
+    // deixa de ser aceita com o tempo (a entrada vai de 12 meses atrás até hoje).
+    const hojeV = await w.evaluate(() => window.UI.hoje());
+    let DCOLA = L.diaAntes(hojeV, 10);
+    for (let k = 10; k < 45 && Number(DCOLA.slice(8)) >= 10; k++) DCOLA = L.diaAntes(hojeV, k);
+    const [aC, mC, dC] = DCOLA.split('-');
     const validos = [
       { cliente: '  Ana  Lima ', referencia: ' R-1 ', pecas: '12', valor: 'R$ 5', exp: { cliente: 'Ana Lima', referencia: 'R-1', total_pecas: 12, valor_peca_centavos: 500 } },
       { valor: '1.234,56', exp: { valor_peca_centavos: 123456 } },
@@ -244,8 +250,8 @@ const todos = (w) => w.evaluate(() => window.cc.cortes.pesquisar({ cliente: '', 
       { pecas: '1.000', modo: 'colar', exp: { total_pecas: 1000 } },
       { pecas: '1.000.000', modo: 'colar', exp: { total_pecas: 1000000 } },
       { pecas: '10.000.000', modo: 'colar', exp: { total_pecas: 10000000 } },
-      { data: '2026-12-05', modo: 'colar', exp: { data_entrada: '2026-12-05' } },
-      { data: '5/12/2026', modo: 'colar', exp: { data_entrada: '2026-12-05' } },
+      { data: DCOLA, modo: 'colar', exp: { data_entrada: DCOLA } },
+      { data: `${Number(dC)}/${mC}/${aC}`, modo: 'colar', exp: { data_entrada: DCOLA } },
       { cliente: '🧵 Ateliê 👗 da Zé', referencia: 'REF-😀', exp: { cliente: '🧵 Ateliê 👗 da Zé', referencia: 'REF-😀' } },
       { cliente: 'שלום עליכם בע"מ', referencia: 'עב-12', exp: { cliente: 'שלום עליכם בע"מ', referencia: 'עב-12' } },
       { cliente: DEZ_MIL, referencia: DEZ_MIL, obs: DEZ_MIL, modo: 'colar', exp: {} },

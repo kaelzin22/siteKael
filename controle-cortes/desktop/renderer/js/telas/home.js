@@ -134,7 +134,7 @@
           h('span', { class: 'mov-num', text: fmtNum(c.total_pecas) }),
           h('span', { class: 'mov-num mov-valor', text: fmtReal(totalCorte(c)) }),
           h('span', { class: 'mov-seta' }, icone('direita', 16)));
-        linha.addEventListener('click', () => UI.corte.abrir(c, () => carregarMovs()));
+        linha.addEventListener('click', (e) => { if (!UI.cliqueRepetido(e)) UI.corte.abrir(c, () => carregarMovs()); });
         lista.appendChild(linha);
       });
       devolverFoco();
