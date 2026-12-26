@@ -57,6 +57,11 @@
     const obrigatorio = !podeVoltar || !!login.precisaPagar;
     let vivo = true, confirmado = false, timer = null, pagoAteInicial = conta.pago_ate || null, historicoInicial = null, carregado = false;
     let bloqueada = false; // a tela abriu com a conta bloqueada pelo administrador
+    // Pagamento mais novo do histórico quando a tela abriu (null = não se sabe: a 1ª consulta falhou). O histórico vem
+    // com no máximo 24 itens: contar os itens não serve (QA 23 — cliente com 2 anos de pagamentos que pagava com a conta
+    // bloqueada via "Conta desbloqueada!").
+    let ultimoPagInicial = null;
+    const chaveUltimoPag = (hist) => (Array.isArray(hist) ? (hist[0] ? `${hist[0].pago_em}|${hist[0].referencia}` : '') : null);
     // Travado porque o teste grátis acabou (e não pagou depois): a ÚNICA diferença é a mensagem.
     const testeAcabou = obrigatorio && !!conta.teste_acabou;
 
@@ -132,7 +137,8 @@
       // confirmado!". Um pagamento que caiu também desbloqueia: aí o histórico cresceu e é "Pagamento confirmado!".
       let desbloqueou = false;
       if (bloqueada && !teste) {
-        try { const e2 = await cc().pagamento.estado(); desbloqueou = !(historicoInicial != null && Array.isArray(e2.historico) && e2.historico.length > historicoInicial); }
+        // Sem a base (1ª consulta falhou) ou sem resposta agora: não dá para dizer que não houve pagamento.
+        try { const e2 = await cc().pagamento.estado(); desbloqueou = ultimoPagInicial != null && chaveUltimoPag(e2.historico) === ultimoPagInicial; }
         catch { desbloqueou = false; }
         if (!vivo) return;
       }
@@ -171,6 +177,7 @@
       if (consultou) {
         if (est.pago_ate) pagoAteInicial = est.pago_ate;
         historicoInicial = Array.isArray(est.historico) ? est.historico.length : null;
+        ultimoPagInicial = chaveUltimoPag(est.historico);
         carregado = true;
       }
       // Conta bloqueada pelo administrador: não dizer "venceu" (pode ter dias pagos sobrando).

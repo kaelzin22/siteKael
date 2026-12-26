@@ -302,7 +302,13 @@ function renovar(ctx, corpo) {
     if (!s || s.revogado) {
       // Computador bloqueado pelo principal: as sessões dele foram apagadas junto — diz o motivo (o app fecha a conta).
       // (Só quando a sessão sumiu: sessão revogada que ainda existe é senha trocada/sair — "entre de novo".)
-      if (!s && db.prepare('SELECT 1 FROM aparelhos_bloqueados WHERE device_id = ? LIMIT 1').get(deviceId)) falha(401, MSG_BLOQUEADO, 'APARELHO_BLOQUEADO');
+      // `usuario` (QA 23, app novo): só conta o bloqueio NESTA conta — bloqueado em outra conta da mesma empresa/PC
+      // não é "bloqueado pelo computador principal da conta" desta. App antigo (sem `usuario`): qualquer conta.
+      const usuario = typeof corpo.usuario === 'string' && corpo.usuario.length <= 40 ? corpo.usuario.trim() : '';
+      const bloqueado = () => (usuario
+        ? db.prepare('SELECT 1 FROM aparelhos_bloqueados b JOIN contas c ON c.id = b.conta_id WHERE b.device_id = ? AND c.usuario = ? LIMIT 1').get(deviceId, usuario)
+        : db.prepare('SELECT 1 FROM aparelhos_bloqueados WHERE device_id = ? LIMIT 1').get(deviceId));
+      if (!s && bloqueado()) falha(401, MSG_BLOQUEADO, 'APARELHO_BLOQUEADO');
       falha(401, 'Sessão encerrada. Entre novamente.', 'SESSAO_INVALIDA');
     }
     const agoraMs = ctx.agora().getTime();

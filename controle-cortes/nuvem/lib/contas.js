@@ -49,8 +49,9 @@ async function mudarSenha(ctx, euAuth, corpo) {
     ctx.db.prepare('UPDATE sessoes SET revogado = 1 WHERE conta_id = ? AND familia <> ?').run(euAuth.conta.id, euAuth.familia);
     // Os computadores derrubados param de usar a conta agora: liberam a vaga dos 3 em uso na hora.
     ctx.db.prepare('UPDATE aparelhos SET em_uso_ate = NULL WHERE conta_id = ? AND id <> ?').run(euAuth.conta.id, euAuth.aparelho.id);
-    // Links e pedidos de computador novo feitos com a senha antiga não valem mais (QA 20).
-    cancelarEnviados(ctx, euAuth.conta.id);
+    // Links e pedidos de computador novo feitos com a senha antiga não valem mais (QA 20) — nem um código de
+    // "Esqueci minha senha" ainda no e-mail (QA 23: valeria por 15 min e desfaria a troca que acabou de ser feita).
+    cancelarEnviados(ctx, euAuth.conta.id, { finalidades: ['senha'] });
   });
   // Aviso no e-mail da empresa (sem esperar; nunca com a senha).
   if (euAuth.conta.email) {

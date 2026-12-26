@@ -212,7 +212,8 @@ ou (b) continua usando um computador antigo depois que o dono troca a senha.
 
 **Trocar o e-mail ou a senha** (QA 20): links ainda não usados (Permitir/Bloquear, trocar o principal) e pedidos de
 computador novo param de valer na hora; trocar o e-mail também invalida os códigos de senha e de PIN já mandados — o que
-chegou na caixa ANTIGA não serve depois da troca.
+chegou na caixa ANTIGA não serve depois da troca. Trocar a senha (logado) também apaga o código de "Esqueci minha
+senha" já mandado (QA 23: ele desfaria a troca).
 
 **Códigos e links:** gerados com `crypto.randomInt`/`randomBytes`, guardados só como HMAC-SHA256 (códigos, com o
 segredo da nuvem) ou SHA-256 (links), comparados em tempo constante, uso único, com prazo e limite de tentativas
@@ -226,7 +227,7 @@ de ambiente (`EMAIL_SENHA_APP`) e nunca aparece em log; em produção o log de f
 `EMAIL_SENHA_APP`, com `EMAIL_MODO` diferente de `smtp`, ou sem `URL_PUBLICA` em `https://` (os links dos e-mails).
 Fora de produção o modo `arquivo` grava os e-mails em `DATA_DIR/emails-saida.jsonl` (0600) e a rota
 `GET /v1/dev/emails` os lista — essa rota **não existe** em produção nem no modo `smtp`, e mesmo fora deles só responde a
-quem está no próprio computador (conexão direta de 127.0.0.1/::1, sem proxy na frente).
+quem está no próprio computador (conexão direta de 127.0.0.1/::1, sem proxy na frente; com `CONFIAR_PROXY=1`, nunca).
 
 **Páginas dos links** (`/link/:token`): HTML com tudo escapado, `Content-Security-Policy: default-src 'none'`,
 `form-action 'self'`, `frame-ancestors 'none'`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` (o token não
@@ -279,7 +280,9 @@ Nunca no código, no Git, no app instalado ou em documentos.
       também `CABECALHO_IP=true-client-ip` (cabeçalho que o proxy da Render preenche só com o IP do cliente). Sem isso
       todos os clientes dividem os limites por IP (ex.: 10 cadastros por hora no sistema inteiro; 20 senhas erradas de
       qualquer cliente travam o login de todos por 15 min). **Conferir no 1º dia**: se o log mostrar "o cabeçalho
-      true-client-ip ... não veio no pedido", o nome do cabeçalho é outro — perguntar ao suporte da Render. (Se o proxy
+      true-client-ip ... não veio no pedido", o nome do cabeçalho é outro — perguntar ao suporte da Render. Vale o
+      **último** item do cabeçalho (QA 23: se o cliente mandar o mesmo cabeçalho e o proxy acrescentar o dele, o
+      primeiro é o forjado). Na Render a nuvem **não sobe** sem `CONFIAR_PROXY=1` e `CABECALHO_IP` (QA 23). (Se o proxy
       não preenchesse o cabeçalho, quem chama a API direto poderia forjá-lo: só os limites POR IP ficariam fracos; os
       limites por usuário, por código e por conta continuam.)
 - [ ] **`DATA_DIR`** apontando para o disco persistente (ex.: `/var/data` na Render): em produção a nuvem **não sobe**
@@ -290,8 +293,10 @@ Nunca no código, no Git, no app instalado ou em documentos.
       sites não leem as respostas). Não acrescentar `*`. Não há cookies (só `Authorization: Bearer`), então não há CSRF.
 - [ ] Rodar com `NODE_ENV=production`: a nuvem **se recusa a subir** sem `ADMIN_USUARIO`/`ADMIN_SENHA` (ou com um
       super admin ainda na senha padrão). Desde a QA 15 o mesmo vale com `ASAAS_API_KEY` definida, mesmo que o
-      `NODE_ENV` tenha sido esquecido (cobrança de verdade = produção). A rota de simular pagamento só existe sem
-      `ASAAS_API_KEY` **e** sem `NODE_ENV=production`.
+      `NODE_ENV` tenha sido esquecido (cobrança de verdade = produção), e **na Render** (`RENDER` definida, QA 23: sem
+      isso, esquecido o `NODE_ENV` antes da chave do Asaas, a nuvem subia com a senha padrão do admin e a rota de simular
+      pagamento ligada). A rota de simular pagamento só existe fora de produção (sem `ASAAS_API_KEY`, sem
+      `NODE_ENV=production` e fora da Render).
 - [ ] Sem `SEGREDO_TOKENS`/`LICENCA_CHAVE_PRIVADA` a nuvem gera os dois em `DATA_DIR` (0600). Funciona, mas perder a
       pasta troca a chave da licença (todos os apps instalados deixam de aceitar licenças novas): prefira as variáveis,
       ou inclua `segredo-tokens.key` e `licenca-privada.pem` no backup seguro (separado do banco).

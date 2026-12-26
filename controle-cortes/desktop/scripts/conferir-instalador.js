@@ -14,7 +14,7 @@ const DESKTOP = path.join(__dirname, '..');
 const EMPACOTADOS = ['main.js', 'preload.js', 'package.json', 'lib', 'renderer'];
 // Texto que nunca pode ir para dentro do app (chave privada, chave do Asaas, senha de app...).
 // (Montados por partes para a conferência de segredos antes de cada commit — `git grep` — não achar este arquivo.)
-const PROIBIDOS = [new RegExp('PRIVATE' + ' KEY'), new RegExp('aact' + '_(?:prod|hmlg)_'), /EMAIL_SENHA_APP\s*[=:]\s*['"]?[a-z]{4}/i, /SEGREDO_TOKENS\s*[=:]\s*['"]?[0-9a-f]{16}/i];
+const PROIBIDOS = [new RegExp('PRIVATE' + ' KEY'), new RegExp('aact' + '_(?:prod|hmlg)_'), new RegExp('\\$aact' + '_[A-Za-z0-9]{24,}'), /EMAIL_SENHA_APP\s*[=:]\s*['"]?[a-z]{4}/i, /SEGREDO_TOKENS\s*[=:]\s*['"]?[0-9a-f]{16}/i];
 
 function arquivos(pasta) {
   const st = fs.statSync(pasta);
@@ -45,8 +45,11 @@ function conferir(base = DESKTOP) {
     for (const arq of arquivos(alvo)) {
       if (/\.(png|ico|woff2?|ttf)$/i.test(arq)) continue;
       const texto = fs.readFileSync(arq, 'utf8');
-      // Comentários (avisos do próprio projeto) não contam: só o que parece valor.
-      const achou = PROIBIDOS.find((re) => re.test(texto.replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '')));
+      // Comentários de código (avisos do próprio projeto) não contam: só o que parece valor. Só "//" no começo da linha
+      // ou depois de espaço (QA 23: antes tudo depois de "https://" era ignorado — `fetch('https://...', {token: '<chave>'})`
+      // passava), e só em .js (em HTML/CSS/JSON "//" não é comentário).
+      const semComentarios = /\.js$/i.test(arq) ? texto.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/.*$/gm, '$1') : texto;
+      const achou = PROIBIDOS.find((re) => re.test(semComentarios));
       if (achou) problemas.push(`Possível segredo em ${path.relative(base, arq)} (${achou}). Nada secreto pode ir no instalador.`);
     }
   }

@@ -313,7 +313,16 @@
           titulo: 'Renomear perfil', subtitulo: 'Nome atual: ' + p.nome, valor: p.nome, textoOk: 'Salvar', icone: 'lapis',
           prova: p.tem_pin, // perfil com PIN: PIN atual ou senha da conta (QA 20)
           acao: async (nome, _pin, prova) => {
-            await cc().perfis.renomear(p.id, nome, prova);
+            try { await cc().perfis.renomear(p.id, nome, prova); }
+            catch (err) {
+              // Ganhou PIN em outro computador (a lista ainda não sabia): esta janela não tem onde pôr o PIN — a lista
+              // se corrige e a pessoa abre "Renomear" de novo (QA 23; antes a mesma mensagem voltava a cada "Salvar").
+              if (err && err.codigo === 'PIN_NECESSARIO' && !p.tem_pin) {
+                carregar();
+                throw Object.assign(new Error(`O perfil "${p.nome}" ganhou PIN em outro computador. Feche e clique em "Renomear" de novo para confirmar com o PIN ou a senha da conta.`), { codigo: 'PIN_NECESSARIO' });
+              }
+              throw err;
+            }
             if (eu) { ctx.login.perfilAtual.nome = nome; UI.app.atualizarLogin(); }
             toast('Perfil renomeado.');
           },

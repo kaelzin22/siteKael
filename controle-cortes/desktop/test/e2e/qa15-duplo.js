@@ -44,6 +44,10 @@ const DEV = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
     // ---------- 1) Home → "Mostrar mais" ----------
     await w.click('.aba[data-aba=home]');
     await w.waitForSelector('.mais-btn:not([hidden])');
+    // QA23: espera a sincronização dos 10 produtos terminar — com a máquina ocupada ela chegava entre medir o botão e
+    // clicar, a Home se redesenhava (rolagem no topo) e o 1º clique caía numa linha (falso BUG).
+    for (let i = 0; i < 60; i++) { const s = await w.evaluate(() => window.cc.sync.estado()); if (!s.sincronizando && !s.pendentes) break; await L.esperar(250); }
+    await L.esperar(800);
     const pb = await w.$eval('.mais-btn:not([hidden])', (b) => { b.scrollIntoView({ block: 'center' }); const r = b.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
     for (const intervalo of [120]) {
       await duplo(pb.x, pb.y, intervalo);

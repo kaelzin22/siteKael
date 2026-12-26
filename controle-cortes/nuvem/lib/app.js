@@ -85,6 +85,8 @@ function lerConfig(sobrescrever = {}) {
     cabecalhoIp: (env.CABECALHO_IP || '').trim().toLowerCase(),
     // Pasta dos dados definida de propósito (produção exige: ver criarNuvem).
     dataDirDefinido: !!(env.DATA_DIR || '').trim(),
+    // Rodando na Render (ela define RENDER=true em todo serviço): é a hospedagem de produção (QA 23 — ver criarNuvem).
+    naRender: !!(env.RENDER || '').trim(),
     ...sobrescrever,
   };
 }
@@ -94,9 +96,12 @@ function criarNuvem(sobrescrever = {}) {
   const config = lerConfig(resto);
   // Produção = NODE_ENV=production OU cobrança de verdade ligada (ASAAS_API_KEY). Só o NODE_ENV não basta: esquecido
   // no servidor de verdade, ele subia com o super admin de senha pública (painel de todos os clientes, "mais um mês").
-  const producao = process.env.NODE_ENV === 'production' || !!config.asaasApiKey;
+  // Na Render também (QA 23): esquecido o NODE_ENV antes de pôr a chave do Asaas, a nuvem subia na internet com o
+  // super admin de senha pública, a rota de "simular pagamento" ligada (qualquer um se liberava de graça) e os
+  // e-mails num arquivo do servidor.
+  const producao = process.env.NODE_ENV === 'production' || !!config.asaasApiKey || !!config.naRender;
   if (producao && config.adminPadrao) {
-    throw new Error('Em produção (NODE_ENV=production ou ASAAS_API_KEY definida) defina ADMIN_USUARIO e ADMIN_SENHA (a senha padrão do super admin é pública).');
+    throw new Error('Em produção (NODE_ENV=production, ASAAS_API_KEY definida ou na Render) defina ADMIN_USUARIO e ADMIN_SENHA (a senha padrão do super admin é pública).');
   }
   // Conferido antes de abrir o banco (nada é criado numa pasta errada).
   const falhaConfig = (msg) => { throw new Error(msg); };
@@ -109,6 +114,11 @@ function criarNuvem(sobrescrever = {}) {
   const sandbox = /sandbox/i.test(config.asaasBaseUrl);
   if (/^\$aact_prod_/.test(config.asaasApiKey) && sandbox) falhaConfig('ASAAS_API_KEY é de produção: defina ASAAS_BASE_URL=https://api.asaas.com/v3 (sem ela o sistema usa o Sandbox e nenhuma cobrança funciona).');
   if (/^\$aact_hmlg_/.test(config.asaasApiKey) && !sandbox) falhaConfig('ASAAS_API_KEY é do Sandbox, mas ASAAS_BASE_URL não é o do Sandbox: use a chave de produção ou tire ASAAS_BASE_URL.');
+  // Na Render o Node só vê o proxy dela (QA 23): sem CONFIAR_PROXY=1 e CABECALHO_IP todos os clientes dividiriam os
+  // limites por IP (10 cadastros por hora no sistema inteiro; 20 senhas erradas de qualquer um travavam o login de todos).
+  if (producao && config.naRender && (!config.confiarProxy || !config.cabecalhoIp)) {
+    falhaConfig('Na Render defina CONFIAR_PROXY=1 e CABECALHO_IP=true-client-ip: sem eles todos os clientes dividem o mesmo limite de tentativas (o IP do proxy da Render).');
+  }
   if (!config.emailModo) config.emailModo = producao ? 'smtp' : 'arquivo';
   const ctx = {
     config,
@@ -120,7 +130,7 @@ function criarNuvem(sobrescrever = {}) {
     asaas: criarAsaas({ apiKey: config.asaasApiKey, baseUrl: config.asaasBaseUrl, fetch }),
   };
   // Modo teste: sem ASAAS_API_KEY e fora de produção. Só nele existe POST /v1/pagamento/simular.
-  ctx.modoTeste = ctx.asaas.modoTeste && process.env.NODE_ENV !== 'production';
+  ctx.modoTeste = ctx.asaas.modoTeste && !producao;
   ctx.email = criarEmail({ config, producao, injetado: emailInjetado || null });
   // Caixa de saída de desenvolvimento (GET /v1/dev/emails): só no modo arquivo e nunca em produção.
   const devEmails = ctx.email.modo === 'arquivo' && !producao;
@@ -202,7 +212,10 @@ function criarNuvem(sobrescrever = {}) {
   const ip = (req) => {
     if (config.confiarProxy && config.cabecalhoIp) {
       const v = req.headers[config.cabecalhoIp];
-      const unico = (Array.isArray(v) ? v[0] : String(v || '')).split(',')[0].trim();
+      // O ÚLTIMO item (QA 23): o cliente pode mandar o mesmo cabeçalho; se o proxy acrescentar o dele em vez de trocar
+      // (ou o Node juntar os dois com ", "), o primeiro é o forjado — trocando a cada pedido, furava todo limite por IP.
+      const itens = (Array.isArray(v) ? v.join(',') : String(v || '')).split(',').map((s) => s.trim()).filter(Boolean);
+      const unico = itens.length ? itens[itens.length - 1] : '';
       if (unico) return unico.slice(0, 64);
       if (!avisouSemCabecalho) { avisouSemCabecalho = true; console.warn(`AVISO: o cabeçalho ${config.cabecalhoIp} (CABECALHO_IP) não veio no pedido; usando o X-Forwarded-For.`); }
     }
@@ -214,7 +227,9 @@ function criarNuvem(sobrescrever = {}) {
     return req.socket.remoteAddress || '';
   };
   /** Conexão direta deste mesmo computador (loopback), sem cabeçalho de proxy. */
-  const pedidoLocal = (req) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress || '')
+  // Com CONFIAR_PROXY=1 nada é "local" (QA 23): um proxy na mesma máquina que não acrescenta X-Forwarded-For (Nginx só
+  // com proxy_pass) faria qualquer pedido da internet chegar como 127.0.0.1.
+  const pedidoLocal = (req) => !config.confiarProxy && ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress || '')
     && req.headers['x-forwarded-for'] === undefined && req.headers.forwarded === undefined && req.headers['x-real-ip'] === undefined;
   const chaveUsuario = (c) => 'u:' + (typeof c.usuario === 'string' ? c.usuario.trim().toLowerCase().slice(0, 40) : '');
 

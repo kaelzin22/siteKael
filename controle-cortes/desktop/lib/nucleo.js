@@ -47,7 +47,9 @@ function criarSessao({ api, conta, deviceId, aoAtualizar, aoEncerrar = () => {},
       const refresh = conta.lerRefresh();
       if (!refresh) throw new ErroApp('Sua sessão expirou. Saia da conta e entre de novo com a senha.', 'SESSAO_EXPIRADA');
       try {
-        const r = await api.chamar('POST', '/v1/renovar', { corpo: { refresh_token: refresh, device_id: deviceId } });
+        // `usuario`: a nuvem só diz "bloqueado" se o bloqueio for NESTA conta (QA 23).
+        const usuario = conta.dados && conta.dados.conta && typeof conta.dados.conta.usuario === 'string' ? conta.dados.conta.usuario : undefined;
+        const r = await api.chamar('POST', '/v1/renovar', { corpo: { refresh_token: refresh, device_id: deviceId, usuario } });
         access = r.access_token;
         aoAtualizar(r);
         return r;
@@ -619,7 +621,9 @@ function criarNucleo({
       return new ErroApp(e.message, e.codigo, e.status, { email_mascarado: d.email_mascarado, expira_em: d.expira_em, email_enviado: d.email_enviado === true });
     }
     if (e.codigo === 'APARELHO_BLOQUEADO') {
-      const conta = abrirLocal(usuario);
+      // Arquivo da conta ocupado ou de versão mais nova (VERSAO_NOVA): o aviso continua sendo o do bloqueio (QA 23).
+      let conta = null;
+      try { conta = abrirLocal(usuario); } catch { /* só não apaga a sessão guardada agora */ }
       if (conta && !(ativo && ativo.conta === conta)) esquecerSessao(conta);
     }
     return e;
@@ -700,7 +704,7 @@ function criarNucleo({
     if (!refresh) throw new ErroApp('Digite a senha da conta.', 'PRECISA_SENHA');
     let r;
     try {
-      r = await api.chamar('POST', '/v1/renovar', { corpo: { refresh_token: refresh, device_id: deviceId } });
+      r = await api.chamar('POST', '/v1/renovar', { corpo: { refresh_token: refresh, device_id: deviceId, usuario } });
     } catch (e) {
       if (e.codigo === 'SEM_INTERNET') throw new ErroApp(MSG_SEM_INTERNET, 'SEM_INTERNET');
       if (e.status === 401 && CODIGOS_SESSAO_ENCERRADA.has(e.codigo)) {
@@ -969,7 +973,8 @@ function criarNucleo({
       } catch (e) {
         // Sem internet: lista em cache. Disco cheio/travado (e.code de sistema): a lista nova já está em memória,
         // só não foi gravada — mostrar a lista não pode falhar por isso.
-        if (e.codigo !== 'SEM_INTERNET' && !(e.code && !e.codigo)) throw e;
+        // Certificado recusado (NUVEM_INSEGURA, QA 23): a nuvem não foi alcançada — como sem internet, usa o cache.
+        if (e.codigo !== 'SEM_INTERNET' && e.codigo !== 'NUVEM_INSEGURA' && !(e.code && !e.codigo)) throw e;
       }
       return a.conta.dados.perfis.map((p) => ({ id: p.id, nome: p.nome, tem_pin: !!p.tem_pin, criado_em: p.criado_em || null }));
     },

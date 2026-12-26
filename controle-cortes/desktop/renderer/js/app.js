@@ -19,6 +19,9 @@
     { id: 'clientes', icone: 'pessoas', nome: 'Clientes', admin: true },
   ];
   const ehAdmin = () => !!(estado.login && estado.login.conta && estado.login.conta.super_admin);
+  // Sincronização recusada pelo certificado (NUVEM_INSEGURA — QA 23): a internet pode estar funcionando; dizer só
+  // "Sem internet" confundia (relógio do computador errado, wi-fi de hotel/empresa).
+  const MSG_SYNC_INSEGURA = 'Sem conexão segura com a nuvem (certificado de segurança recusado). Confira se a data e a hora deste computador estão certas ou tente outra rede. As alterações ficam guardadas neste computador.';
 
   // Troca de tela cheia: desmonta a anterior (timers, ouvintes).
   function trocarFase(fase, controle) {
@@ -228,7 +231,7 @@
     }
     // Nuvem respondeu com erro (500): há conexão, mas nada sincronizou — não anuncia "restabelecida".
     if (antes && typeof antes.online === 'boolean' && typeof s.online === 'boolean' && antes.online !== s.online && !(s.online && s.erro)) {
-      toast(s.online ? 'Conexão restabelecida. Sincronizando...' : 'Sem internet. Você pode continuar usando; as alterações sobem depois.', s.online ? 'ok' : 'info');
+      toast(s.online ? 'Conexão restabelecida. Sincronizando...' : s.erro === 'NUVEM_INSEGURA' ? MSG_SYNC_INSEGURA : 'Sem internet. Você pode continuar usando; as alterações sobem depois.', s.online ? 'ok' : 'info');
     }
   }
 
@@ -397,7 +400,7 @@
     else if (s.erro) { ic = 'alerta'; cls = 'enviando'; txt = 'Não sincronizado'; }
     else { ic = 'nuvemOk'; cls = 'ok'; txt = 'Sincronizado'; }
     b.className = 'sync sync-' + cls + (b.classList.contains('girando') ? ' girando' : ''); // "girando" = clique em andamento (barra o 2º clique)
-    b.title = (s.online ? 'Online' : 'Sem internet') + (s.online && s.erro ? ' · a última tentativa não deu certo (o programa tenta de novo sozinho)' : '') + (s.ultimaSync ? ` · última sincronização ${fmtDataHora(s.ultimaSync)} (${tempoAtras(s.ultimaSync)})` : '') + ' · clique para sincronizar agora';
+    b.title = (s.online ? 'Online' : s.erro === 'NUVEM_INSEGURA' ? 'Sem conexão segura com a nuvem (certificado recusado)' : 'Sem internet') + (s.online && s.erro ? ' · a última tentativa não deu certo (o programa tenta de novo sozinho)' : '') + (s.ultimaSync ? ` · última sincronização ${fmtDataHora(s.ultimaSync)} (${tempoAtras(s.ultimaSync)})` : '') + ' · clique para sincronizar agora';
     limpar(b).append(h('span', { class: 'sync-ponto' }), icone(ic, 17, ic === 'atualizar' ? 'sync-ic gira' : 'sync-ic'), h('span', { text: txt }));
   }
 
@@ -417,6 +420,7 @@
       if (s && s.erro) {
         if (tratarErro({ codigo: s.erro }, true)) return; // sem vaga, sessão encerrada etc.: a tela muda
         if (s.erro === 'SEM_INTERNET' && estavaOnline) return;
+        if (s.erro === 'NUVEM_INSEGURA') { if (!estavaOnline) toast(MSG_SYNC_INSEGURA, 'info'); return; } // ficou agora: o aviso da mudança já aparece
         toast(s.erro === 'SEM_INTERNET'
           ? 'Sem internet. As alterações ficam guardadas neste computador e sobem quando a conexão voltar.'
           : 'Não foi possível sincronizar agora. As alterações ficam guardadas neste computador e o programa tenta de novo sozinho.', 'info');

@@ -144,7 +144,7 @@ Conta aberta:
   `pago_ate` +1 mês a partir de max(hoje, pago_ate). Enquanto `precisaPagar`, o app consulta
   `GET /v1/pagamento` a cada **5 s**; quando a conta fica ativa, renova a licença e emite `sync` com
   `precisaPagar: false` → a tela libera sozinha, na hora.
-- **Modo teste** (sem `ASAAS_API_KEY` e `NODE_ENV` ≠ production): `POST /v1/pagamento/simular` marca a
+- **Modo teste** (sem `ASAAS_API_KEY`, `NODE_ENV` ≠ production e fora da Render): `POST /v1/pagamento/simular` marca a
   cobrança atual como paga **pelo mesmo caminho do webhook**. Em produção essa rota responde 404.
 
 ### Teste grátis (dado pelo admin)
@@ -393,7 +393,7 @@ Erros: `{ "erro": "mensagem em português", "codigo": "CODIGO" }`.
 |---|---|
 | `POST /v1/registrar` | `{nome, usuario, senha, device_id, device_nome}` → cria conta (`pendente`) + perfil dono + aparelho. Resposta = **Sessão** |
 | `POST /v1/entrar` | `{usuario, senha, device_id, device_nome}` → **Sessão**. Falha `LIMITE_APARELHOS` se já há 3 aparelhos e este não é um deles |
-| `POST /v1/renovar` | `{refresh_token, device_id}` → **Sessão** |
+| `POST /v1/renovar` | `{refresh_token, device_id, usuario?}` → **Sessão** (`usuario`, QA 23: `APARELHO_BLOQUEADO` só se o bloqueio for nesta conta) |
 | `POST /v1/sair` | revoga o refresh token atual |
 | `GET /v1/eu` | `{perfil, conta, licenca}` |
 | `PUT /v1/perfil` | `{nome?}` |
@@ -547,7 +547,7 @@ quem os ignora) e decisões que não estavam escritas. Onde o resto do documento
   `NAO_PRECISA_PAGAR`, `NAO_AUTORIZADO` (webhook), `ERRO_INTERNO`.
 - Variáveis: `PORT` (3000), `DATA_DIR` (`nuvem/dados`), `ADMIN_USUARIO`/`ADMIN_SENHA` (padrão de dev
   `mickael2254`, com aviso), `MENSALIDADE_CENTAVOS` (**8990**), `ASAAS_API_KEY`, `ASAAS_BASE_URL`,
-  `ASAAS_WEBHOOK_TOKEN`, `SEGREDO_TOKENS`, `LICENCA_CHAVE_PRIVADA`, `CONFIAR_PROXY=1`, `HOST` (padrão 127.0.0.1 com `CONFIAR_PROXY=1`; 0.0.0.0 na Render, `RENDER` definida), `CABECALHO_IP` (QA 21: cabeçalho do proxy com só o IP do cliente, ex.: `true-client-ip` na Render; só com `CONFIAR_PROXY=1`), `NODE_ENV=production` (exige `DATA_DIR`; com `ASAAS_API_KEY` exige `ASAAS_WEBHOOK_TOKEN`).
+  `ASAAS_WEBHOOK_TOKEN`, `SEGREDO_TOKENS`, `LICENCA_CHAVE_PRIVADA`, `CONFIAR_PROXY=1`, `HOST` (padrão 127.0.0.1 com `CONFIAR_PROXY=1`; 0.0.0.0 na Render, `RENDER` definida), `CABECALHO_IP` (QA 21: cabeçalho do proxy com só o IP do cliente, ex.: `true-client-ip` na Render; só com `CONFIAR_PROXY=1`), `NODE_ENV=production` (exige `DATA_DIR`; com `ASAAS_API_KEY` exige `ASAAS_WEBHOOK_TOKEN`). Na Render (`RENDER` definida) é produção mesmo sem `NODE_ENV` e exige também `CONFIAR_PROXY=1` e `CABECALHO_IP` (QA 23).
 - Rodar: `cd nuvem && npm start`. Testes: `cd nuvem && npm test`.
 
 ### App (Electron)

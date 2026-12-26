@@ -18,7 +18,9 @@ const MSG_CERTIFICADO = 'Não foi possível fazer uma conexão segura com a nuve
   + 'recusado). Confira se a data e a hora deste computador estão certas. Se estiver na rede de uma empresa, hotel ou '
   + 'wi-fi público, tente outra rede. Nada foi enviado.';
 // Códigos do Node/OpenSSL para certificado inválido ou conexão TLS recusada (vêm em erro.cause, às vezes mais fundo).
-const REGEX_CERTIFICADO = /CERT|SELF_SIGNED|ISSUER|LEAF_SIGNATURE|ALTNAME|HOSTNAME_MISMATCH|^ERR_TLS_|^ERR_SSL_/;
+// (QA 23: também os da lista de revogação — CRL — e INVALID_CA / PATH_LENGTH_EXCEEDED / INVALID_PURPOSE, que antes
+// apareciam como "Sem internet".)
+const REGEX_CERTIFICADO = /CERT|SELF_SIGNED|ISSUER|LEAF_SIGNATURE|ALTNAME|HOSTNAME_MISMATCH|CRL|INVALID_CA|PATH_LENGTH_EXCEEDED|INVALID_PURPOSE|^ERR_TLS_|^ERR_SSL_/;
 function erroDeCertificado(e) {
   for (let x = e, i = 0; x && i < 5; x = x.cause, i++) {
     if (typeof x.code === 'string' && REGEX_CERTIFICADO.test(x.code)) return true;

@@ -970,7 +970,9 @@
     if (!sessao || (usuario && sessao.usuario !== usuario)) { avisoDemo(usuario ? 'Contagem cancelada: a conta foi fechada.' : 'Abra uma conta primeiro.'); return; }
     const c = contas[sessao.usuario];
     if (c.super_admin) { avisoDemo('A conta do admin nunca vence. Abra a conta de um cliente.'); return; }
-    jaVenceu = true; c.pago_ate = diaBr(-1); c.status = 'atrasada';
+    // Também encerra um teste grátis em andamento (QA 23: depois de "Teste grátis: faltam 5 horas" a opção dizia
+    // "Assinatura vencida." e o programa continuava liberado pelo teste).
+    jaVenceu = true; c.pago_ate = diaBr(-1); c.status = 'atrasada'; c.teste_ate = null;
     emitirSync();
     avisoDemo('Assinatura vencida.');
   }
