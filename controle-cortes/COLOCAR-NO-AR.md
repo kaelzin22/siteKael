@@ -19,5 +19,8 @@ Lista combinada com o dono do produto. Quando começarmos a parte do servidor, s
    - Do Asaas só precisa: conta aprovada, **chave de API** (Integrações → Chave de API; vai só no painel da
      hospedagem) e o **webhook** apontando para `https://<nuvem>/v1/webhooks/asaas` com o token secreto.
    - Testar antes no **Sandbox** do Asaas (conta separada, sem dinheiro de verdade).
+   - Variáveis no painel da hospedagem: `ASAAS_API_KEY` (a chave), `ASAAS_WEBHOOK_TOKEN` (segredo aleatório, o mesmo
+     digitado no webhook do Asaas) e **`ASAAS_BASE_URL=https://api.asaas.com/v3` na conta real** — sem ela o sistema
+     usa o endereço do Sandbox (`https://api-sandbox.asaas.com/v3`) e a chave real não funciona.
 4. **Instalador do programa** com o endereço da nuvem de produção embutido; assinatura de código e "fuses" do Electron
    (ver `SEGURANCA.md`).
