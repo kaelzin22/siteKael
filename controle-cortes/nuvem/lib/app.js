@@ -29,7 +29,7 @@ function lerConfig(sobrescrever = {}) {
     // contêiner: defina HOST (ex.: 0.0.0.0) e feche a porta no firewall. Sem proxy: todas as interfaces (padrão do Node).
     host: env.HOST || (env.CONFIAR_PROXY === '1' ? '127.0.0.1' : undefined),
     dataDir: env.DATA_DIR || path.join(__dirname, '..', 'dados'),
-    mensalidadeCentavos: Number.parseInt(env.MENSALIDADE_CENTAVOS, 10) > 0 ? Number.parseInt(env.MENSALIDADE_CENTAVOS, 10) : 9990,
+    mensalidadeCentavos: Number.parseInt(env.MENSALIDADE_CENTAVOS, 10) > 0 ? Number.parseInt(env.MENSALIDADE_CENTAVOS, 10) : 8990,
     asaasApiKey: env.ASAAS_API_KEY || '',
     asaasBaseUrl: env.ASAAS_BASE_URL || BASE_PADRAO,
     asaasWebhookToken: env.ASAAS_WEBHOOK_TOKEN || '',

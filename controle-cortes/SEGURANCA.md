@@ -24,7 +24,7 @@
 Honestidade: nenhum programa instalado no computador de outra pessoa é 100% à prova de modificação.
 O que garantimos é que **modificar o app não dá acesso à nuvem nem a dados novos**, e que a cópia
 local para de abrir em poucos dias se a mensalidade não for paga. Para um cliente comum, burlar isso
-dá mais trabalho do que pagar R$ 99,90.
+dá mais trabalho do que pagar R$ 89,90.
 
 ---
 

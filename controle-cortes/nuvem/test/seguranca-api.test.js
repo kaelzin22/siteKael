@@ -96,7 +96,7 @@ test('isolamento entre contas e bypass de pagamento', async (t) => {
     assert.equal(r.status, 401);
     r = await n.chamar('POST', '/v1/webhooks/asaas', {
       headers: { 'asaas-access-token': 'token-webhook-teste' },
-      corpo: { id: 'evt_certo', event: 'PAYMENT_RECEIVED', payment: { id: pid, value: 99.9 } },
+      corpo: { id: 'evt_certo', event: 'PAYMENT_RECEIVED', payment: { id: pid, value: 89.9 } },
     });
     assert.equal((await n.chamar('GET', '/v1/eu', { token: s.access_token })).dados.conta.status, 'ativa');
   });

@@ -9,7 +9,7 @@ deve atualizar este arquivo.
 ## v3 — Modelo atual (contas com senha, perfis sem senha)
 
 ### Plano
-- Mensalidade **R$ 99,90** (`MENSALIDADE_CENTAVOS=9990`). Inclui: lançamentos e retiradas ilimitados,
+- Mensalidade **R$ 89,90** (`MENSALIDADE_CENTAVOS=8990`). Inclui: lançamentos e retiradas ilimitados,
   até **3 usuários (perfis)**, até **3 computadores**, nuvem, backup automático, funciona sem internet.
 
 ### Conceitos
@@ -164,7 +164,7 @@ Dados locais: `userData/contas/<usuario>/dados.json`; backup em `Documentos/BN E
    da conta** + círculo **"+"** (entrar em outra conta ou criar nova). Engrenagem → gerenciar contas deste
    computador (remover, pede senha).
 2. Clicar no círculo → **sempre pede a senha** (sem "manter conectado").
-3. Se `precisaPagar` → **Pagamento**: plano R$ 99,90 com a lista do que inclui, situação/vencimento/dias
+3. Se `precisaPagar` → **Pagamento**: plano R$ 89,90 com a lista do que inclui, situação/vencimento/dias
    restantes, Pix ou boleto; detecta o pagamento sozinho (sem botão obrigatório); em modo teste, botão
    "Simular pagamento (teste)".
 4. **Escolher perfil**: círculos dos perfis (até 3) + "+" para criar (se < 3); sem senha. Link "Sair da conta".
@@ -414,7 +414,7 @@ quem os ignora) e decisões que não estavam escritas. Onde o resto do documento
   `NAO_ENCONTRADO` (404), `METODO_INVALIDO` (405), `MUITAS_TENTATIVAS` (429), `ERRO_PAGAMENTO` (502),
   `NAO_PRECISA_PAGAR`, `NAO_AUTORIZADO` (webhook), `ERRO_INTERNO`.
 - Variáveis: `PORT` (3000), `DATA_DIR` (`nuvem/dados`), `ADMIN_USUARIO`/`ADMIN_SENHA` (padrão de dev
-  `mickael2254`, com aviso), `MENSALIDADE_CENTAVOS` (**9990**), `ASAAS_API_KEY`, `ASAAS_BASE_URL`,
+  `mickael2254`, com aviso), `MENSALIDADE_CENTAVOS` (**8990**), `ASAAS_API_KEY`, `ASAAS_BASE_URL`,
   `ASAAS_WEBHOOK_TOKEN`, `SEGREDO_TOKENS`, `LICENCA_CHAVE_PRIVADA`, `CONFIAR_PROXY=1`, `HOST` (padrão 127.0.0.1 com `CONFIAR_PROXY=1`), `NODE_ENV=production`.
 - Rodar: `cd nuvem && npm start`. Testes: `cd nuvem && npm test`.
 

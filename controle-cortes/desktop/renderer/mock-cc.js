@@ -24,7 +24,7 @@
   const cenario = params.get('cenario') || (mHash && mHash[1]) || 'padrao';
   const online = params.get('offline') !== '1' && !/offline/.test(hash);
 
-  const MENSALIDADE = 9990;
+  const MENSALIDADE = 8990;
   const LIMITE_PERFIS = 3;
   const VENCER_EM_MS = 20000;
   const AUTO_APROVAR_MS = 15000;
@@ -474,8 +474,8 @@
         if (!String(nome || '').trim()) throw falha('Informe o nome do pagador.', 'DADOS_INVALIDOS');
         const base = { cobranca_id: 'pay_' + uuid().slice(0, 8), forma, valor_centavos: MENSALIDADE, vencimento: forma === 'PIX' ? diasFrente(1) : diasFrente(3), modo_teste: true, usuario: c.usuario };
         cobranca = forma === 'PIX'
-          ? { ...base, pix_copia_cola: '00020126580014br.gov.bcb.pix0136a1b2c3d4-0000-4000-8000-teste00000000520400005303986540599.905802BR5915CONTROLE CORTES6009SAO PAULO62070503***6304ABCD', pix_qrcode_base64: QR_TESTE }
-          : { ...base, boleto_url: 'https://sandbox.asaas.com/b/pdf/teste', linha_digitavel: '23793.38128 60082.677139 66000.063307 9 98760000009990' };
+          ? { ...base, pix_copia_cola: '00020126580014br.gov.bcb.pix0136a1b2c3d4-0000-4000-8000-teste00000000520400005303986540589.905802BR5915CONTROLE CORTES6009SAO PAULO62070503***6304ABCD', pix_qrcode_base64: QR_TESTE }
+          : { ...base, boleto_url: 'https://sandbox.asaas.com/b/pdf/teste', linha_digitavel: '23793.38128 60082.677139 66000.063307 9 98760000008990' };
         clearTimeout(timerAprovar);
         const u = c.usuario;
         timerAprovar = setTimeout(() => { if (cobranca && cobranca.usuario === u) { console.info('[mock-cc] pagamento aprovado sozinho'); aprovarPagamento(u); } }, AUTO_APROVAR_MS);

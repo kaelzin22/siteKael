@@ -40,11 +40,11 @@ const ok = (t) => { passos.push('OK  ' + t); console.log('OK  ' + t); };
     await L.esperarFase(w, 'pagamento');
     await w.waitForSelector('.pag-preco');
     const preco = await w.textContent('.pag-preco');
-    assert.ok(/99,90/.test(preco), 'preço R$ 99,90: ' + preco);
+    assert.ok(/89,90/.test(preco), 'preço R$ 89,90: ' + preco);
     const benef = await w.$$eval('.pag-beneficios li', (l) => l.map((x) => x.textContent.trim()));
     assert.strictEqual(benef.length, 6);
     await L.foto(w, 'j02-pagamento');
-    ok('conta criada → pagamento R$ 99,90 com 6 benefícios');
+    ok('conta criada → pagamento R$ 89,90 com 6 benefícios');
 
     // validações do pagamento
     await w.click('button:has-text("Gerar cobrança")');

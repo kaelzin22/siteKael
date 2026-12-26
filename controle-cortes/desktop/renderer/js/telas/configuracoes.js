@@ -351,7 +351,7 @@
         h('div', { class: 'assin-grade' },
           h('div', { class: 'info' }, h('span', { class: 'rotulo-peq', text: 'Situação' }), selo(nomeSit, tipoSit)),
           h('div', { class: 'info' }, h('span', { class: 'rotulo-peq', text: 'Pago até' }), h('strong', { text: e.pago_ate ? fmtData(e.pago_ate) : '—' })),
-          h('div', { class: 'info' }, h('span', { class: 'rotulo-peq', text: 'Mensalidade' }), h('strong', { text: fmtReal(e.valor_centavos || 9990) })))),
+          h('div', { class: 'info' }, h('span', { class: 'rotulo-peq', text: 'Mensalidade' }), h('strong', { text: fmtReal(e.valor_centavos || 8990) })))),
       h('ul', { class: 'assin-inclui' }, P.BENEFICIOS.map((t) => h('li', null, icone('check', 14), h('span', { text: t })))),
       h('div', { class: 'acoes-esq' },
         botao({ texto: 'Pagar agora', icone: 'cartao', classe: 'btn-pri', aoClicar: () => UI.app.mostrarPagamento({ podeVoltar: true }) }),

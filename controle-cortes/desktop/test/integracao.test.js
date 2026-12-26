@@ -71,7 +71,7 @@ test('dois computadores, mesma conta, perfis diferentes, sincronizando pela nuve
     await rejeita(A.nucleo.cortes.criar({ cliente: 'X', referencia: 'Y', total_pecas: 1, data_entrada: '2026-12-01' }), 'ASSINATURA_INATIVA');
     await rejeita(A.nucleo.perfis.criar('Moacir'), 'ASSINATURA_INATIVA');
     const pg = await A.nucleo.pagamento.estado();
-    assert.equal(pg.valor_centavos, 9990);
+    assert.equal(pg.valor_centavos, 8990);
     assert.equal(pg.modo_teste, true);
     const cob = await A.nucleo.pagamento.gerar({ forma: 'PIX', cpf_cnpj: '52998224725', nome: 'Maria' });
     assert.equal(cob.modo_teste, true);

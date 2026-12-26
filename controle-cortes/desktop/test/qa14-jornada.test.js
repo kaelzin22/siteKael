@@ -101,7 +101,7 @@ test('jornada completa do cliente: cadastro → pagamento → perfis → cortes 
     await recusa(P1.nucleo.perfis.criar('Moacir'), 'ASSINATURA_INATIVA', /pagamento/i);
     await recusa(P1.nucleo.cortes.criar(CORTE('R-0', hoje())), 'ASSINATURA_INATIVA', /pagamento/i);
     const pag = await P1.nucleo.pagamento.estado();
-    assert.equal(pag.valor_centavos, 9990, 'R$ 99,90');
+    assert.equal(pag.valor_centavos, 8990, 'R$ 89,90');
     assert.equal(pag.licenca_ativa, false);
     assert.equal(pag.modo_teste, true);
     assert.equal(pag.status, 'pendente');
@@ -119,7 +119,7 @@ test('jornada completa do cliente: cadastro → pagamento → perfis → cortes 
     assert.equal(P1.ultimo().precisaPagar, false, 'a tela é avisada');
     const pag = await P1.nucleo.pagamento.estado();
     assert.equal(pag.historico.length, 1);
-    assert.equal(pag.historico[0].valor_centavos, 9990);
+    assert.equal(pag.historico[0].valor_centavos, 8990);
   });
 
   await t.test('3. perfis: 3 cabem, o 4º é recusado; nome repetido (sem acento) também', async () => {

@@ -52,12 +52,12 @@ test('QA: pagou (webhook) → o app libera sozinho; admin bloqueia → trava na 
   assert.equal(est.precisaPagar, true);
   await assert.rejects(n.perfis.criar('Moacir'), (e) => e.codigo === 'ASSINATURA_INATIVA');
   const cob = await n.pagamento.gerar({ forma: 'PIX', cpf_cnpj: '529.982.247-25', nome: 'Moacir' });
-  assert.equal(cob.valor_centavos, 9990);
+  assert.equal(cob.valor_centavos, 8990);
   // pagamento com valor errado não libera
-  await json('POST', '/v1/webhooks/asaas', { id: 'e0', event: 'PAYMENT_RECEIVED', payment: { id: cob.cobranca_id, value: '99.90' } }, null, { 'asaas-access-token': 'tok-qa' });
+  await json('POST', '/v1/webhooks/asaas', { id: 'e0', event: 'PAYMENT_RECEIVED', payment: { id: cob.cobranca_id, value: '89.90' } }, null, { 'asaas-access-token': 'tok-qa' });
   await esperar(200);
   assert.equal((await n.estadoLogin()).precisaPagar, true);
-  await json('POST', '/v1/webhooks/asaas', { id: 'e1', event: 'PAYMENT_RECEIVED', payment: { id: cob.cobranca_id, value: 99.9 } }, null, { 'asaas-access-token': 'tok-qa' });
+  await json('POST', '/v1/webhooks/asaas', { id: 'e1', event: 'PAYMENT_RECEIVED', payment: { id: cob.cobranca_id, value: 89.9 } }, null, { 'asaas-access-token': 'tok-qa' });
   for (let i = 0; i < 40 && eventos[eventos.length - 1] !== false; i++) await esperar(25);
   assert.equal(eventos[eventos.length - 1], false, 'liberou sozinho, sem a pessoa fazer nada');
   const p = await n.perfis.criar('Moacir');

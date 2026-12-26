@@ -1,4 +1,4 @@
-// Tela de pagamento da mensalidade (v3): plano R$ 99,90, Pix ou boleto, e detecção AUTOMÁTICA do pagamento
+// Tela de pagamento da mensalidade (v3): plano R$ 89,90, Pix ou boleto, e detecção AUTOMÁTICA do pagamento
 // (evento sync com precisaPagar:false + checagem a cada 5 s). Ao confirmar, libera na hora.
 'use strict';
 (function () {
@@ -6,7 +6,7 @@
   const { h, icone, limpar, botao, ocupado, campo, caixaErro, mostrarErro, toast, fmtReal, fmtData, selo, carregando, copiarTexto, avatar } = UI;
   const cc = () => window.cc;
   const INTERVALO_MS = 5000;
-  const VALOR_PADRAO = 9990;
+  const VALOR_PADRAO = 8990;
   const MSG_TESTE_ACABOU = 'Seu teste grátis acabou. Agora assine para continuar usando.';
 
   const BENEFICIOS = [

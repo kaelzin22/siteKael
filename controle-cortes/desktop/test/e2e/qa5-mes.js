@@ -63,7 +63,7 @@ const CLIENTES = ['José', 'Jose', 'JOSÉ LTDA', 'Confecções Ária', 'Maria da
     const titPag = await w.textContent('.pag-h1');
     if (/Ative sua assinatura/.test(titPag)) R.ok('pagamento: título conta nova'); else R.bug('pagamento título: ' + titPag);
     const precoTxt = limpo(await w.textContent('.pag-preco'));
-    if (/R\$ 99,90/.test(precoTxt)) R.ok('pagamento: R$ 99,90 / mês'); else R.bug('preço: ' + precoTxt);
+    if (/R\$ 89,90/.test(precoTxt)) R.ok('pagamento: R$ 89,90 / mês'); else R.bug('preço: ' + precoTxt);
     // CPF errado, depois certo; gera Pix
     await w.focus('[name=cpf_cnpj]');
     await k.type('1234567890');
@@ -76,7 +76,7 @@ const CLIENTES = ['José', 'Jose', 'JOSÉ LTDA', 'Confecções Ária', 'Maria da
     await k.press('Enter');
     await w.waitForSelector('.cob-topo', { timeout: 10000 });
     const cobSub = limpo(await w.textContent('.cob-topo .sub'));
-    if (/^R\$ 99,90 · vence em \d{2}\/\d{2}\/\d{4}$/.test(cobSub)) R.ok('cobrança Pix: ' + cobSub); else R.bug('cobrança: ' + cobSub);
+    if (/^R\$ 89,90 · vence em \d{2}\/\d{2}\/\d{4}$/.test(cobSub)) R.ok('cobrança Pix: ' + cobSub); else R.bug('cobrança: ' + cobSub);
     await w.click('button:has-text("Simular pagamento (teste)")');
     await w.waitForSelector('.pag-ok', { timeout: 15000 });
     const okTxt = limpo(await w.textContent('.pag-ok'));

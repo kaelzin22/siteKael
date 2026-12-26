@@ -29,7 +29,7 @@ test('pagamento em modo teste e webhook do Asaas', async (t) => {
     const s = await n.registrar();
     let r = await n.chamar('GET', '/v1/pagamento', { token: s.access_token });
     assert.equal(r.dados.status, 'pendente');
-    assert.equal(r.dados.valor_centavos, 9990, 'mensalidade padrão R$ 99,90');
+    assert.equal(r.dados.valor_centavos, 8990, 'mensalidade padrão R$ 89,90');
     assert.equal(r.dados.cobranca_atual, null);
     assert.equal(r.dados.licenca_ativa, false);
     assert.equal(r.dados.dias_restantes, null);
@@ -75,7 +75,7 @@ test('pagamento em modo teste e webhook do Asaas', async (t) => {
     // sync liberado
     assert.equal((await n.chamar('GET', '/v1/sync?desde=0', { token: s.access_token })).status, 200);
     // outro pagamento (por externalReference) soma mais um mês a partir do pago_ate
-    await webhook({ id: 'evt_c', event: 'PAYMENT_RECEIVED', payment: { id: 'pay_outro', value: 99.9, externalReference: s.conta.id } });
+    await webhook({ id: 'evt_c', event: 'PAYMENT_RECEIVED', payment: { id: 'pay_outro', value: 89.9, externalReference: s.conta.id } });
     eu = await n.chamar('GET', '/v1/eu', { token: s.access_token });
     assert.equal(eu.dados.conta.pago_ate, somarMeses(esperado, 1));
     // eventos desconhecidos são aceitos e ignorados
@@ -87,7 +87,7 @@ test('pagamento em modo teste e webhook do Asaas', async (t) => {
     assert.deepEqual(Object.keys(est.dados.historico[0]).sort(), ['forma', 'pago_em', 'referencia', 'valor_centavos']);
     assert.deepEqual(est.dados.historico.map((h) => h.referencia).sort(), [pid, 'pay_outro'].sort());
     assert.equal(est.dados.historico.find((h) => h.referencia === pid).forma, 'PIX');
-    assert.equal(est.dados.historico.find((h) => h.referencia === pid).valor_centavos, 9990);
+    assert.equal(est.dados.historico.find((h) => h.referencia === pid).valor_centavos, 8990);
     assert.equal(est.dados.licenca_ativa, true);
     assert.ok(est.dados.dias_restantes >= 56);
     assert.equal(est.dados.cobranca_atual, null, 'cobrança paga deixa de ser a atual');
@@ -175,7 +175,7 @@ test('pagamento com Asaas (fetch falso) monta as chamadas certas', async (t) => 
   assert.equal(chamadas[0].corpo.cpfCnpj, '52998224725');
   assert.equal(chamadas[0].chave, 'chave-teste');
   assert.equal(chamadas[1].corpo.billingType, 'PIX');
-  assert.equal(chamadas[1].corpo.value, 99.9);
+  assert.equal(chamadas[1].corpo.value, 89.9);
   assert.equal(chamadas[1].corpo.externalReference, s.conta.id);
   // cliente reaproveitado na 2ª cobrança com o mesmo documento
   r = await n.chamar('POST', '/v1/pagamento', { token: s.access_token, corpo: { forma: 'BOLETO', cpf_cnpj: CPF, nome: 'Fulano' } });
