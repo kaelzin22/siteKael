@@ -24,3 +24,6 @@ Lista combinada com o dono do produto. Quando começarmos a parte do servidor, s
      usa o endereço do Sandbox (`https://api-sandbox.asaas.com/v3`) e a chave real não funciona.
 4. **Instalador do programa** com o endereço da nuvem de produção embutido; assinatura de código e "fuses" do Electron
    (ver `SEGURANCA.md`).
+5. **Atualizações do programa** (para corrigir bugs depois do lançamento): hoje o programa não se atualiza sozinho.
+   Definir antes de lançar: atualização automática (ex.: o programa baixa a versão nova de um endereço nosso) ou
+   instalador novo enviado aos clientes. A nuvem se atualiza sozinha pela Render a cada envio ao GitHub.
