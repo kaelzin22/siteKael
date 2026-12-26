@@ -1,0 +1,18 @@
+# Lembrete: o que falta para colocar o BN ESTOQUE no ar
+
+Lista combinada com o dono do produto. Quando começarmos a parte do servidor, seguir esta lista.
+
+1. **Hospedagem da nuvem: Render** (alternativa: Railway).
+   - Porteiro (nuvem Node) + banco no mesmo lugar, HTTPS pronto, backup diário, atualização automática pelo GitHub.
+   - Custo aproximado: US$ 15 a 20 por mês (≈ R$ 90 a R$ 110). Conferir o preço no site antes de contratar.
+   - Disco persistente apontado em `DATA_DIR` (sem ele os dados somem a cada atualização).
+   - Seguir a lista de produção do `SEGURANCA.md` (`NODE_ENV=production`, `ADMIN_*`, `SEGREDO_TOKENS`, chave da licença,
+     `HOST`/`CONFIAR_PROXY`).
+2. **E-mail automático: Gmail do sistema** (criado pelo dono) com **senha de app**.
+   - **Gerar uma senha de app NOVA no dia** e apagar a antiga, que foi escrita numa conversa.
+   - A senha vai **só no painel da hospedagem** (variável de ambiente), nunca no código nem no GitHub.
+   - Testar o primeiro envio de verdade (o ambiente de desenvolvimento não alcança o servidor de e-mail do Google).
+   - Futuro opcional: domínio próprio (ex.: `bnestoque.com.br`, ~R$ 40/ano) para enviar de `nao-responda@...`.
+3. **Pagamento: Asaas** — o dono cria a conta e passa a chave; ligar Pix e boleto reais (`ASAAS_API_KEY`).
+4. **Instalador do programa** com o endereço da nuvem de produção embutido; assinatura de código e "fuses" do Electron
+   (ver `SEGURANCA.md`).
