@@ -197,6 +197,9 @@ function confirmarTrocaEmail(ctx, eu, corpo) {
   const dados = cod.usarCodigo(ctx, { contaId: eu.conta.id, finalidade: 'email_novo', codigo }, (d) => {
     if (d.senha_ref !== contaPorId(ctx, eu.conta.id).senha_hash) falha(400, 'A senha da conta mudou. Peça a troca de e-mail de novo.', 'CODIGO_INCORRETO');
     ctx.db.prepare('UPDATE contas SET email = ?, email_verificado_em = ? WHERE id = ?').run(d.email, ctx.agora().toISOString(), eu.conta.id);
+    // O que já foi mandado para o e-mail ANTIGO para de valer (QA 20): quem trocou o e-mail porque a caixa antiga
+    // vazou não pode ver um "Permitir" ou um código de senha/PIN ainda chegando lá ser usado depois da troca.
+    cod.cancelarEnviados(ctx, eu.conta.id, { finalidades: ['senha', 'pin'] });
     return d;
   });
   if (antigo && antigo.toLowerCase() !== dados.email.toLowerCase()) {
@@ -258,8 +261,9 @@ async function redefinirSenha(ctx, corpo) {
     ctx.db.prepare('UPDATE contas SET senha_hash = ? WHERE id = ?').run(hash, conta.id);
     ctx.db.prepare('UPDATE sessoes SET revogado = 1 WHERE conta_id = ?').run(conta.id);
     ctx.db.prepare('UPDATE aparelhos SET em_uso_ate = NULL, familia_pendente = NULL WHERE conta_id = ?').run(conta.id);
-    // Pedidos de computador novo feitos com a senha antiga não valem mais.
-    ctx.db.prepare("UPDATE pedidos_aparelho SET situacao = 'concluido' WHERE conta_id = ? AND situacao IN ('pendente','aprovado')").run(conta.id);
+    // Pedidos de computador novo feitos com a senha antiga não valem mais — nem os links já mandados (QA 20: inclusive
+    // "trocar o computador principal", pedido por uma sessão que acabou de cair).
+    cod.cancelarEnviados(ctx, conta.id);
   });
   enviarAoFundo(ctx, conta.email, modelos.avisoSenhaTrocada({ usuario: conta.usuario, quando: ctx.agora() }));
   return { ok: true };

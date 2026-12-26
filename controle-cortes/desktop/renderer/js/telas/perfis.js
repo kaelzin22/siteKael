@@ -29,12 +29,52 @@
     };
   }
 
-  // Modal que pede o nome do perfil (e, ao criar, um PIN opcional). acao(nome, pin) → Promise. Retorna Promise<boolean>.
-  function pedirNomePerfil({ titulo = 'Novo perfil', valor = '', textoOk = 'Criar perfil', icone: ic = 'usuarioMais', subtitulo, comPin = false, acao }) {
+  /**
+   * Prova para mexer num perfil COM PIN (renomear, excluir — QA 20): o PIN atual OU a senha da conta.
+   * → {el, ler() → {dados} | {erro, foco}, textoErro(err) → texto (erro da prova) | null}
+   */
+  function camposProva(texto = 'Este perfil tem PIN. Confirme com o PIN atual ou com a senha da conta.') {
+    let prova = 'pin';
+    const cAtual = UI.campoCodigo({ rotulo: 'PIN atual', nome: 'pin_atual', pin: true });
+    const cSenha = campoSenha({ rotulo: 'Senha da conta', nome: 'senha', placeholder: 'Senha da conta' });
+    cSenha.hidden = true;
+    const inPin = cAtual.querySelector('input'), inSenha = cSenha.querySelector('input');
+    const bPin = botao({ texto: 'Sei o PIN atual', classe: 'btn-sec btn-peq ativo', attrs: { 'aria-pressed': 'true' } });
+    const bSenha = botao({ texto: 'Usar a senha da conta', classe: 'btn-sec btn-peq', attrs: { 'aria-pressed': 'false' } });
+    const escolher = (q) => {
+      prova = q;
+      bPin.classList.toggle('ativo', q === 'pin'); bPin.setAttribute('aria-pressed', String(q === 'pin'));
+      bSenha.classList.toggle('ativo', q === 'senha'); bSenha.setAttribute('aria-pressed', String(q === 'senha'));
+      cAtual.hidden = q !== 'pin'; cSenha.hidden = q !== 'senha';
+      (q === 'pin' ? inPin : inSenha).focus();
+    };
+    bPin.addEventListener('click', () => escolher('pin'));
+    bSenha.addEventListener('click', () => escolher('senha'));
+    return {
+      el: h('div', { class: 'prova-pin' }, h('p', { class: 'dica', text: texto }),
+        h('div', { class: 'prova-escolha', attrs: { role: 'group', 'aria-label': 'Como confirmar' } }, bPin, bSenha), cAtual, cSenha),
+      ler() {
+        if (prova === 'pin') return RE_PIN.test(inPin.value) ? { dados: { pin_atual: inPin.value } } : { erro: 'Digite os 6 números do PIN atual.', foco: inPin };
+        return inSenha.value ? { dados: { senha: inSenha.value } } : { erro: 'Digite a senha da conta.', foco: inSenha };
+      },
+      textoErro(err) {
+        const c = err && err.codigo;
+        if (c === 'PIN_INCORRETO') { inPin.limpar(); inPin.focus(); return UI.textoErroPin(err).replace('PIN incorreto', 'O PIN atual está incorreto'); }
+        if (c === 'SENHA_INCORRETA') { inSenha.select(); return 'A senha da conta está incorreta.'; }
+        if (c === 'PERFIL_TRAVADO' || c === 'PIN_INVALIDO') return UI.textoErroPin(err);
+        return null;
+      },
+    };
+  }
+
+  // Modal que pede o nome do perfil (e, ao criar, um PIN opcional). acao(nome, pin, prova) → Promise. Retorna Promise<boolean>.
+  // `prova`: perfil com PIN (renomear) — pede também o PIN atual ou a senha da conta (QA 20).
+  function pedirNomePerfil({ titulo = 'Novo perfil', valor = '', textoOk = 'Criar perfil', icone: ic = 'usuarioMais', subtitulo, comPin = false, prova: comProva = false, acao }) {
     return new Promise((resolve) => {
       // tarefa: ação em andamento. Fechou (Esc) antes de ela terminar: responde só quando terminar (a lista atualiza).
       let ok = false, tarefa = null, fechado = false;
       const erro = caixaErro();
+      const pv = comProva ? camposProva() : null;
       const pin = comPin ? camposPinNovo({ rotulo: 'PIN (6 números)', opcional: true }) : null;
       const caixaPin = pin ? h('div', { class: 'pin-novo', hidden: true }, h('span', { class: 'dica', text: 'Com PIN, só quem sabe os 6 números entra neste perfil.' }), pin.el) : null;
       const bPin = pin ? h('button', { class: 'link link-peq', type: 'button', text: '+ Criar PIN (opcional)', attrs: { 'aria-expanded': 'false' } }) : null;
@@ -46,7 +86,7 @@
       });
       const form = h('form', { class: 'form-modal', attrs: { novalidate: true } },
         campo({ rotulo: 'Nome', nome: 'nome', valor, placeholder: 'Ex.: Moacir', dica: 'Só o nome da pessoa.', attrs: { maxlength: 40, autocomplete: 'off' } }),
-        bPin, caixaPin, erro);
+        bPin, caixaPin, pv && pv.el, erro);
       form.id = 'f-perfil-' + Date.now();
       const bOk = botao({ texto: textoOk, icone: 'check', classe: 'btn-pri', tipo: 'submit', attrs: { form: form.id } });
       const bNao = botao({ texto: 'Cancelar' });
@@ -61,16 +101,55 @@
         if (nome.length > 40) return mostrarErro(erro, 'O nome pode ter no máximo 40 caracteres.');
         let valorPin = null;
         if (pin && !caixaPin.hidden) { const e2 = pin.validar(); if (e2) return mostrarErro(erro, e2); valorPin = pin.ler() || null; }
+        let dadosProva;
+        if (pv) { const l = pv.ler(); if (l.erro) { mostrarErro(erro, l.erro); return l.foco.focus(); } dadosProva = l.dados; }
         mostrarErro(erro, ''); ocupado(bOk, true);
-        tarefa = (async () => { await acao(nome, valorPin); ok = true; })();
+        tarefa = (async () => { await acao(nome, valorPin, dadosProva); ok = true; })();
         try { await tarefa; m.fechar(); }
         catch (err) {
           if (!UI.app.tratarErro(err, true)) {
+            const tProva = pv && !fechado ? pv.textoErro(err) : null;
             if (fechado) toast(err.message, 'erro');
+            else if (tProva) mostrarErro(erro, tProva);
             else { mostrarErro(erro, err.codigo === 'PIN_INVALIDO' ? UI.textoErroPin(err) : err.message); form.nome.select(); }
           }
         }
         finally { ocupado(bOk, false); }
+      });
+    });
+  }
+
+  /**
+   * Excluir um perfil COM PIN (QA 20): confirmação que pede o PIN atual ou a senha da conta. acao(prova) → Promise.
+   * → Promise<boolean> (excluiu).
+   */
+  function excluirComProva(p, { titulo, mensagem, textoOk = 'Excluir perfil', acao }) {
+    return new Promise((resolve) => {
+      let ok = false, tarefa = null, fechado = false;
+      const erro = caixaErro();
+      const pv = camposProva();
+      const form = h('form', { class: 'form-modal', attrs: { novalidate: true } }, h('p', { class: 'texto-modal', text: mensagem }), pv.el, erro);
+      form.id = 'f-excluir-perfil-' + Date.now();
+      const bOk = botao({ texto: textoOk, icone: 'lixo', classe: 'btn-perigo', tipo: 'submit', attrs: { form: form.id } });
+      const bNao = botao({ texto: 'Cancelar' });
+      const m = abrirModal({ titulo, icone: 'alerta', largura: 'p', corpo: form, rodape: [bNao, bOk], classe: 'modal-perigo',
+        aoFechar: () => { fechado = true; Promise.resolve(tarefa).catch(() => {}).then(() => resolve(ok)); } });
+      bNao.addEventListener('click', () => m.fechar());
+      form.querySelector('input').focus();
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (bOk.disabled) return;
+        const l = pv.ler();
+        if (l.erro) { mostrarErro(erro, l.erro); return l.foco.focus(); }
+        mostrarErro(erro, ''); ocupado(bOk, true);
+        tarefa = (async () => { await acao(l.dados); ok = true; })();
+        try { await tarefa; m.fechar(); }
+        catch (err) {
+          ocupado(bOk, false);
+          if (UI.app.tratarErro(err, true)) { m.fechar(); return; }
+          if (fechado) { toast(err.message, 'erro'); return; }
+          mostrarErro(erro, pv.textoErro(err) || err.message);
+        }
       });
     });
   }
@@ -222,6 +301,13 @@
           if (UI.app.tratarErro(err, true)) { m.fechar(); return; }
           if (fechado) { toast(err.message, 'erro'); return; }
           const c = err && err.codigo;
+          // "Criar PIN" com a lista velha: o PIN foi criado em outro computador há pouco. Esta janela não tem onde pôr o
+          // PIN atual ("Para trocar ou tirar o PIN, digite o PIN atual..." sem campo): fecha e a lista se atualiza.
+          if (c === 'PIN_NECESSARIO' && modo === 'criar') {
+            mudou = true;
+            toast(`O perfil "${p.nome}" já tem PIN (criado em outro computador). Para mudar, use "Trocar PIN".`, 'info');
+            m.fechar(); return;
+          }
           if (c === 'PIN_INCORRETO') { mostrarErro(erro, UI.textoErroPin({ ...err, codigo: 'PIN_INCORRETO' }).replace('PIN incorreto', 'O PIN atual está incorreto')); cAtual.querySelector('input').limpar(); cAtual.querySelector('input').focus(); }
           else if (c === 'SENHA_INCORRETA') { mostrarErro(erro, 'A senha da conta está incorreta.'); form.senha.select(); }
           else if (c === 'PERFIL_TRAVADO' || c === 'SEM_INTERNET' || c === 'PIN_INVALIDO') mostrarErro(erro, UI.textoErroPin(err));
@@ -301,9 +387,19 @@
       form = h('form', { class: 'form-pin', attrs: { novalidate: true } },
         h('div', { class: 'pin-topo' }, avatar(p.nome, 'avatar-g'), h('strong', { text: p.nome }), h('span', { text: 'Digite o PIN de 6 números deste perfil.' })),
         cPin, erro, bOk, h('div', { class: 'pin-links' }, bEsqueci));
-      let aberto = true;
-      const m = abrirModal({ titulo: 'Entrar no perfil', icone: 'cadeado', largura: 'p', corpo: form, classe: 'modal-pin', aoFechar: () => { aberto = false; } });
+      let aberto = true, timerTrava = null;
+      const m = abrirModal({ titulo: 'Entrar no perfil', icone: 'cadeado', largura: 'p', corpo: form, classe: 'modal-pin', aoFechar: () => { aberto = false; clearTimeout(timerTrava); } });
       const travar = (sim) => { inPin.disabled = sim; bOk.disabled = sim; };
+      // Travado até hh:mm com a janela aberta: passada a hora, o campo volta (antes ficava travado até fechar e abrir).
+      function destravarEm(iso) {
+        clearTimeout(timerTrava);
+        const ate = Date.parse(iso);
+        if (!Number.isFinite(ate)) return;
+        timerTrava = setTimeout(() => {
+          if (!aberto || !vivo) return;
+          travar(false); mostrarErro(erro, ''); inPin.focus();
+        }, Math.min(Math.max(0, ate - Date.now()) + 1000, 2 ** 31 - 1));
+      }
       form.addEventListener('submit', async (e) => {
         e.preventDefault();
         if (bOk.disabled) return;
@@ -320,7 +416,7 @@
           if (c === 'NAO_ENCONTRADO') { m.fechar(); toast(err.message, 'erro'); recarregar(); return; }
           if (c === 'SEM_INTERNET') { UI.erroComAcao(erro, UI.textoErroPin(err), [{ texto: 'Tentar de novo', icone: 'atualizar', fn: () => form.requestSubmit() }]); return; }
           mostrarErro(erro, UI.textoErroPin(err));
-          if (c === 'PERFIL_TRAVADO') { inPin.limpar(); travar(true); bEsqueci.focus(); return; }
+          if (c === 'PERFIL_TRAVADO') { inPin.limpar(); travar(true); bEsqueci.focus(); destravarEm(err.dados && err.dados.travado_ate); return; }
           inPin.limpar(); inPin.focus();
           return;
         }
@@ -420,5 +516,5 @@
     };
   }
 
-  UI.telas.perfis = { mostrar, pedirNomePerfil, modalPin, esqueciPin, LIMITE };
+  UI.telas.perfis = { mostrar, pedirNomePerfil, modalPin, esqueciPin, excluirComProva, LIMITE };
 })();

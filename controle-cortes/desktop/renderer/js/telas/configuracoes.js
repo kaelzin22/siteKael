@@ -311,20 +311,31 @@
           h('div', { class: 'perfil-linha-acoes' }, ...pinBotoes, bRen, bExc)));
         bRen.addEventListener('click', () => UI.telas.perfis.pedirNomePerfil({
           titulo: 'Renomear perfil', subtitulo: 'Nome atual: ' + p.nome, valor: p.nome, textoOk: 'Salvar', icone: 'lapis',
-          acao: async (nome) => {
-            await cc().perfis.renomear(p.id, nome);
+          prova: p.tem_pin, // perfil com PIN: PIN atual ou senha da conta (QA 20)
+          acao: async (nome, _pin, prova) => {
+            await cc().perfis.renomear(p.id, nome, prova);
             if (eu) { ctx.login.perfilAtual.nome = nome; UI.app.atualizarLogin(); }
             toast('Perfil renomeado.');
           },
         }).then((ok) => { if (ok) carregar(); }));
         bExc.addEventListener('click', async () => {
-          const ok = await confirmar({
-            titulo: `Excluir o perfil "${p.nome}"?`, perigo: true, textoOk: 'Excluir perfil',
-            mensagem: `O perfil sai da lista de perfis. Nenhum registro é apagado: os produtos lançados ou baixados por ${p.nome} continuam mostrando o nome.`,
-          });
+          const titulo = `Excluir o perfil "${p.nome}"?`;
+          const mensagem = `O perfil sai da lista de perfis. Nenhum registro é apagado: os produtos lançados ou baixados por ${p.nome} continuam mostrando o nome.`;
+          if (p.tem_pin) {
+            // Perfil com PIN: excluir pede o PIN atual ou a senha da conta (QA 20 — senão, excluído e criado de novo
+            // sem PIN, qualquer um gravaria os registros com o nome desta pessoa).
+            const excluiu = await UI.telas.perfis.excluirComProva(p, { titulo, mensagem, acao: (prova) => cc().perfis.excluir(p.id, prova) });
+            if (excluiu) { toast('Perfil excluído.'); carregar(); }
+            return;
+          }
+          const ok = await confirmar({ titulo, perigo: true, textoOk: 'Excluir perfil', mensagem });
           if (!ok) return;
           try { await cc().perfis.excluir(p.id); toast('Perfil excluído.'); carregar(); }
-          catch (err) { UI.app.tratarErro(err); if (err && err.codigo === 'NAO_ENCONTRADO') carregar(); } // já excluído em outro computador: a lista se corrige
+          catch (err) {
+            UI.app.tratarErro(err);
+            // Já excluído em outro computador, ou ganhou PIN em outro computador: a lista se corrige.
+            if (err && (err.codigo === 'NAO_ENCONTRADO' || err.codigo === 'PIN_NECESSARIO')) carregar();
+          }
         });
       });
       devolverFoco();

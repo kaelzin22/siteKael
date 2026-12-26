@@ -130,6 +130,19 @@ function consumirLink(ctx, linha) {
     .run(ctx.agora().toISOString(), linha.token_hash, ctx.agora().getTime()).changes === 1;
 }
 
+/**
+ * Invalida o que já foi mandado por e-mail para a conta e ainda vale (QA 20): links (Permitir/Bloquear, trocar o
+ * principal), pedidos de computador novo ainda não entregues e os códigos de `finalidades` (ex.: 'senha', 'pin').
+ * Usado quando o e-mail da conta é trocado (o que chegou na caixa ANTIGA para de valer na hora) e quando a senha muda.
+ * Roda dentro da transação de quem chama.
+ */
+function cancelarEnviados(ctx, contaId, { finalidades = [], pedidos = true } = {}) {
+  const agoraIso = ctx.agora().toISOString();
+  ctx.db.prepare('UPDATE links_email SET usado_em = ? WHERE conta_id = ? AND usado_em IS NULL').run(agoraIso, contaId);
+  if (pedidos) ctx.db.prepare("UPDATE pedidos_aparelho SET situacao = 'concluido' WHERE conta_id = ? AND situacao IN ('pendente','aprovado')").run(contaId);
+  for (const f of finalidades) ctx.db.prepare('DELETE FROM codigos WHERE conta_id = ? AND finalidade = ?').run(contaId, f);
+}
+
 /** Limpeza periódica: códigos, cadastros, links e pedidos vencidos há mais de 1 dia. */
 function limparVencidos(ctx) {
   const limite = ctx.agora().getTime() - 86400_000;
@@ -142,5 +155,5 @@ function limparVencidos(ctx) {
 module.exports = {
   CODIGO_TTL_MS, LINK_TTL_MS, MAX_TENTATIVAS, MSG_CODIGO,
   gerarCodigo, hashCodigo, mesmoHash, sha256, gerarToken, tokenValido, validarFormatoCodigo,
-  conferirLinha, comCodigo, novoCodigo, lerCodigo, usarCodigo, novoLink, lerLink, consumirLink, limparVencidos,
+  conferirLinha, comCodigo, novoCodigo, lerCodigo, usarCodigo, novoLink, lerLink, consumirLink, cancelarEnviados, limparVencidos,
 };

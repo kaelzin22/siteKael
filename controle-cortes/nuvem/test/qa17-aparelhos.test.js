@@ -164,7 +164,8 @@ test('senha trocada antes do "Permitir": o pedido feito com a senha antiga não 
   const token = n.ultimoLink(usuario);
   await n.chamarCru('POST', '/v1/conta/senha', { token: principal.access_token, corpo: { atual: SENHA, nova: 'outrasenha1' } });
   assert.equal((await n.postLink(token, 'permitir')).status, 410);
-  assert.equal((await consultar(r.dados, casa)).dados.situacao, 'pendente');
+  // QA 20: o pedido também é encerrado (o computador esperando para de esperar à toa: "entre de novo com a senha").
+  assert.equal((await consultar(r.dados, casa)).dados.situacao, 'concluido');
   assert.equal((await entrarCru(casa)).dados.codigo, 'SENHA_INCORRETA');
 });
 

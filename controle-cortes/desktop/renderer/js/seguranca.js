@@ -21,16 +21,24 @@
     const input = h('input', {
       name: nome, type: pin ? 'password' : 'text', class: ['entrada-codigo', pin && 'entrada-pin'],
       placeholder: pin ? '••••••' : '6 números',
-      attrs: { inputmode: 'numeric', maxlength: 12, autocomplete: pin ? 'off' : 'one-time-code', spellcheck: 'false', 'aria-label': rotulo },
+      // maxlength folgado: colar a linha do e-mail ("Código: 123456", 14 letras) era cortado em 12 e virava "1234".
+      attrs: { inputmode: 'numeric', maxlength: 64, autocomplete: pin ? 'off' : 'one-time-code', spellcheck: 'false', 'aria-label': rotulo },
     });
-    let antes = '';
+    let antes = '', enviouEm = 0;
     input.addEventListener('input', () => {
-      const v = input.value.replace(/\D/g, '').slice(0, 6);
+      const todos = input.value.replace(/\D/g, '');
+      const v = todos.slice(0, 6);
       if (v !== input.value) input.value = v;
-      const completou = v.length === 6 && antes.length < 6;
+      // Colou MAIS de 6 números ("1234567"): ficam os 6 primeiros, mas não envia sozinho — gastaria uma das 5
+      // tentativas (ou entraria no perfil) com um número que a pessoa não conferiu. Enter envia.
+      const completou = v.length === 6 && antes.length < 6 && todos.length === 6;
       antes = v;
-      if (completou && aoCompletar) aoCompletar(v);
+      if (completou && aoCompletar) { enviouEm = Date.now(); aoCompletar(v); }
     });
+    // Enter logo depois do 6º número (costume de quem digita): o envio já saiu sozinho. Se a resposta (erro) chegou
+    // antes do Enter, o campo já estava limpo e o Enter trocava "Código incorreto. Restam 4 tentativas." por
+    // "Digite os 6 números...". Campo vazio + Enter até 2 s depois do envio automático não faz nada.
+    if (aoCompletar) input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !input.value && Date.now() - enviouEm < 2000) e.preventDefault(); });
     // Limpo por código (erro: o campo é esvaziado para digitar de novo): o próximo 6º número envia de novo.
     input.limpar = () => { input.value = ''; antes = ''; };
     return h('label', { class: ['campo', 'campo-codigo'] }, h('span', { class: 'rotulo', text: rotulo }), input, dica ? h('span', { class: 'dica', text: dica }) : null);

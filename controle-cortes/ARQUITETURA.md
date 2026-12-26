@@ -37,7 +37,8 @@ deve atualizar este arquivo.
 `SMTP_PORTA` (465, TLS implícito), `EMAIL_USUARIO`, `EMAIL_SENHA_APP` (**só aqui, nunca no código**),
 `EMAIL_REMETENTE_NOME` (`BN ESTOQUE`), `URL_PUBLICA` (https em produção), `ADMIN_EMAIL` (e-mail já verificado do super
 admin). Produção sem SMTP configurado, com `EMAIL_MODO=arquivo` ou sem `URL_PUBLICA` https → a nuvem não sobe.
-Modo `arquivo`: `DATA_DIR/emails-saida.jsonl` + `GET /v1/dev/emails?para=&limite=` (mais novo primeiro; só fora de produção).
+Modo `arquivo`: `DATA_DIR/emails-saida.jsonl` + `GET /v1/dev/emails?para=&limite=` (mais novo primeiro; só fora de produção e só
+para conexão direta do próprio computador — 127.0.0.1/::1 sem cabeçalho de proxy; de fora responde 404).
 
 ### API da nuvem (novas rotas e mudanças)
 Erros: `{erro, codigo, ...detalhes}` (os detalhes chegam ao app em `erro.dados`).
@@ -63,6 +64,7 @@ Erros: `{erro, codigo, ...detalhes}` (os detalhes chegam ao app em `erro.dados`)
 | `POST /v1/perfis` | + `pin?` (6 números) |
 | `POST /v1/perfis/:id/pin/conferir` | `{pin}` → `{ok, tem_pin}`. `PIN_NECESSARIO`, `PIN_INVALIDO`, `PIN_INCORRETO {tentativas_restantes}`, 423 `PERFIL_TRAVADO {travado_ate}` |
 | `PUT /v1/perfis/:id/pin` | `{pin_novo \| null, pin_atual? \| senha?}` → `{ok, tem_pin}` (perfil sem PIN: colocar não pede prova) |
+| `PUT /v1/perfis/:id` · `DELETE /v1/perfis/:id` | perfil **com PIN**: + `{pin_atual? \| senha?}` (QA 20; sem prova → `PIN_NECESSARIO`; PIN errado conta na trava; `SENHA_INCORRETA`) |
 | `POST /v1/perfis/:id/pin/esqueci` | → `{email_mascarado, expira_em}` |
 | `POST /v1/perfis/:id/pin/redefinir` | `{codigo, pin_novo}` → `{ok, tem_pin: true}` (destrava) |
 | `GET /v1/aparelhos` | `[{id, nome, so, criado_em, ultimo_acesso, em_uso, este, principal, aprovado}]` (principal: todos; outros: só o próprio) |
@@ -101,7 +103,8 @@ Conta aberta:
 - `EstadoLogin` + `conta.email_mascarado`, `conta.email_verificado`, `perfis:[{id, nome, tem_pin}]`,
   `aparelho:{id, nome, principal}|null`, `manterConectado`.
 - `cc.fecharConta()` (volta à tela inicial, mantém "Manter conectado") · `cc.sairDaConta()` (desliga).
-- `cc.perfis.criar(nome, pin?)`, `cc.perfis.escolher(id, pin?)` (`PIN_NECESSARIO`, `PIN_INVALIDO`, `PIN_INCORRETO`
+- `cc.perfis.criar(nome, pin?)`, `cc.perfis.renomear(id, nome, prova?)`, `cc.perfis.excluir(id, prova?)` (perfil com PIN:
+  `prova` = `{pin_atual}` ou `{senha}`), `cc.perfis.escolher(id, pin?)` (`PIN_NECESSARIO`, `PIN_INVALIDO`, `PIN_INCORRETO`
   dados `{tentativas_restantes}`, `PERFIL_TRAVADO` dados `{travado_ate}`, `SEM_INTERNET`),
   `cc.perfis.definirPin(id, {pin_novo|null, pin_atual?, senha?})` → `{ok, tem_pin}`,
   `cc.perfis.esqueciPin(id)` → `{email_mascarado, expira_em}`, `cc.perfis.redefinirPin(id, {codigo, pin_novo})`.

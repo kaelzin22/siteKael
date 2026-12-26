@@ -82,19 +82,28 @@ async function conferir(ctx, eu, id, corpo) {
  * Perfil COM PIN: trocar ou tirar exige o PIN atual OU a senha da conta (OU o fluxo "Esqueci meu PIN").
  * `limitarSenha` vem do app.js (senhas erradas por sessão).
  */
+/**
+ * Perfil COM PIN: exige a prova — `pin_atual` (conta na trava de 5 erros) OU `senha` da conta (limite por sessão).
+ * Perfil sem PIN: não pede nada. Usado para trocar/tirar o PIN e também para RENOMEAR e EXCLUIR o perfil (QA 20:
+ * sem isso, quem estava com a conta aberta excluía "Moacir" (com PIN) e criava outro "Moacir" sem PIN — ou
+ * renomeava — e passava a gravar os registros com o nome dele, sem saber o PIN).
+ */
+async function exigirProva(ctx, eu, perfil, corpo, limitarSenha, oque = 'trocar ou tirar o PIN') {
+  if (!perfil.pin_hash) return;
+  if (typeof corpo.pin_atual === 'string' && corpo.pin_atual) {
+    const r = await conferirComTrava(ctx, perfil, validarPin(corpo.pin_atual));
+    if (!r.ok) falha(400, 'O PIN atual está incorreto.', 'PIN_INCORRETO', { tentativas_restantes: r.restantes });
+  } else if (typeof corpo.senha === 'string' && corpo.senha) {
+    await limitarSenha(() => cripto.conferirSenhaAsync(corpo.senha, eu.conta.senha_hash), () => falha(400, 'A senha da conta está incorreta.', 'SENHA_INCORRETA'));
+  } else {
+    falha(400, `Para ${oque}, digite o PIN atual ou a senha da conta.`, 'PIN_NECESSARIO');
+  }
+}
+
 async function definir(ctx, eu, id, corpo, limitarSenha) {
   const perfil = perfilDaConta(ctx, eu, id);
   const novo = validarPin(corpo.pin_novo === undefined ? '' : corpo.pin_novo, { permitirVazio: true });
-  if (perfil.pin_hash) {
-    if (typeof corpo.pin_atual === 'string' && corpo.pin_atual) {
-      const r = await conferirComTrava(ctx, perfil, validarPin(corpo.pin_atual));
-      if (!r.ok) falha(400, 'O PIN atual está incorreto.', 'PIN_INCORRETO', { tentativas_restantes: r.restantes });
-    } else if (typeof corpo.senha === 'string' && corpo.senha) {
-      await limitarSenha(() => cripto.conferirSenhaAsync(corpo.senha, eu.conta.senha_hash), () => falha(400, 'A senha da conta está incorreta.', 'SENHA_INCORRETA'));
-    } else {
-      falha(400, 'Para trocar ou tirar o PIN, digite o PIN atual ou a senha da conta.', 'PIN_NECESSARIO');
-    }
-  }
+  await exigirProva(ctx, eu, perfil, corpo, limitarSenha);
   const hash = novo ? await hashPin(novo) : null;
   ctx.db.prepare('UPDATE perfis SET pin_hash = ?, pin_erros = 0, pin_travado_ate = NULL WHERE id = ? AND conta_id = ?').run(hash, perfil.id, eu.conta.id);
   return { ok: true, tem_pin: !!hash };
@@ -123,4 +132,4 @@ async function redefinir(ctx, eu, id, corpo) {
   return { ok: true, tem_pin: true };
 }
 
-module.exports = { MAX_ERROS_PIN, TRAVA_PIN_MS, validarPin, hashPin, conferir, definir, esqueci, redefinir };
+module.exports = { MAX_ERROS_PIN, TRAVA_PIN_MS, validarPin, hashPin, exigirProva, conferir, definir, esqueci, redefinir };

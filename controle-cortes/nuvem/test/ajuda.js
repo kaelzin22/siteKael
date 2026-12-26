@@ -70,6 +70,19 @@ async function subirNuvem(opcoes = {}) {
     if (!m) throw new Error('nenhum link para ' + usuario);
     return /\/link\/([A-Za-z0-9_-]{43})/.exec(m.texto)[1];
   }
+  /** Token do e-mail de aprovação mais novo que aponta para o pedido `pedidoId` (pelo hash guardado na nuvem). */
+  function linkDoPedido(usuario, pedidoId) {
+    const assunto = ('Um computador novo quer entrar na conta ' + usuario).toLowerCase();
+    const sha = (t) => crypto.createHash('sha256').update(t, 'utf8').digest('hex');
+    for (const m of [...caixa].reverse()) {
+      if (m.assunto.toLowerCase() !== assunto) continue;
+      const tok = /\/link\/([A-Za-z0-9_-]{43})/.exec(m.texto);
+      if (!tok) continue;
+      const l = nuvem.ctx.db.prepare('SELECT ref_id FROM links_email WHERE token_hash = ?').get(sha(tok[1]));
+      if (l && l.ref_id === pedidoId) return tok[1];
+    }
+    return null;
+  }
   /** Clica no botão da página do link (POST, como o navegador). */
   async function postLink(token, acao) {
     const r = await fetch(`${base}/link/${token}`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'acao=' + encodeURIComponent(acao) });
@@ -81,7 +94,9 @@ async function subirNuvem(opcoes = {}) {
   }
   /** Aprova pelo e-mail ("Permitir") o pedido devolvido por /v1/entrar e termina o login (consulta o pedido). */
   async function aprovarPedido(usuario, aguardando, deviceId) {
-    const clique = await postLink(ultimoLink(usuario), 'permitir');
+    // O link DESTE pedido (logins simultâneos em computadores novos: o último e-mail pode ser o do outro computador).
+    const doPedido = linkDoPedido(usuario, aguardando.pedido_id);
+    const clique = await postLink(doPedido || ultimoLink(usuario), 'permitir');
     if (clique.status !== 200) return { status: clique.status, dados: { codigo: 'APROVACAO_FALHOU', html: clique.html } };
     return chamarCru('POST', '/v1/aparelhos/pedido', { corpo: { pedido_id: aguardando.pedido_id, pedido_segredo: aguardando.pedido_segredo, device_id: deviceId } })
       .then((r) => (r.status === 200 && r.dados.situacao === 'aprovado' ? { status: 200, dados: r.dados.sessao } : r));

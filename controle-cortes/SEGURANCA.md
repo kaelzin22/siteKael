@@ -201,8 +201,12 @@ ou (b) continua usando um computador antigo depois que o dono troca a senha.
 | **Bloqueio** (`aparelhos_bloqueados`) | Bloqueado não entra nem com a senha certa; as sessões dele são apagadas na hora (o app fecha no próximo contato com `APARELHO_BLOQUEADO`); não conta nos 5; não gera mais e-mails. | Um computador bloqueado que nunca mais se conecta continua com a cópia local dos dados que já tinha (só até a licença vencer; nada novo chega). |
 | **Sem abrir sem internet** | Não existe mais hash de senha no computador: trocar a senha / bloquear / remover o computador tira o acesso **no primeiro contato**, e abrir de novo exige a nuvem. | Uma conta que JÁ ESTAVA aberta e fica sem internet de propósito continua funcionando até a licença vencer (veja abaixo). |
 | **"Manter conectado"** | Opcional e por computador. Mesmo assim cada abertura passa pela nuvem (`/v1/renovar`): senha trocada, bloqueio ou remoção → pede a senha/recusa. Token cifrado com o cofre do sistema. | Quem senta no computador da empresa com "Manter conectado" ligado abre a conta sem senha (é o objetivo da opção). Use PIN nos perfis. |
-| **PIN do perfil** (6 números, scrypt, conferido NA NUVEM; 5 erros → 15 min, contados na nuvem e também no app; "Esqueci meu PIN" pelo e-mail) | Separa quem usa cada perfil dentro de uma conta aberta (o nome que fica nos registros). **Decisão:** nenhum hash de PIN fica no computador (6 números são fáceis de quebrar por força bruta se o hash vazar); por isso perfil com PIN **não** é escolhido sem internet. Perfil sem PIN escolhe sem internet; a lista de quem tem PIN vem da nuvem a cada sincronização (≤ 30 s). | Não é uma senha forte: 10⁶ combinações, protegidas só pela trava de 5 tentativas na nuvem. Um PIN posto em outro computador só vale aqui depois da próxima sincronização. |
+| **PIN do perfil** (6 números, scrypt, conferido NA NUVEM; 5 erros → 15 min, contados na nuvem e também no app; "Esqueci meu PIN" pelo e-mail) | Separa quem usa cada perfil dentro de uma conta aberta (o nome que fica nos registros). Renomear ou excluir um perfil com PIN também pede o PIN atual ou a senha da conta (QA 20: excluir e recriar sem PIN furava o PIN). **Decisão:** nenhum hash de PIN fica no computador (6 números são fáceis de quebrar por força bruta se o hash vazar); por isso perfil com PIN **não** é escolhido sem internet. Perfil sem PIN escolhe sem internet; a lista de quem tem PIN vem da nuvem a cada sincronização (≤ 30 s). | Não é uma senha forte: 10⁶ combinações, protegidas só pela trava de 5 tentativas na nuvem. Um PIN posto em outro computador só vale aqui depois da próxima sincronização. |
 | **Esqueci minha senha** | Código de 6 números (HMAC no banco, 15 min, 5 tentativas, uso único) no e-mail; a senha nova revoga TODAS as sessões (todos os computadores, inclusive "Manter conectado"). Resposta idêntica para usuário existente ou não (o e-mail mostrado para usuário inexistente é uma máscara falsa, sempre a mesma). Limites por IP e por usuário. | Quem controla o e-mail controla a conta. |
+
+**Trocar o e-mail ou a senha** (QA 20): links ainda não usados (Permitir/Bloquear, trocar o principal) e pedidos de
+computador novo param de valer na hora; trocar o e-mail também invalida os códigos de senha e de PIN já mandados — o que
+chegou na caixa ANTIGA não serve depois da troca.
 
 **Códigos e links:** gerados com `crypto.randomInt`/`randomBytes`, guardados só como HMAC-SHA256 (códigos, com o
 segredo da nuvem) ou SHA-256 (links), comparados em tempo constante, uso único, com prazo e limite de tentativas
@@ -215,7 +219,8 @@ de ambiente (`EMAIL_SENHA_APP`) e nunca aparece em log; em produção o log de f
 (sem destinatário, sem mensagem do servidor). Em produção a nuvem **se recusa a subir** sem `EMAIL_USUARIO` +
 `EMAIL_SENHA_APP`, com `EMAIL_MODO` diferente de `smtp`, ou sem `URL_PUBLICA` em `https://` (os links dos e-mails).
 Fora de produção o modo `arquivo` grava os e-mails em `DATA_DIR/emails-saida.jsonl` (0600) e a rota
-`GET /v1/dev/emails` os lista — essa rota **não existe** em produção nem no modo `smtp`.
+`GET /v1/dev/emails` os lista — essa rota **não existe** em produção nem no modo `smtp`, e mesmo fora deles só responde a
+quem está no próprio computador (conexão direta de 127.0.0.1/::1, sem proxy na frente).
 
 **Páginas dos links** (`/link/:token`): HTML com tudo escapado, `Content-Security-Policy: default-src 'none'`,
 `form-action 'self'`, `frame-ancestors 'none'`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` (o token não

@@ -188,6 +188,20 @@
     return { id: c.id, nome: c.nome, usuario: c.usuario, status: statusEfetivo(c), pago_ate: c.pago_ate, dias_restantes: diasRestantes(c), licenca_ativa: ativa(c), super_admin: c.super_admin, ...camposTeste(c),
       email_mascarado: mascarar(c.email), email_verificado: !!c.email && c.email_verificado === true };
   }
+  /** Prova para mexer num perfil com PIN (renomear/excluir): PIN atual (conta na trava de 5) ou senha da conta. */
+  function provaDoPerfil(c, p, prova, oque) {
+    if (!p.pin) return;
+    const { pin_atual, senha } = prova || {};
+    if (p.travado_ate && Date.parse(p.travado_ate) > Date.now() && !senha) throw falha('Perfil travado por 15 minutos depois de 5 PINs errados.', 'PERFIL_TRAVADO', { travado_ate: p.travado_ate });
+    if (senha) { if (senha !== c.senha) throw falha('A senha da conta está incorreta.', 'SENHA_INCORRETA'); return; }
+    if (pin_atual == null || pin_atual === '') throw falha(`Para ${oque}, digite o PIN atual ou a senha da conta.`, 'PIN_NECESSARIO');
+    if (String(pin_atual) !== p.pin) {
+      p.erros += 1;
+      if (p.erros >= 5) { p.erros = 0; p.travado_ate = new Date(Date.now() + 15 * MIN).toISOString(); throw falha('Perfil travado por 15 minutos depois de 5 PINs errados.', 'PERFIL_TRAVADO', { travado_ate: p.travado_ate }); }
+      throw falha('O PIN atual está incorreto.', 'PIN_INCORRETO', { tentativas_restantes: 5 - p.erros });
+    }
+    p.erros = 0; p.travado_ate = null;
+  }
   // O PIN nunca vai para a tela: só se o perfil tem PIN.
   const perfilPublico = (x) => ({ id: x.id, nome: x.nome, criado_em: x.criado_em, tem_pin: !!x.pin });
   const ehEste = (c, a) => !!a && a.id === c.esteId;
@@ -352,21 +366,36 @@
     return estadoLogin();
   }
   // Computador novo: e-mail com Permitir/Bloquear (30 min, uso único; reenviar mata o link anterior).
+  let ultimoPedido = null;
   function pedirAprovacao(c, manterConectado) {
     const p = { tipo: 'aprovacao', usuario: c.usuario, manter: !!manterConectado, situacao: 'pendente', expira: Date.now() + 30 * MIN, token: null, timer: null };
-    pendente = p;
+    if (ultimoPedido) ultimoPedido.cancelado = false; // o link do pedido anterior (cancelado) deixa de valer
+    pendente = p; ultimoPedido = p;
     enviarLinkAprovacao(p);
     p.timer = setInterval(() => consultarAprovacao(p), 3000); // como o núcleo: consulta a cada 3 s
     return p;
   }
+  // Como a nuvem: "Cancelar" no programa só para de esperar aqui — o pedido continua valendo na nuvem até vencer. O dono
+  // ainda pode clicar em "Permitir" (o computador entra direto na próxima vez, sem outro e-mail) ou "Bloquear".
+  // Entrar de novo faz um pedido novo: o link do anterior deixa de valer.
   function enviarLinkAprovacao(p) {
     const c = contas[p.usuario];
     const token = uuid(); p.token = token;
-    const vale = () => pendente === p && p.token === token && p.situacao === 'pendente' && Date.now() < p.expira;
+    const vale = () => (pendente === p || p.cancelado) && p.token === token && p.situacao === 'pendente' && Date.now() < p.expira;
     mandarEmail(c.email, 'Um computador novo quer entrar na conta ' + c.usuario,
       'Computador: ESTE-COMPUTADOR (Windows 11).\nSe foi você, clique em "Permitir". Se não foi, clique em "Bloquear" e troque a senha.',
-      [{ texto: 'Permitir', acao: () => { if (!vale()) return 'Este link não vale mais.'; p.situacao = 'aprovado'; return 'Computador permitido. Pode voltar ao programa.'; } },
-        { texto: 'Bloquear', perigo: true, acao: () => { if (!vale()) return 'Este link não vale mais.'; p.situacao = 'bloqueado'; return 'Computador bloqueado.'; } }]);
+      [{ texto: 'Permitir', acao: () => { if (!vale()) return 'Este link não vale mais.'; p.situacao = 'aprovado'; if (pendente !== p) aprovarEste(c); return 'Computador permitido. Pode voltar ao programa.'; } },
+        { texto: 'Bloquear', perigo: true, acao: () => { if (!vale()) return 'Este link não vale mais.'; p.situacao = 'bloqueado'; if (pendente !== p) bloquearEste(c); return 'Computador bloqueado.'; } }]);
+  }
+  // Computador aprovado: entra na lista da conta (o primeiro aprovado sem principal na conta vira o principal).
+  function aprovarEste(c) {
+    if (c.aparelhos.some((a) => ehEste(c, a))) return;
+    c.esteId = c.esteId && !c.aparelhos.some((x) => x.id === c.esteId) ? c.esteId : 'ap-' + uuid().slice(0, 6);
+    c.aparelhos.push({ id: c.esteId, nome: 'ESTE-COMPUTADOR', so: 'Windows 11', principal: !c.aparelhos.some((x) => x.principal), criado_em: agoraIso(), ultimo_acesso: agoraIso(), em_uso: true });
+  }
+  function bloquearEste(c) {
+    c.bloqueados.unshift({ id: c.esteId || 'bl-' + uuid().slice(0, 6), nome: 'ESTE-COMPUTADOR', so: 'Windows 11', bloqueado_em: agoraIso() });
+    if (!c.esteId) c.esteId = c.bloqueados[0].id;
   }
   function consultarAprovacao(p) {
     if (pendente !== p) { clearInterval(p.timer); return { situacao: 'nenhuma' }; }
@@ -374,13 +403,11 @@
     const fim = (r) => { clearInterval(p.timer); pendente = null; emitir('aprovacao', r); return r; };
     if (p.situacao === 'pendente' && Date.now() >= p.expira) p.situacao = 'expirado';
     if (p.situacao === 'aprovado') {
-      // Primeiro computador aprovado sem principal na conta vira o principal.
-      c.esteId = c.esteId && !c.aparelhos.some((x) => x.id === c.esteId) ? c.esteId : 'ap-' + uuid().slice(0, 6);
-      c.aparelhos.push({ id: c.esteId, nome: 'ESTE-COMPUTADOR', so: 'Windows 11', principal: !c.aparelhos.some((x) => x.principal), criado_em: agoraIso(), ultimo_acesso: agoraIso(), em_uso: true });
+      aprovarEste(c);
       return fim({ situacao: 'aprovado', estado: abrirSessao(p.usuario, p.manter) });
     }
     if (p.situacao === 'bloqueado') {
-      c.bloqueados.unshift({ id: c.esteId || 'bl-' + uuid().slice(0, 6), nome: 'ESTE-COMPUTADOR', so: 'Windows 11', bloqueado_em: agoraIso() });
+      bloquearEste(c);
       return fim({ situacao: 'bloqueado' });
     }
     if (p.situacao === 'expirado') return fim({ situacao: 'expirado' });
@@ -494,7 +521,7 @@
         p.expira = Date.now() + 30 * MIN; enviarLinkAprovacao(p);
         return { email_mascarado: mascarar(contas[p.usuario].email), expira_em: new Date(p.expira).toISOString() };
       },
-      async cancelar() { if (pendente && pendente.tipo === 'aprovacao') { clearInterval(pendente.timer); pendente = null; } return { ok: true }; },
+      async cancelar() { if (pendente && pendente.tipo === 'aprovacao') { clearInterval(pendente.timer); pendente.cancelado = true; pendente = null; } return { ok: true }; },
     },
     senha: {
       // Mesma resposta se o usuário não existir (ninguém descobre quais contas existem).
@@ -548,17 +575,21 @@
         if (c.perfis.some((p) => norm(p.nome) === norm(nome))) throw falha('Já existe um perfil com esse nome.', 'PERFIL_EXISTE');
         const p = { id: uuid(), nome, criado_em: agoraIso(), pin: pin != null ? String(pin) : null, erros: 0, travado_ate: null }; c.perfis.push(p); return perfilPublico(p);
       },
-      async renomear(id, nome) {
+      // Perfil com PIN: renomear/excluir pedem o PIN atual ou a senha da conta (como a nuvem — QA 20).
+      async renomear(id, nome, prova) {
         await latencia(); exigirLicenca();
         const c = contaAtual(); nome = validarNomePerfil(nome);
         const p = c.perfis.find((x) => x.id === id); if (!p) throw falha('Perfil não encontrado.', 'NAO_ENCONTRADO');
+        provaDoPerfil(c, p, prova, 'renomear um perfil com PIN');
         if (c.perfis.some((x) => x !== p && norm(x.nome) === norm(nome))) throw falha('Já existe um perfil com esse nome.', 'PERFIL_EXISTE');
         p.nome = nome; return { id: p.id, nome: p.nome };
       },
-      async excluir(id) {
+      async excluir(id, prova) {
         await latencia(); exigirLicenca();
         const c = contaAtual();
-        if (!c.perfis.some((x) => x.id === id)) throw falha('Perfil não encontrado.', 'NAO_ENCONTRADO');
+        const p = c.perfis.find((x) => x.id === id);
+        if (!p) throw falha('Perfil não encontrado.', 'NAO_ENCONTRADO');
+        provaDoPerfil(c, p, prova, 'excluir um perfil com PIN');
         c.perfis = c.perfis.filter((x) => x.id !== id);
         if (sessao.perfilId === id) sessao.perfilId = null;
         return { ok: true };
@@ -597,7 +628,7 @@
               if (p.erros >= 5) { p.erros = 0; p.travado_ate = new Date(Date.now() + 15 * MIN).toISOString(); throw falha('Perfil travado por 15 minutos depois de 5 PINs errados.', 'PERFIL_TRAVADO', { travado_ate: p.travado_ate }); }
               throw falha('O PIN atual está incorreto.', 'PIN_INCORRETO', { tentativas_restantes: 5 - p.erros });
             }
-          } else throw falha('Confirme com o PIN atual ou com a senha da conta.', 'DADOS_INVALIDOS');
+          } else throw falha('Para trocar ou tirar o PIN, digite o PIN atual ou a senha da conta.', 'PIN_NECESSARIO'); // como a nuvem (lib/pin.js)
         }
         p.pin = pin_novo != null ? String(pin_novo) : null; p.erros = 0; p.travado_ate = null;
         emitirSync();
@@ -976,10 +1007,13 @@
     // "Caixa de entrada de teste": os e-mails que a nuvem mandou (código, Permitir/Bloquear, Confirmar).
     const caixa1 = css(document.createElement('div'), { marginTop: '6px', display: 'flex', flexDirection: 'column', gap: '6px' });
     caixa1.className = 'demo-caixa';
-    function desenharCaixaEntrada() {
-      caixa1.replaceChildren();
+    function contarNovos() {
       const novos = caixaEntrada.filter((e) => !e.lido).length;
       botao.textContent = novos ? `Demonstração · ${novos} e-mail${novos > 1 ? 's' : ''} novo${novos > 1 ? 's' : ''}` : 'Demonstração';
+    }
+    function desenharCaixaEntrada() {
+      caixa1.replaceChildren();
+      contarNovos();
       if (!caixaEntrada.length) { const v = css(document.createElement('div'), { color: '#5b6b85', fontSize: '12px' }); v.textContent = 'Nenhum e-mail ainda. Os códigos e os pedidos de autorização aparecem aqui.'; caixa1.append(v); return; }
       caixaEntrada.slice(0, 8).forEach((e) => {
         const card = css(document.createElement('div'), { border: '1px solid #d5dde8', borderRadius: '8px', padding: '8px 10px', background: e.lido ? '#fff' : '#f4f8fd' });
@@ -999,7 +1033,9 @@
           });
           card.append(linha);
         }
-        card.addEventListener('mouseenter', () => { if (!e.lido) { e.lido = true; setTimeout(desenharCaixaEntrada, 1500); } });
+        // Passou o mouse: marca como lido sem redesenhar a caixa (redesenhar trocava o "Permitir" debaixo do mouse e o
+        // clique feito naquele instante se perdia).
+        card.addEventListener('mouseenter', () => { if (!e.lido) { e.lido = true; setTimeout(() => { card.style.background = '#fff'; contarNovos(); }, 1500); } });
         caixa1.append(card);
       });
     }

@@ -974,17 +974,19 @@ function criarNucleo({
       aplicarRespostaNuvem(a.conta, { perfis: lista });
       return { id: p.id, nome: p.nome, tem_pin: !!p.tem_pin };
     },
-    async renomear(id, nome) {
+    /** Perfil com PIN: `prova` = {pin_atual} ou {senha} (da conta) — a nuvem exige (QA 20). */
+    async renomear(id, nome, prova) {
       const a = exigirVaga(exigirLicenca());
       id = validarId(id, 'Perfil');
-      const p = await a.sessao.chamar('PUT', '/v1/perfis/' + id, { nome: nomePerfilValido(nome) });
+      const p = await a.sessao.chamar('PUT', '/v1/perfis/' + id, { nome: nomePerfilValido(nome), ...provaPin(prova) });
       aplicarRespostaNuvem(a.conta, { perfis: a.conta.dados.perfis.map((x) => (x.id === p.id ? { ...x, id: p.id, nome: p.nome } : x)) });
       return { id: p.id, nome: p.nome, tem_pin: !!(a.conta.dados.perfis.find((x) => x.id === p.id) || {}).tem_pin };
     },
-    async excluir(id) {
+    /** Perfil com PIN: `prova` = {pin_atual} ou {senha} (da conta) — a nuvem exige (QA 20). */
+    async excluir(id, prova) {
       const a = exigirVaga(exigirLicenca());
       id = validarId(id, 'Perfil');
-      await a.sessao.chamar('DELETE', '/v1/perfis/' + id);
+      await a.sessao.chamar('DELETE', '/v1/perfis/' + id, provaPin(prova));
       if (a.conta.dados.ultimoPerfilId === id) a.conta.dados.ultimoPerfilId = null;
       aplicarRespostaNuvem(a.conta, { perfis: a.conta.dados.perfis.filter((x) => x.id !== id) });
       return { ok: true };
@@ -1046,6 +1048,17 @@ function criarNucleo({
       return { ok: true, tem_pin: true };
     },
   };
+
+  /**
+   * Prova para mexer num perfil com PIN (renomear, excluir): {pin_atual} (6 números) ou {senha} da conta. Só o que
+   * veio; a nuvem decide se precisa (perfil sem PIN não pede nada; com PIN e sem prova → PIN_NECESSARIO).
+   */
+  function provaPin(prova) {
+    const { pin_atual, senha: senhaConta } = prova && typeof prova === 'object' ? prova : {};
+    if (pin_atual !== undefined && pin_atual !== null && pin_atual !== '') return { pin_atual: validarPin(pin_atual) };
+    if (typeof senhaConta === 'string' && senhaConta) return { senha: validarSenhaInformada(senhaConta) };
+    return {};
+  }
 
   function marcarTemPin(a, id, tem) {
     if (ativo !== a) return;

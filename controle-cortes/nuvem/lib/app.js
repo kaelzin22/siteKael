@@ -180,6 +180,9 @@ function criarNuvem(sobrescrever = {}) {
     }
     return req.socket.remoteAddress || '';
   };
+  /** Conexão direta deste mesmo computador (loopback), sem cabeçalho de proxy. */
+  const pedidoLocal = (req) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress || '')
+    && req.headers['x-forwarded-for'] === undefined && req.headers.forwarded === undefined && req.headers['x-real-ip'] === undefined;
   const chaveUsuario = (c) => 'u:' + (typeof c.usuario === 'string' ? c.usuario.trim().toLowerCase().slice(0, 40) : '');
 
   /**
@@ -277,8 +280,17 @@ function criarNuvem(sobrescrever = {}) {
     }],
     ['GET', /^\/v1\/perfis$/, async (req) => contas.listarPerfis(ctx, logado(req))],
     ['POST', /^\/v1\/perfis$/, async (req) => { const c = await corpo(req); return contas.criarPerfil(ctx, emUso(req), c); }],
-    ['PUT', /^\/v1\/perfis\/([0-9a-fA-F-]{36})$/, async (req, p) => { const c = await corpo(req); return contas.renomearPerfil(ctx, emUso(req), p[1], c); }],
-    ['DELETE', /^\/v1\/perfis\/([0-9a-fA-F-]{36})$/, async (req, p) => contas.excluirPerfil(ctx, emUso(req), p[1])],
+    // Perfil com PIN: renomear/excluir pede o PIN atual ou a senha da conta (QA 20; trava de 5 PINs e limite de senhas por sessão).
+    ['PUT', /^\/v1\/perfis\/([0-9a-fA-F-]{36})$/, async (req, p) => {
+      const c = await corpo(req);
+      const eu = emUso(req);
+      return contas.renomearPerfil(ctx, eu, p[1], c, limitarSenhaSessao(eu));
+    }],
+    ['DELETE', /^\/v1\/perfis\/([0-9a-fA-F-]{36})$/, async (req, p) => {
+      const c = await corpo(req);
+      const eu = emUso(req);
+      return contas.excluirPerfil(ctx, eu, p[1], c, limitarSenhaSessao(eu));
+    }],
     // ---- e-mail da conta (só o computador principal troca) ----
     ['POST', /^\/v1\/conta\/email$/, async (req) => { const c = await corpo(req); const eu = logado(req); return seguranca.pedirTrocaEmail(ctx, eu, c, limitarSenhaSessao(eu)); }],
     ['POST', /^\/v1\/conta\/email\/confirmar$/, async (req) => { codigoIp(req); const c = await corpo(req); return seguranca.confirmarTrocaEmail(ctx, logado(req), c); }],
@@ -324,7 +336,13 @@ function criarNuvem(sobrescrever = {}) {
     ['GET', /^\/v1\/admin\/clientes$/, async (req) => admin.listar(ctx, logado(req))],
     ['GET', /^\/v1\/admin\/clientes\/([0-9a-fA-F-]{36})\/aparelhos$/, async (req, p) => aparelhos.listarParaAdmin(ctx, logado(req), p[1])],
     // Caixa de saída do modo arquivo (testes e demonstração). Não existe em produção nem com SMTP (404 como rota inexistente).
-    ...(devEmails ? [['GET', /^\/v1\/dev\/emails$/, async (req, p, url) => ctx.email.listarSaida({ para: url.searchParams.get('para') })]] : []),
+    // Só para quem está NESTE computador (conexão direta de 127.0.0.1/::1, sem proxy na frente): os e-mails têm os
+    // códigos de senha/PIN e os links "Permitir" — uma nuvem de teste/demonstração aberta na rede (ou na internet sem
+    // NODE_ENV=production) não pode entregar a caixa de saída a qualquer um (QA 20).
+    ...(devEmails ? [['GET', /^\/v1\/dev\/emails$/, async (req, p, url) => {
+      if (!pedidoLocal(req)) falha(404, 'Rota não encontrada.', 'NAO_ENCONTRADO');
+      return ctx.email.listarSaida({ para: url.searchParams.get('para') });
+    }]] : []),
     ['PUT', /^\/v1\/admin\/clientes\/([0-9a-fA-F-]{36})$/, async (req, p) => {
       const c = await corpo(req);
       const eu = logado(req); // depois do corpo, como na troca de senha (sessão derrubada no meio não age)

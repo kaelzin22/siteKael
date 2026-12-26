@@ -6,8 +6,9 @@ const cripto = require('./cripto');
 const { transacao } = require('./db');
 const { falha, texto, validarSenha } = require('./util');
 const { contaPublica, perfisDaConta, emitirLicencaPara, exigirLicenca, aparelhoPublico } = require('./auth');
-const { validarPin, hashPin } = require('./pin');
+const { validarPin, hashPin, exigirProva } = require('./pin');
 const { modelos } = require('./modelos-email');
+const { cancelarEnviados } = require('./codigos');
 
 const LIMITE_PERFIS = 3;
 
@@ -48,6 +49,8 @@ async function mudarSenha(ctx, euAuth, corpo) {
     ctx.db.prepare('UPDATE sessoes SET revogado = 1 WHERE conta_id = ? AND familia <> ?').run(euAuth.conta.id, euAuth.familia);
     // Os computadores derrubados param de usar a conta agora: liberam a vaga dos 3 em uso na hora.
     ctx.db.prepare('UPDATE aparelhos SET em_uso_ate = NULL WHERE conta_id = ? AND id <> ?').run(euAuth.conta.id, euAuth.aparelho.id);
+    // Links e pedidos de computador novo feitos com a senha antiga não valem mais (QA 20).
+    cancelarEnviados(ctx, euAuth.conta.id);
   });
   // Aviso no e-mail da empresa (sem esperar; nunca com a senha).
   if (euAuth.conta.email) {
@@ -100,27 +103,54 @@ async function criarPerfil(ctx, euAuth, corpo) {
   });
 }
 
-/** PUT /v1/perfis/:id {nome} → perfil renomeado. Exige licença ativa. */
-function renomearPerfil(ctx, euAuth, id, corpo) {
+/** Perfil da conta (ou 404). */
+function lerPerfil(ctx, euAuth, id) {
+  const p = ctx.db.prepare('SELECT * FROM perfis WHERE id = ? AND conta_id = ?').get(String(id), euAuth.conta.id);
+  if (!p) falha(404, 'Perfil não encontrado.', 'NAO_ENCONTRADO');
+  return p;
+}
+
+/**
+ * Perfil com PIN: renomear/excluir pede o PIN atual ou a senha da conta (QA 20), como trocar o PIN. Conferido ANTES
+ * (assíncrono); dentro da transação, se o PIN do perfil mudou nesse meio-tempo, a prova não vale mais.
+ */
+async function provaDoPerfil(ctx, euAuth, id, corpo, limitarSenha, oque) {
+  const p = lerPerfil(ctx, euAuth, id);
+  await exigirProva(ctx, euAuth, p, corpo || {}, limitarSenha, oque);
+  return p.pin_hash || null;
+}
+const pinMudou = (p, pinConferido) => (p.pin_hash || null) !== pinConferido
+  && falha(400, 'O PIN deste perfil acabou de mudar. Tente de novo.', 'PIN_NECESSARIO');
+
+/** PUT /v1/perfis/:id {nome, pin_atual?, senha?} → perfil renomeado. Exige licença ativa. Perfil com PIN: prova. */
+async function renomearPerfil(ctx, euAuth, id, corpo, limitarSenha) {
   exigirLicenca(ctx, euAuth);
   const nome = nomePerfil(corpo.nome);
   const chave = chaveNome(nome);
   const db = ctx.db;
+  const pinConferido = await provaDoPerfil(ctx, euAuth, id, corpo, limitarSenha, 'renomear um perfil com PIN');
   return transacao(db, () => {
-    const p = db.prepare('SELECT * FROM perfis WHERE id = ? AND conta_id = ?').get(String(id), euAuth.conta.id);
-    if (!p) falha(404, 'Perfil não encontrado.', 'NAO_ENCONTRADO');
+    const p = lerPerfil(ctx, euAuth, id);
+    pinMudou(p, pinConferido);
     nomeRepetido(db, euAuth.conta.id, chave, p.id);
     db.prepare('UPDATE perfis SET nome = ?, nome_chave = ? WHERE id = ?').run(nome, chave, p.id);
     return perfilPublico({ ...p, nome });
   });
 }
 
-/** DELETE /v1/perfis/:id. Os cortes continuam com o nome gravado (entrada_por/saida_por/alterado_por). */
-function excluirPerfil(ctx, euAuth, id) {
+/**
+ * DELETE /v1/perfis/:id {pin_atual?, senha?}. Os cortes continuam com o nome gravado (entrada_por/saida_por/
+ * alterado_por). Perfil com PIN: prova (PIN atual ou senha da conta).
+ */
+async function excluirPerfil(ctx, euAuth, id, corpo = {}, limitarSenha) {
   exigirLicenca(ctx, euAuth);
-  const r = ctx.db.prepare('DELETE FROM perfis WHERE id = ? AND conta_id = ?').run(String(id), euAuth.conta.id);
-  if (!r.changes) falha(404, 'Perfil não encontrado.', 'NAO_ENCONTRADO');
-  return { ok: true };
+  const pinConferido = await provaDoPerfil(ctx, euAuth, id, corpo, limitarSenha, 'excluir um perfil com PIN');
+  return transacao(ctx.db, () => {
+    const p = lerPerfil(ctx, euAuth, id);
+    pinMudou(p, pinConferido);
+    ctx.db.prepare('DELETE FROM perfis WHERE id = ? AND conta_id = ?').run(p.id, euAuth.conta.id);
+    return { ok: true };
+  });
 }
 
 module.exports = {
