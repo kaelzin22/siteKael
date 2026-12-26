@@ -61,8 +61,12 @@
       desenhar();
     })();
 
+    // A tela pode já ter saído (perfil criado com a nuvem lenta, Esc, "Sair da conta"): a resposta atrasada não mexe
+    // na conta que está aberta agora (ou em nenhuma: dava erro "Cannot set properties of null").
     async function recarregar() {
-      try { perfis = await cc().perfis.listar(); } catch (err) { UI.app.tratarErro(err); }
+      if (!vivo) return;
+      try { perfis = await cc().perfis.listar(); } catch (err) { if (vivo) UI.app.tratarErro(err); }
+      if (!vivo || !UI.app.estado.login) return;
       UI.app.estado.login.perfis = perfis.map((p) => ({ id: p.id, nome: p.nome }));
       if (vivo && UI.app.estado.fase === 'perfis') desenhar();
     }

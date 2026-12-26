@@ -20,7 +20,9 @@ const REGEX_USUARIO = /^[A-Za-z0-9._-]{3,40}$/;
 const MAX_TIMER_MS = 2 ** 31 - 1;
 /** Data e hora ISO (ex.: criado_em vindo da nuvem); outra coisa não vai para o arquivo local nem para a tela. */
 const dataHoraValida = (v) => typeof v === 'string' && v.length <= 40 && /^\d{4}-\d{2}-\d{2}T/.test(v) && !Number.isNaN(Date.parse(v));
-const ACOES_ADMIN = new Set(['mais_um_mes', 'bloquear', 'desbloquear', 'definir_vencimento', 'observacao']);
+const ACOES_ADMIN = new Set(['mais_um_mes', 'bloquear', 'desbloquear', 'definir_vencimento', 'observacao', 'teste_gratis']);
+/** Teste grátis que acabou: o MESMO bloqueio de assinatura vencida (mesmo código), só a mensagem muda. */
+const MSG_TESTE_ACABOU = 'Seu teste grátis acabou. Agora assine para continuar usando.';
 
 const temporizadorPadrao = {
   setTimeout: (fn, ms) => { const t = setTimeout(fn, ms); t.unref?.(); return t; },
@@ -139,7 +141,24 @@ function criarNucleo({
       d.maiorHorarioVisto = r.maiorHorarioVisto;
       try { conta.salvar(); } catch { /* tenta de novo depois */ }
     }
-    return { valida, motivo: valida ? null : r.motivo || 'OUTRA_CONTA', validoAte: valida ? Date.parse(r.payload.valido_ate) : null };
+    // payload (assinatura conferida, da conta): só para saber se a licença vem do teste grátis (`teste: true`).
+    const payload = r.payload && r.payload.conta_id === d.conta.id && r.motivo !== 'ASSINATURA_INVALIDA' && r.motivo !== 'APARELHO_DIFERENTE' ? r.payload : null;
+    return { valida, motivo: valida ? null : r.motivo || 'OUTRA_CONTA', validoAte: valida ? Date.parse(r.payload.valido_ate) : null, payload };
+  }
+
+  /**
+   * Teste grátis, pela licença ASSINADA (vale sem internet): `emTeste` = a licença válida vem do teste (vence no fim
+   * dele, com hora); `testeAcabou` = a licença venceu e era do teste, ou a nuvem disse que o teste acabou (e a conta
+   * não pagou depois). Só muda mensagens — o bloqueio é o mesmo de assinatura vencida.
+   */
+  function situacaoTeste(conta, lic = situacaoLicenca(conta)) {
+    const c = conta.dados.conta;
+    if (c.super_admin) return { emTeste: false, testeAcabou: false, testeAte: null };
+    const doTeste = !!(lic.payload && lic.payload.teste === true);
+    const emTeste = lic.valida && doTeste;
+    const testeAcabou = !lic.valida && ((doTeste && lic.motivo === 'EXPIRADA') || c.teste_acabou === true);
+    const testeAte = emTeste ? new Date(lic.validoAte).toISOString() : (typeof c.teste_ate === 'string' ? c.teste_ate : null);
+    return { emTeste, testeAcabou, testeAte };
   }
 
   /** Data de emissão (ms) de uma licença com assinatura válida; null se inválida. */
@@ -158,7 +177,9 @@ function criarNucleo({
     return tAtual == null || tNova > tAtual;
   }
 
-  function contaParaTela(conta, licencaValida) {
+  function contaParaTela(conta, lic = situacaoLicenca(conta)) {
+    const licencaValida = lic.valida;
+    const t = situacaoTeste(conta, lic);
     const c = conta.dados.conta;
     const hoje = hojeBrasil(relogio());
     const superAdmin = !!c.super_admin;
@@ -172,6 +193,11 @@ function criarNucleo({
       // Contado aqui (Brasília) para o contador continuar certo sem internet.
       dias_restantes: superAdmin || !c.pago_ate ? null : Math.max(0, diasEntre(hoje, c.pago_ate)),
       super_admin: superAdmin,
+      // Teste grátis: em_teste → o aviso do canto mostra quanto falta (teste_ate, com hora); teste_acabou → a tela de
+      // pagamento diz "Seu teste grátis acabou. Agora assine para continuar usando."
+      teste_ate: superAdmin ? null : t.testeAte,
+      em_teste: t.emTeste,
+      teste_acabou: t.testeAcabou,
     };
   }
 
@@ -179,7 +205,7 @@ function criarNucleo({
   function estadoDe(conta, a = ativo && ativo.conta === conta ? ativo : null) {
     const lic = situacaoLicenca(conta);
     return {
-      conta: contaParaTela(conta, lic.valida),
+      conta: contaParaTela(conta, lic),
       perfis: conta.dados.perfis.map((p) => ({ id: p.id, nome: p.nome })),
       perfilAtual: a && a.perfilAtual ? { ...a.perfilAtual } : null,
       ultimoPerfilId: conta.dados.ultimoPerfilId || null,
@@ -222,6 +248,9 @@ function criarNucleo({
         status: typeof r.conta.status === 'string' ? r.conta.status : 'pendente',
         pago_ate: typeof r.conta.pago_ate === 'string' ? r.conta.pago_ate : null,
         super_admin: !!r.conta.super_admin, // só para mostrar a aba Clientes; a nuvem confere sempre
+        // Teste grátis (só para mensagens; quem decide o acesso é a licença assinada).
+        teste_ate: typeof r.conta.teste_ate === 'string' && dataHoraValida(r.conta.teste_ate) ? r.conta.teste_ate : null,
+        teste_acabou: r.conta.teste_acabou === true,
       };
     }
     if (Array.isArray(r.perfis)) {
@@ -273,7 +302,7 @@ function criarNucleo({
     // `conta` (nome, pago_ate, dias...) vai junto: pagou/renomeou em outro computador → a tela se atualiza.
     // `perfis` também: perfil criado/renomeado/excluído em outro computador → "Quem está usando?" e Configurações →
     // Perfis acompanham (antes ficavam com a lista velha até sair e voltar).
-    emitir('sync', { ...st, licencaValida: lic.valida, precisaPagar: !lic.valida, limiteEmUso: !!a.conta.dados.limiteEmUso, perfilAtual: a.perfilAtual ? { ...a.perfilAtual } : null, conta: contaParaTela(a.conta, lic.valida), perfis: a.conta.dados.perfis.map((p) => ({ id: p.id, nome: p.nome })) });
+    emitir('sync', { ...st, licencaValida: lic.valida, precisaPagar: !lic.valida, limiteEmUso: !!a.conta.dados.limiteEmUso, perfilAtual: a.perfilAtual ? { ...a.perfilAtual } : null, conta: contaParaTela(a.conta, lic), perfis: a.conta.dados.perfis.map((p) => ({ id: p.id, nome: p.nome })) });
   }
 
   /**
@@ -442,7 +471,7 @@ function criarNucleo({
     const a = exigirConta();
     if (precisaPagar(a)) {
       reavaliar(a); // garante que a tela de pagamento apareça e a consulta do pagamento esteja ligada
-      throw new ErroApp('Assinatura vencida. Faça o pagamento para continuar usando.', 'ASSINATURA_INATIVA');
+      throw new ErroApp(situacaoTeste(a.conta).testeAcabou ? MSG_TESTE_ACABOU : 'Assinatura vencida. Faça o pagamento para continuar usando.', 'ASSINATURA_INATIVA');
     }
     return a;
   }
@@ -506,6 +535,7 @@ function criarNucleo({
       if (!conta.conferirSenha(senha)) throw new ErroApp('Usuário ou senha incorretos.', 'SENHA_INCORRETA');
       if (!situacaoLicenca(conta).valida) {
         if (!semInternet) throw e;
+        if (situacaoTeste(conta).testeAcabou) throw new ErroApp(MSG_TESTE_ACABOU + ' Conecte-se à internet para assinar.', 'SEM_INTERNET');
         throw new ErroApp('Sem internet e a licença deste computador venceu. Conecte-se à internet para continuar.', 'SEM_INTERNET');
       }
       if (ativo) await desativar();
@@ -783,13 +813,14 @@ function criarNucleo({
     async clientes() { return online('GET', '/v1/admin/clientes'); },
     /** Ação da aba Clientes; a nuvem exige e confere a senha do admin em cada ação. */
     async acao(contaId, dados) {
-      const { acao, senha, pago_ate, observacao } = dados || {};
+      const { acao, senha, pago_ate, observacao, horas } = dados || {};
       contaId = validarId(contaId, 'Cliente');
       if (typeof acao !== 'string' || !ACOES_ADMIN.has(acao)) throw new ErroApp('Ação inválida.', 'DADOS_INVALIDOS');
       if (typeof senha !== 'string' || !senha) throw new ErroApp('Digite a sua senha de administrador para confirmar.', 'SENHA_INCORRETA');
       const corpo = { acao, senha };
       if (pago_ate !== undefined) corpo.pago_ate = pago_ate;
       if (observacao !== undefined) corpo.observacao = observacao;
+      if (horas !== undefined) corpo.horas = horas; // teste_gratis: 24, 48 ou 72 (a nuvem confere)
       return online('PUT', '/v1/admin/clientes/' + contaId, corpo);
     },
   };

@@ -24,6 +24,10 @@ function lerConfig(sobrescrever = {}) {
   const env = process.env;
   return {
     porta: Number(env.PORT) || 3000,
+    // Endereço em que o Node escuta. Atrás de proxy (CONFIAR_PROXY=1) o padrão é só 127.0.0.1: exposto direto na
+    // internet, qualquer um forjaria o X-Forwarded-For e furaria o limite de tentativas. Proxy em outra máquina/
+    // contêiner: defina HOST (ex.: 0.0.0.0) e feche a porta no firewall. Sem proxy: todas as interfaces (padrão do Node).
+    host: env.HOST || (env.CONFIAR_PROXY === '1' ? '127.0.0.1' : undefined),
     dataDir: env.DATA_DIR || path.join(__dirname, '..', 'dados'),
     mensalidadeCentavos: Number.parseInt(env.MENSALIDADE_CENTAVOS, 10) > 0 ? Number.parseInt(env.MENSALIDADE_CENTAVOS, 10) : 9990,
     asaasApiKey: env.ASAAS_API_KEY || '',
@@ -50,8 +54,11 @@ function lerConfig(sobrescrever = {}) {
 function criarNuvem(sobrescrever = {}) {
   const { agora, fetch, ...resto } = sobrescrever;
   const config = lerConfig(resto);
-  if (process.env.NODE_ENV === 'production' && config.adminPadrao) {
-    throw new Error('Em produção defina ADMIN_USUARIO e ADMIN_SENHA (a senha padrão do super admin é pública).');
+  // Produção = NODE_ENV=production OU cobrança de verdade ligada (ASAAS_API_KEY). Só o NODE_ENV não basta: esquecido
+  // no servidor de verdade, ele subia com o super admin de senha pública (painel de todos os clientes, "mais um mês").
+  const producao = process.env.NODE_ENV === 'production' || !!config.asaasApiKey;
+  if (producao && config.adminPadrao) {
+    throw new Error('Em produção (NODE_ENV=production ou ASAAS_API_KEY definida) defina ADMIN_USUARIO e ADMIN_SENHA (a senha padrão do super admin é pública).');
   }
   const ctx = {
     config,
@@ -77,7 +84,7 @@ function criarNuvem(sobrescrever = {}) {
     if (comSenhaPadrao.length) {
       const msg = `o super admin "${comSenhaPadrao.join('", "')}" ainda usa a senha padrão (pública). Troque a senha dele `
         + 'no app (Configurações → Senha da conta) antes de abrir o servidor para a internet.';
-      if (process.env.NODE_ENV === 'production') {
+      if (producao) {
         try { ctx.db.close(); } catch { /* já fechado */ }
         throw new Error('Em produção ' + msg);
       }
@@ -254,8 +261,8 @@ function criarNuvem(sobrescrever = {}) {
     ctx,
     server,
     rodarRetencao,
-    escutar(porta = config.porta) {
-      return new Promise((resolve) => server.listen(porta, () => resolve(server.address().port)));
+    escutar(porta = config.porta, host = config.host) {
+      return new Promise((resolve) => server.listen(porta, host, () => resolve(server.address().port)));
     },
     fechar() {
       clearInterval(timer);

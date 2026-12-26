@@ -9,7 +9,7 @@ const { spawn } = require('node:child_process');
 const { _electron } = require('playwright');
 
 const RAIZ = path.join(__dirname, '..', '..', '..');
-const DESKTOP = path.join(RAIZ, 'desktop');
+const DESKTOP = process.env.QA_DESKTOP || path.join(RAIZ, 'desktop'); // QA_DESKTOP: outra cópia do app (ex.: versão antiga, para comparar)
 const NUVEM = path.join(RAIZ, 'nuvem');
 const BASE = process.env.QA2_DIR || '/tmp/claude-0/s/645939933485/scratchpad/qa-e2e';
 

@@ -6,11 +6,11 @@
 const cripto = require('./cripto');
 const { transacao } = require('./db');
 const { falha, texto, dataValida, hojeBrasil } = require('./util');
-const { licencaAtiva, statusEfetivo, diasRestantes } = require('./auth');
+const { situacaoAcesso, camposTeste, statusEfetivo, diasRestantes, OPCOES_TESTE_HORAS } = require('./auth');
 const { creditarMes } = require('./pagamento');
 
 const VENCIMENTO_MAXIMO = '2999-12-31';
-const ACOES = new Set(['mais_um_mes', 'bloquear', 'desbloquear', 'definir_vencimento', 'observacao']);
+const ACOES = new Set(['mais_um_mes', 'bloquear', 'desbloquear', 'definir_vencimento', 'observacao', 'teste_gratis']);
 
 /** Rotas de admin exigem super_admin = 1 lido do banco (não do token). */
 function exigirAdmin(euAuth) {
@@ -18,6 +18,7 @@ function exigirAdmin(euAuth) {
 }
 
 function montarCliente(ctx, c, hoje) {
+  const s = situacaoAcesso(c, ctx.agora());
   const perfis = ctx.db.prepare('SELECT nome FROM perfis WHERE conta_id = ? ORDER BY criado_em, nome').all(c.id).map((p) => p.nome);
   return {
     conta_id: c.id,
@@ -27,7 +28,8 @@ function montarCliente(ctx, c, hoje) {
     status: statusEfetivo(c, hoje),
     pago_ate: c.pago_ate || null,
     dias_restantes: diasRestantes(c, hoje),
-    licenca_ativa: licencaAtiva(c, hoje),
+    licenca_ativa: s.ativa,
+    ...camposTeste(c, s),
     aparelhos: c.aparelhos,
     aparelhos_em_uso: c.aparelhos_em_uso,
     cortes: c.cortes,
@@ -59,6 +61,9 @@ function listar(ctx, euAuth) {
  * - desbloquear: 'ativa' se pago_ate ≥ hoje; senão continua bloqueado até pagar ('atrasada' ou 'pendente').
  * - definir_vencimento: pago_ate = YYYY-MM-DD (conta bloqueada continua bloqueada; senão o status segue a data).
  * - observacao: texto livre (≤500).
+ * - teste_gratis {horas: 24|48|72}: teste_ate = agora (relógio da nuvem) + horas — SUBSTITUI um teste anterior (não
+ *   soma). Não mexe em status nem em pago_ate: conta paga por mais tempo não muda nada; pagar durante o teste começa o
+ *   mês pela regra de sempre (o teste não é somado). Conta bloqueada (cancelada) → 409 CONTA_BLOQUEADA (desbloqueie antes).
  * `antesDeConferir`/`aoAcertarSenha` vêm do app.js para limitar as tentativas de senha errada.
  */
 async function acao(ctx, euAuth, contaId, corpo, { antesDeConferir = () => {}, aoAcertarSenha = () => {} } = {}) {
@@ -93,6 +98,13 @@ async function acao(ctx, euAuth, contaId, corpo, { antesDeConferir = () => {}, a
         else status = status === 'pendente' ? 'pendente' : 'atrasada';
       }
       db.prepare('UPDATE contas SET pago_ate = ?, status = ? WHERE id = ?').run(corpo.pago_ate, status, conta.id);
+    } else if (tipo === 'teste_gratis') {
+      if (!OPCOES_TESTE_HORAS.includes(corpo.horas)) falha(400, 'Escolha 24, 48 ou 72 horas de teste grátis.', 'DADOS_INVALIDOS');
+      if (conta.status === 'cancelada') {
+        falha(409, 'Esta conta está bloqueada. Desbloqueie a conta antes de dar o teste grátis.', 'CONTA_BLOQUEADA');
+      }
+      const ate = new Date(ctx.agora().getTime() + corpo.horas * 3600_000).toISOString();
+      db.prepare('UPDATE contas SET teste_ate = ? WHERE id = ?').run(ate, conta.id);
     } else if (tipo === 'observacao') {
       db.prepare('UPDATE contas SET observacao = ? WHERE id = ?').run(texto(corpo.observacao, 'a observação', { max: 500 }), conta.id);
     }

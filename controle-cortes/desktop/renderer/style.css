@@ -327,7 +327,10 @@ select { appearance: none; padding-right: 38px; cursor: pointer; background-imag
 .sync { display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px; border-radius: 20px; border: 1px solid var(--noite-3); background: var(--noite-2); color: #c9d3e3; font-size: 13px; font-weight: 600; white-space: nowrap; }
 .sync:hover { border-color: var(--noite-4); color: #fff; }
 .sync-ponto { width: 8px; height: 8px; border-radius: 50%; background: #48c48f; box-shadow: 0 0 0 3px rgba(72, 196, 143, .18); }
-.sync-off .sync-ponto { background: var(--cinza); box-shadow: 0 0 0 3px rgba(138, 151, 173, .2); }
+/* Sem internet: vermelho bem visível na barra escura (a pessoa precisa notar que nada está subindo). */
+.sync-off { color: #ff8a8a; border-color: rgba(255, 107, 107, .55); background: rgba(255, 107, 107, .12); }
+.sync-off:hover { color: #ffb0b0; border-color: #ff6b6b; }
+.sync-off .sync-ponto { background: #ff6b6b; box-shadow: 0 0 0 3px rgba(255, 107, 107, .25); }
 .sync-enviando .sync-ponto { background: #e7b04a; box-shadow: 0 0 0 3px rgba(231, 176, 74, .2); }
 .sync-ic.gira, .sync.girando .sync-ic { animation: girar 1.1s linear infinite; }
 .aba-config { color: #aeb9cc; }
@@ -444,7 +447,7 @@ button.tabela-linha:hover .mov-seta { color: var(--noite); transform: translateX
 .tab-pesquisa .tabela-cab span:nth-child(n+5):nth-child(-n+7) { text-align: right; }
 .tab-estoque .tabela-cab, .tab-estoque .tabela-linha { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) 100px 160px 80px 130px 130px 20px; }
 .tab-estoque .tabela-cab span:nth-child(n+5):nth-child(-n+7) { text-align: right; }
-.tab-clientes .tabela-cab, .tab-clientes .tabela-linha { grid-template-columns: minmax(0, 1.8fr) 100px 112px 124px 176px 262px; }
+.tab-clientes .tabela-cab, .tab-clientes .tabela-linha { grid-template-columns: minmax(0, 1.8fr) 100px 118px 124px 176px 300px; }
 .tab-clientes .tabela-cab span:last-child { text-align: right; }
 .tab-clientes .tabela-linha { min-height: 74px; padding-top: 10px; padding-bottom: 10px; align-items: center; }
 .linha-estatica { cursor: default; }
@@ -453,6 +456,16 @@ button.tabela-linha:hover .mov-seta { color: var(--noite); transform: translateX
 .conta-txt strong, .conta-txt span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .conta-txt span { color: var(--cinza-2); font-size: 12.5px; }
 .acoes-cel { display: flex !important; justify-content: flex-end; gap: 6px; overflow: visible !important; }
+/* Teste grátis (aba Clientes): ícone na linha, "Teste até dd/mm hh:mm" e as 3 opções no modal. */
+.btn-teste-gratis.ativo { border-color: var(--ambar); color: var(--ambar); background: var(--ambar-bg); }
+.cel-teste { font-size: 12px; font-weight: 600; color: var(--ambar); }
+.teste-opcoes { border: 0; padding: 0; margin: 0 0 14px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.teste-opcoes legend { font-size: 13px; font-weight: 600; color: var(--texto-2); margin-bottom: 8px; padding: 0; }
+.teste-opcao { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 10px 6px; border: 1px solid var(--borda); border-radius: 10px; cursor: pointer; background: var(--branco); }
+.teste-opcao:has(input:checked) { border-color: var(--noite); box-shadow: 0 0 0 1px var(--noite); }
+.teste-opcao input { margin: 0 0 4px; accent-color: var(--noite); }
+.teste-opcao strong { font-size: 14px; }
+.teste-opcao span { font-size: 12px; color: var(--texto-2); }
 .txt-perigo { color: var(--vermelho); font-weight: 600; }
 .dias { display: inline-flex; align-items: center; height: 24px; padding: 0 9px; border-radius: 7px; background: #edf1f6; color: var(--texto-2); font-weight: 600; font-size: 12.5px; font-variant-numeric: tabular-nums; }
 .dias-medio { background: var(--ambar-bg); color: var(--ambar); }
@@ -742,6 +755,9 @@ button.tabela-linha:hover .mov-seta { color: var(--noite); transform: translateX
 .cel-2l strong { font-weight: 600; font-size: 13.5px; }
 .cel-2l span { color: var(--cinza-2); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cel-2l .txt-perigo, .cel-2l span.txt-perigo { color: var(--vermelho); }
+/* "Teste até 26/12 21:35" quebra em 2 linhas na coluna estreita (sem cortar a hora). */
+.cel-2l span.cel-teste { font-size: 12px; font-weight: 600; color: var(--ambar); white-space: normal; overflow: visible; }
+.cel-2l span.cel-teste.txt-perigo { color: var(--vermelho); }
 .conta-cel { align-self: center; }
 .conta-txt > strong { font-size: 14px; }
 .conta-perfis, .conta-obs { display: flex !important; align-items: center; gap: 5px; margin-top: 2px; }
@@ -769,7 +785,7 @@ button.tabela-linha:hover .mov-seta { color: var(--noite); transform: translateX
   .mov-cab, .mov-linha { grid-template-columns: 120px 96px minmax(0, 1.5fr) minmax(0, 1fr) 70px 115px 18px; gap: 10px; padding: 0 18px; }
   .tab-pesquisa .tabela-cab, .tab-pesquisa .tabela-linha { grid-template-columns: 170px minmax(0, 1.5fr) minmax(0, 1fr) 96px 50px 70px 112px 16px; gap: 10px; padding: 0 18px; }
   .tab-estoque .tabela-cab, .tab-estoque .tabela-linha { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) 92px 150px 64px 122px 112px 16px; gap: 10px; padding: 0 18px; }
-  .tab-clientes .tabela-cab, .tab-clientes .tabela-linha { grid-template-columns: minmax(0, 1.6fr) 92px 104px 116px 160px 250px; gap: 10px; padding-left: 18px; padding-right: 18px; }
+  .tab-clientes .tabela-cab, .tab-clientes .tabela-linha { grid-template-columns: minmax(0, 1.6fr) 92px 110px 116px 160px 288px; gap: 10px; padding-left: 18px; padding-right: 18px; }
   .stats-claros { gap: 10px; }
   .busca-admin { width: 240px; }
   .config { grid-template-columns: 240px 1fr; }
@@ -786,7 +802,7 @@ button.tabela-linha:hover .mov-seta { color: var(--noite); transform: translateX
   .sync { padding: 0 10px; }
   .tab-clientes .tabela-cab span:nth-child(5), .tab-clientes .tabela-linha > span:nth-child(5) { display: none !important; }
   .conta-uso { display: block !important; }
-  .tab-clientes .tabela-cab, .tab-clientes .tabela-linha { grid-template-columns: minmax(0, 1.6fr) 92px 104px 122px 250px; }
+  .tab-clientes .tabela-cab, .tab-clientes .tabela-linha { grid-template-columns: minmax(0, 1.6fr) 92px 110px 122px 288px; }
   .barra-perfil { max-width: 190px; }
   /* Admin tem 4 abas: a 1024 px a barra não cabe. "Configurações" fica só com o ícone (o título continua). */
   .barra-admin .aba-config > span { display: none; }

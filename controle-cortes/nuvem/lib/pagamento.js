@@ -51,6 +51,9 @@ function estado(ctx, euAuth) {
     pago_ate: pub.pago_ate,
     dias_restantes: pub.dias_restantes,
     licenca_ativa: pub.licenca_ativa,
+    teste_ate: pub.teste_ate,
+    em_teste: pub.em_teste,
+    teste_acabou: pub.teste_acabou,
     valor_centavos: ctx.config.mensalidadeCentavos,
     cobranca_atual: atual ? JSON.parse(atual.dados) : null,
     modo_teste: ctx.modoTeste,
@@ -92,7 +95,10 @@ async function gerar(ctx, euAuth, corpo) {
   return cobranca;
 }
 
-/** Credita 1 mês na conta (status 'ativa'): a partir do maior entre hoje e o pago_ate atual. */
+/**
+ * Credita 1 mês na conta (status 'ativa'): a partir do maior entre hoje e o pago_ate atual. O teste grátis não entra
+ * na conta: pagar durante o teste começa o mês hoje (as horas de teste que sobravam não são somadas).
+ */
 function creditarMes(ctx, contaId) {
   const conta = ctx.db.prepare('SELECT pago_ate FROM contas WHERE id = ?').get(contaId);
   const hoje = hojeBrasil(ctx.agora());

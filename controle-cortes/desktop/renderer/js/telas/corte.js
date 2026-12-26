@@ -157,8 +157,10 @@
     form.id = 'f-editar-corte';
     const bSalvar = botao({ texto: 'Salvar alterações', icone: 'salvar', classe: 'btn-pri', tipo: 'submit', attrs: { form: form.id } });
     const bCancelar = botao({ texto: 'Cancelar' });
-    const m = abrirModal({ titulo: 'Editar corte', subtitulo: 'Ref. ' + c.referencia + ' · ' + c.cliente, icone: 'lapis', largura: 'g', corpo: form, rodape: [bCancelar, bSalvar] });
+    // Antes de abrir: o autocompletar põe o campo Cliente dentro de outra caixa, e mover o campo que já tinha o foco
+    // tirava o foco dele — o modal abria sem foco nenhum (o que a pessoa digitava não ia a lugar nenhum).
     ligar(form, (v) => { total.textContent = v == null ? '—' : fmtReal(v); });
+    const m = abrirModal({ titulo: 'Editar corte', subtitulo: 'Ref. ' + c.referencia + ' · ' + c.cliente, icone: 'lapis', largura: 'g', corpo: form, rodape: [bCancelar, bSalvar] });
     bCancelar.addEventListener('click', () => { m.fechar(); abrir(c, aoMudar); });
     form.addEventListener('submit', async (e) => {
       e.preventDefault();

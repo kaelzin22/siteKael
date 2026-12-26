@@ -52,6 +52,13 @@
     if (s.length > 10 && s[10] === 'T') { const d = new Date(s); if (!isNaN(d)) return d.toLocaleDateString('pt-BR'); }
     return s.slice(0, 10).split('-').reverse().join('/');
   };
+  // Data e hora no horário de Brasília ("27/12 14:30"): fim do teste grátis (a nuvem conta com o relógio dela, em hora).
+  const fmtHoraBr = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
+  const fmtDataHoraBrasil = (iso) => {
+    const d = new Date(iso); if (!iso || isNaN(d)) return '—';
+    const p = Object.fromEntries(fmtHoraBr.formatToParts(d).map((x) => [x.type, x.value]));
+    return `${p.day}/${p.month} ${p.hour === '24' ? '00' : p.hour}:${p.minute}`;
+  };
   const fmtDataHora = (iso) => {
     if (!iso) return '—';
     const d = new Date(iso); if (isNaN(d)) return '—';
@@ -144,7 +151,9 @@
     const iso = h('input', { type: 'date', name: nome, class: 'data-iso', attrs: { tabindex: '-1', 'aria-hidden': 'true', min, max } });
     const txt = h('input', { type: 'text', class: 'data-txt', placeholder: 'dd/mm/aaaa', attrs: { inputmode: 'numeric', maxlength: 10, autocomplete: 'off', 'aria-label': rotulo } });
     const bCal = h('button', { class: 'data-cal', type: 'button', title: 'Abrir calendário', attrs: { 'aria-label': 'Abrir calendário' } }, icone('calendario', 17));
-    const paraTxt = () => { txt.value = iso.value ? fmtData(iso.value) : ''; };
+    // Dígitos do texto antes desta digitação (para saber se o Backspace/Delete só apagou uma barra).
+    let digitosAntes = '';
+    const paraTxt = () => { txt.value = iso.value ? fmtData(iso.value) : ''; digitosAntes = txt.value.replace(/\D/g, ''); };
     function lerTxt() {
       const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(txt.value);
       if (!m) { iso.value = ''; return; }
@@ -152,17 +161,36 @@
       const d = new Date(v + 'T00:00:00Z'); // em UTC: meio-dia local já é outro dia em UTC+13/+14 e UTC−12
       iso.value = !isNaN(d) && d.toISOString().slice(0, 10) === v ? v : '';
     }
-    txt.addEventListener('input', () => {
+    txt.addEventListener('input', (e) => {
+      // Corrigir no meio pelo teclado (setas + Backspace no dia): o "2/12/2026" que sobrava virava "02/12/2026" e o
+      // cursor pulava para o fim — o número digitado em seguida não entrava (campo cheio). Agora apagar não completa
+      // com zero e o cursor fica onde a pessoa estava (contado em dígitos).
+      const apagando = !!(e && typeof e.inputType === 'string' && e.inputType.startsWith('delete'));
+      const noFim = txt.selectionStart == null || txt.selectionEnd === txt.value.length;
+      let antes = txt.value.slice(0, txt.selectionStart == null ? txt.value.length : txt.selectionStart).replace(/\D/g, '').length;
       // Data colada com separadores ("2026-12-05" ou "5/12/2026"): só os dígitos virava "20/26/1205" / "51/22/026".
-      const iso8601 = /^\s*(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})\s*$/.exec(txt.value);
-      const dma = /^\s*(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})\s*$/.exec(txt.value);
+      const iso8601 = apagando ? null : /^\s*(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})\s*$/.exec(txt.value);
+      const dma = apagando ? null : /^\s*(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})\s*$/.exec(txt.value);
       const dois = (s) => s.padStart(2, '0');
       if (iso8601) txt.value = `${dois(iso8601[3])}/${dois(iso8601[2])}/${iso8601[1]}`;
       else if (dma) txt.value = `${dois(dma[1])}/${dois(dma[2])}/${dma[3]}`;
-      const d = txt.value.replace(/\D/g, '').slice(0, 8);
+      let d = txt.value.replace(/\D/g, '');
+      // Backspace logo depois de uma barra (ou Delete logo antes dela): a barra volta sozinha — apaga o número vizinho.
+      if (apagando && d === digitosAntes) {
+        if (e.inputType === 'deleteContentBackward' && antes > 0) { d = d.slice(0, antes - 1) + d.slice(antes); antes -= 1; }
+        else if (e.inputType === 'deleteContentForward') d = d.slice(0, antes) + d.slice(antes + 1);
+      }
+      d = d.slice(0, 8);
       txt.value = d.length > 4 ? `${d.slice(0, 2)}/${d.slice(2, 4)}/${d.slice(4)}` : d.length > 2 ? `${d.slice(0, 2)}/${d.slice(2)}` : d;
+      digitosAntes = d;
+      if (!iso8601 && !dma && !noFim && document.activeElement === txt) {
+        let pos = 0;
+        for (let n = 0; pos < txt.value.length && n < antes; pos++) if (/\d/.test(txt.value[pos])) n++;
+        txt.setSelectionRange(pos, pos);
+      }
       lerTxt(); iso.dispatchEvent(new Event('input', { bubbles: true }));
     });
+    txt.addEventListener('focus', () => { digitosAntes = txt.value.replace(/\D/g, ''); });
     txt.addEventListener('blur', () => { if (iso.value) paraTxt(); });
     iso.addEventListener('change', paraTxt);
     // O mouse clica direto no <input type=date> invisível que fica sobre o botão (ver style.css).
@@ -391,6 +419,13 @@
     if (input.form) input.form.addEventListener('reset', fechar);
     input.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== input) fechar(); }, 120));
     input.addEventListener('keydown', (e) => {
+      // Seta para baixo com a lista fechada (campo vazio, ou depois do Esc) abre as sugestões, como o clique do mouse
+      // no campo: só pelo teclado não havia como ver os clientes sem digitar.
+      if (lista.hidden && e.key === 'ArrowDown' && !e.ctrlKey && !e.metaKey) {
+        abrir();
+        if (!lista.hidden) { e.preventDefault(); ativo = 0; marcar(); }
+        return;
+      }
       if (lista.hidden) return;
       if (e.key === 'ArrowDown') { e.preventDefault(); ativo = Math.min(itens.length - 1, ativo + 1); marcar(); }
       else if (e.key === 'ArrowUp') { e.preventDefault(); ativo = Math.max(0, ativo - 1); marcar(); }
@@ -414,7 +449,7 @@
   }
 
   Object.assign(UI, {
-    h, anexar, $, $$, limpar, esc, hoje, hojeBrasil, fmtData, fmtDataHora, fmtNum, plural, fmtReal, lerValor, temTexto, paraCentavos, valorParaCampo,
+    h, anexar, $, $$, limpar, esc, hoje, hojeBrasil, fmtData, fmtDataHora, fmtDataHoraBrasil, fmtNum, plural, fmtReal, lerValor, temTexto, paraCentavos, valorParaCampo,
     diasEntre, diasEmEstoque, totalCorte, iniciais, somarMeses, tempoAtras, debounce, botao, ocupado, campo, campoSenha,
     campoData, definirData, focar, caixaErro, mostrarErro, selo, seloCorte, avatar, estadoVazio, carregando, chave, toast, abrirModal, fecharTodosModais, aoFecharModais, temModalAberto, guardarFocoLinha,
     confirmar, pedirSenha, autocompletar, copiarTexto, norm, cliqueRepetido,

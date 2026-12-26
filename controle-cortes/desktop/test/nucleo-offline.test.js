@@ -57,7 +57,7 @@ test('sem internet: senha sempre, perfil escolhido, licença válida abre, venci
   assert.equal(est.precisaPagar, false);
   assert.equal(est.perfilAtual, null, 'a tela sempre mostra a escolha do perfil');
   assert.deepEqual(est.perfis.map((p) => p.nome), ['Moacir', 'Kátia']);
-  assert.deepEqual(Object.keys(est.conta).sort(), ['dias_restantes', 'nome', 'pago_ate', 'status', 'super_admin', 'usuario']);
+  assert.deepEqual(Object.keys(est.conta).sort(), ['dias_restantes', 'em_teste', 'nome', 'pago_ate', 'status', 'super_admin', 'teste_acabou', 'teste_ate', 'usuario']);
   assert.equal(est.conta.nome, 'Lavanderia Boa Esperança');
 
   // cortes exigem um perfil escolhido

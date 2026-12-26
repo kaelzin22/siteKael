@@ -27,7 +27,8 @@ const ESQUEMA = `
       rev_atual INTEGER NOT NULL DEFAULT 0,
       rev_minimo INTEGER NOT NULL DEFAULT 0,
       criado_em TEXT NOT NULL,
-      ultimo_acesso TEXT
+      ultimo_acesso TEXT,
+      teste_ate TEXT                     -- teste grátis dado pelo admin: ISO (UTC) do fim, horário da nuvem; NULL = nunca teve
     );
 
     -- Perfil = pessoa que usa a conta (só o nome; sem senha). Máximo 3 por conta (regra no código).
@@ -164,6 +165,8 @@ function migrar(db) {
   if (!colunas.includes('familia_pendente')) db.exec('ALTER TABLE aparelhos ADD COLUMN familia_pendente TEXT');
   const colSessoes = db.prepare("SELECT name FROM pragma_table_info('sessoes')").all().map((c) => c.name);
   if (!colSessoes.includes('pai')) db.exec('ALTER TABLE sessoes ADD COLUMN pai TEXT');
+  const colContas = db.prepare("SELECT name FROM pragma_table_info('contas')").all().map((c) => c.name);
+  if (!colContas.includes('teste_ate')) db.exec('ALTER TABLE contas ADD COLUMN teste_ate TEXT');
 }
 
 /** Executa fn dentro de uma transação (BEGIN IMMEDIATE), com rollback em caso de erro. */

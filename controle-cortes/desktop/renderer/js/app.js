@@ -143,7 +143,7 @@
     const mudouPerfis = Array.isArray(s.perfis) && chavePerfis(s.perfis) !== chavePerfis(estado.login.perfis);
     if (mudouPerfis) estado.login.perfis = s.perfis.map((p) => ({ id: p.id, nome: p.nome }));
     const ca = estado.login.conta;
-    const mudouConta = !!(s.conta && ca && ['nome', 'status', 'pago_ate', 'dias_restantes'].some((k) => s.conta[k] !== ca[k]));
+    const mudouConta = !!(s.conta && ca && ['nome', 'status', 'pago_ate', 'dias_restantes', 'teste_ate', 'em_teste', 'teste_acabou'].some((k) => s.conta[k] !== ca[k]));
     if (mudouConta) Object.assign(ca, s.conta);
     if (estado.fase === 'pagamento') {
       const t = estado.telaCheia;
@@ -279,12 +279,37 @@
     if (!els.menu.contains(a) && a !== els.perfilBtn) fecharMenu();
   });
 
-  // Faixa de aviso quando faltam poucos dias para vencer.
+  // Teste grátis: quanto falta, em dias (como o aviso do vencimento) e em horas no último dia.
+  // null = o aviso não aparece (mais de 2 dias, como o aviso normal).
+  function textoTeste(ateIso, agoraMs = Date.now()) {
+    const r = Date.parse(ateIso) - agoraMs;
+    if (!Number.isFinite(r) || r <= 0) return null;
+    const HORA = 3600_000, DIA = 24 * HORA;
+    if (r >= DIA) {
+      const d = Math.floor(r / DIA);
+      if (d > 2) return null;
+      return d === 1 ? 'Teste grátis: falta 1 dia' : `Teste grátis: faltam ${d} dias`;
+    }
+    if (r < HORA) return 'Teste grátis: menos de 1 hora';
+    const hh = Math.floor(r / HORA);
+    return hh === 1 ? 'Teste grátis: falta 1 hora' : `Teste grátis: faltam ${hh} horas`;
+  }
+
+  // Faixa de aviso quando faltam poucos dias para vencer (ou quanto falta do teste grátis).
   function desenharFaixa() {
     const l = estado.login; const f = els.faixa;
     if (!f) return;
     limpar(f); f.hidden = true; f.className = 'faixa';
     if (!l || ehAdmin() || !l.conta) return;
+    if (l.conta.em_teste && l.conta.teste_ate) {
+      // Mesmo aviso (pequeno, vermelho claro, canto de baixo); clicar leva ao pagamento.
+      const quando = textoTeste(l.conta.teste_ate);
+      if (!quando) return;
+      f.hidden = false;
+      f.title = `Seu teste grátis vai até ${UI.fmtDataHoraBrasil(l.conta.teste_ate)} (horário de Brasília). Clique para assinar.`;
+      f.append(icone('relogio', 15), h('span', { text: quando }), icone('direita', 14));
+      return;
+    }
     const d = l.conta.dias_restantes;
     // Aviso pequeno e vermelho no canto de baixo, só nos últimos 2 dias. Clicar leva ao pagamento
     // (pagar antes soma +1 mês ao fim do período já pago).
@@ -357,6 +382,8 @@
   const diaAgora = () => UI.hoje() + '|' + UI.hojeBrasil();
   let diaAberto = diaAgora();
   setInterval(() => {
+    // Teste grátis: o aviso conta as horas — redesenha sozinho.
+    if (estado.fase === 'app' && estado.login && estado.login.conta && estado.login.conta.em_teste) desenharFaixa();
     const d = diaAgora(); if (d === diaAberto) return;
     diaAberto = d;
     const t = estado.tela;
@@ -388,7 +415,7 @@
 
   UI.app = {
     aposAbrirConta, mostrarEscolherPerfil, entrarComPerfil, mostrarApp, mostrarPagamento, aposPagamento, mostrarInicial, liberouUso,
-    sairDaConta, trocarPerfil, tratarErro, atualizarBarra, atualizarLogin, irPara, venceu, estado,
+    sairDaConta, trocarPerfil, tratarErro, atualizarBarra, atualizarLogin, irPara, venceu, estado, textoTeste, desenharFaixa,
   };
 
   if (!window.cc) {

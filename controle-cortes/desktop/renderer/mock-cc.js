@@ -128,6 +128,7 @@
     { conta_id: 'c3', nome: 'Tinturaria Avenida', usuario: 'avenida', perfis: ['Júlia', 'Pedro'], status: 'atrasada', pago_ate: diaBr(-2), aparelhos: 3, cortes: 1287, ultimo_pagamento: isoEm(diasAtras(33), '10:00:00'), criado_em: isoEm(diasAtras(300), '10:00:00'), ultimo_acesso: new Date(Date.now() - 26 * 3600e3).toISOString(), observacao: 'Pediu para pagar dia 25.' },
     { conta_id: 'c4', nome: 'Ateliê Fernanda', usuario: 'fer.rocha', perfis: [], status: 'pendente', pago_ate: null, aparelhos: 1, cortes: 0, ultimo_pagamento: null, criado_em: isoEm(diasAtras(5), '10:00:00'), ultimo_acesso: new Date(Date.now() - 5 * 86400e3).toISOString(), observacao: '' },
     { conta_id: 'c5', nome: 'Lavanderia Tavares', usuario: 'tavares', perfis: ['Marcos', 'Lu', 'Beto'], status: 'ativa', pago_ate: diaBr(24), aparelhos: 2, cortes: 733, ultimo_pagamento: isoEm(diasAtras(6), '14:30:00'), criado_em: isoEm(diasAtras(160), '10:00:00'), ultimo_acesso: new Date(Date.now() - 40 * 60e3).toISOString(), observacao: '' },
+    { conta_id: 'c7', nome: 'Malharia Nova Era', usuario: 'novaera', perfis: ['Sandra'], status: 'pendente', pago_ate: null, teste_ate: new Date(Date.now() + 30 * 3600e3).toISOString(), aparelhos: 1, cortes: 12, ultimo_pagamento: null, criado_em: isoEm(diasAtras(1), '09:00:00'), ultimo_acesso: new Date(Date.now() - 2 * 3600e3).toISOString(), observacao: 'Teste grátis de 48 h combinado por telefone.' },
     { conta_id: 'c6', nome: 'Costura Patrícia', usuario: 'patricia', perfis: ['Patrícia'], status: 'cancelada', pago_ate: diaBr(-41), aparelhos: 0, cortes: 95, ultimo_pagamento: isoEm(diasAtras(71), '08:10:00'), criado_em: isoEm(diasAtras(400), '10:00:00'), ultimo_acesso: new Date(Date.now() - 45 * 86400e3).toISOString(), observacao: 'Cancelou em outubro.' },
   ];
 
@@ -141,7 +142,17 @@
   const sync = { online, pendentes: online ? 0 : 2, ultimaSync: new Date(Date.now() - 4 * 60e3).toISOString(), sincronizando: false, erro: null, recebidos: 0 };
   const ouvintes = {};
   function emitir(nome, dados) { (ouvintes[nome] || []).forEach((fn) => { try { fn(copia(dados)); } catch (e) { console.error(e); } }); }
-  const ativa = (c) => c.super_admin || (c.status === 'ativa' && !!c.pago_ate && c.pago_ate >= hojeBr());
+  // Como a nuvem (lib/auth.js situacaoAcesso): pago em dia OU teste grátis valendo (com hora; conta bloqueada nunca).
+  const testeMs = (c) => (c.teste_ate ? Date.parse(c.teste_ate) : null);
+  const fimDiaBr = (d) => Date.parse(d + 'T23:59:59-03:00');
+  const pagoAtivo = (c) => c.status === 'ativa' && !!c.pago_ate && c.pago_ate >= hojeBr();
+  const testeAtivo = (c) => !c.super_admin && c.status !== 'cancelada' && testeMs(c) != null && Date.now() < testeMs(c);
+  const ativa = (c) => c.super_admin || pagoAtivo(c) || testeAtivo(c);
+  const emTeste = (c) => testeAtivo(c) && (!pagoAtivo(c) || testeMs(c) > fimDiaBr(c.pago_ate));
+  const testeAcabou = (c) => !c.super_admin && !ativa(c) && c.status !== 'cancelada' && testeMs(c) != null && testeMs(c) <= Date.now()
+    && (!c.pago_ate || fimDiaBr(c.pago_ate) < testeMs(c));
+  const camposTeste = (c) => ({ teste_ate: c.super_admin ? null : c.teste_ate || null, em_teste: emTeste(c), teste_acabou: testeAcabou(c) });
+  const MSG_TESTE_ACABOU = 'Seu teste grátis acabou. Agora assine para continuar usando.';
   // Como o back-end: nunca negativo (0 = vence hoje); null sem pago_ate e para o super admin.
   const diasRestantes = (c) => (c.super_admin || !c.pago_ate ? null : Math.max(0, diasEntre(hojeBr(), c.pago_ate)));
   // Status efetivo: conta ativa com pago_ate < hoje aparece "atrasada".
@@ -158,10 +169,10 @@
 
   function contaAtual() { if (!sessao) throw falha('Abra a conta novamente.', 'NAO_AUTENTICADO'); return contas[sessao.usuario]; }
   function perfilAtual() { const c = contaAtual(); return c.perfis.find((p) => p.id === sessao.perfilId) || null; }
-  function exigirLicenca() { if (!ativa(contaAtual())) throw falha('Sua assinatura venceu. Faça o pagamento para continuar.', 'ASSINATURA_INATIVA'); }
+  function exigirLicenca() { const c = contaAtual(); if (!ativa(c)) throw falha(testeAcabou(c) ? MSG_TESTE_ACABOU : 'Sua assinatura venceu. Faça o pagamento para continuar.', 'ASSINATURA_INATIVA'); }
   function exigirPerfil() { exigirLicenca(); const p = perfilAtual(); if (!p) throw falha('Escolha um perfil para continuar.', 'PERFIL_NAO_ESCOLHIDO'); return p; }
   function contaPublica(c) {
-    return { id: c.id, nome: c.nome, usuario: c.usuario, status: statusEfetivo(c), pago_ate: c.pago_ate, dias_restantes: diasRestantes(c), licenca_ativa: ativa(c), super_admin: c.super_admin };
+    return { id: c.id, nome: c.nome, usuario: c.usuario, status: statusEfetivo(c), pago_ate: c.pago_ate, dias_restantes: diasRestantes(c), licenca_ativa: ativa(c), super_admin: c.super_admin, ...camposTeste(c) };
   }
   function estadoLogin() {
     const c = contaAtual(); const p = perfilAtual();
@@ -174,8 +185,18 @@
     };
   }
   function lembrar(usuario) { if (!salvas.includes(usuario)) salvas.push(usuario); }
+  // Teste grátis acabando com o programa aberto: como o núcleo (timer até o fim da licença), trava na hora.
+  let timerTeste = null;
+  function agendarFimTeste() {
+    clearTimeout(timerTeste);
+    const c = sessao && contas[sessao.usuario];
+    if (!c || !emTeste(c)) return;
+    const u = c.usuario;
+    timerTeste = setTimeout(() => { if (sessao && sessao.usuario === u) emitirSync(); }, Math.min(testeMs(c) - Date.now() + 50, 2 ** 31 - 1));
+  }
   function aoAbrirConta() {
     clearTimeout(timerVencer);
+    agendarFimTeste();
     const c = contaAtual();
     if (cenario === 'vencendo' && !jaVenceu && !c.super_admin && ativa(c)) {
       timerVencer = setTimeout(() => {
@@ -288,7 +309,7 @@
 
     // ---------- Depois de abrir a conta ----------
     async estadoLogin() { await latencia(); return estadoLogin(); },
-    async sairDaConta() { await latencia(); sessao = null; clearTimeout(timerVencer); return { ok: true }; },
+    async sairDaConta() { await latencia(); sessao = null; clearTimeout(timerVencer); clearTimeout(timerTeste); return { ok: true }; },
     perfis: {
       async listar() { await latencia(); return copia(contaAtual().perfis); },
       async criar(nome) {
@@ -438,7 +459,7 @@
         const c = contaAtual();
         const cob = cobranca && cobranca.usuario === c.usuario ? cobranca : null;
         return {
-          status: statusEfetivo(c), pago_ate: c.pago_ate, dias_restantes: diasRestantes(c), licenca_ativa: ativa(c),
+          status: statusEfetivo(c), pago_ate: c.pago_ate, dias_restantes: diasRestantes(c), licenca_ativa: ativa(c), ...camposTeste(c),
           valor_centavos: MENSALIDADE, modo_teste: true, historico: copia(c.historico),
           cobranca_atual: cob ? (({ usuario, ...r }) => copia(r))(cob) : null,
         };
@@ -485,7 +506,7 @@
         if (!contaAtual().super_admin) throw falha('Acesso restrito.', 'PROIBIDO');
         return [...Object.values(contas).filter((c) => !c.super_admin).map(clienteAdmin), ...contasFicticias.map(clienteAdmin)];
       },
-      async acao(conta_id, { acao, senha, pago_ate, observacao } = {}) {
+      async acao(conta_id, { acao, senha, pago_ate, observacao, horas } = {}) {
         await espera(300);
         const adm = contaAtual();
         if (!adm.super_admin) throw falha('Acesso restrito.', 'PROIBIDO');
@@ -505,6 +526,11 @@
           if (!/^\d{4}-\d{2}-\d{2}$/.test(pago_ate || '')) throw falha('Data de vencimento inválida.', 'DADOS_INVALIDOS');
           x.pago_ate = pago_ate;
           if (x.status !== 'cancelada') x.status = statusPelaData();
+        } else if (acao === 'teste_gratis') {
+          // Como a nuvem: 24/48/72 h a partir de agora, substitui o anterior; conta bloqueada é recusada.
+          if (![24, 48, 72].includes(horas)) throw falha('Escolha 24, 48 ou 72 horas de teste grátis.', 'DADOS_INVALIDOS');
+          if (x.status === 'cancelada') throw falha('Esta conta está bloqueada. Desbloqueie a conta antes de dar o teste grátis.', 'CONTA_BLOQUEADA');
+          x.teste_ate = new Date(Date.now() + horas * 3600e3).toISOString();
         } else if (acao === 'observacao') x.observacao = String(observacao || '').slice(0, 300);
         else throw falha('Ação inválida.', 'DADOS_INVALIDOS');
         if (real && sessao && sessao.usuario === real.usuario) emitirSync();
@@ -516,12 +542,12 @@
   // Linha da lista do admin (mesmo formato para contas reais e fictícias).
   function clienteAdmin(x) {
     if (x.conta_id) {
-      const lic = x.status === 'ativa' && !!x.pago_ate && x.pago_ate >= hojeBr();
-      return { ...copia(x), status: x.status === 'ativa' && !lic ? 'atrasada' : x.status, dias_restantes: x.pago_ate ? Math.max(0, diasEntre(hojeBr(), x.pago_ate)) : null, licenca_ativa: lic };
+      const lic = ativa(x);
+      return { ...copia(x), status: x.status === 'ativa' && !pagoAtivo(x) ? 'atrasada' : x.status, dias_restantes: x.pago_ate ? Math.max(0, diasEntre(hojeBr(), x.pago_ate)) : null, licenca_ativa: lic, ...camposTeste(x) };
     }
     return {
       conta_id: x.id, nome: x.nome, usuario: x.usuario, perfis: x.perfis.map((p) => p.nome), status: statusEfetivo(x), pago_ate: x.pago_ate,
-      dias_restantes: diasRestantes(x), licenca_ativa: ativa(x), aparelhos: x.aparelhos.length, aparelhos_em_uso: x.aparelhos.filter((a) => a.em_uso).length, cortes: x.cortes.filter((c) => !c.excluido).length,
+      dias_restantes: diasRestantes(x), licenca_ativa: ativa(x), ...camposTeste(x), aparelhos: x.aparelhos.length, aparelhos_em_uso: x.aparelhos.filter((a) => a.em_uso).length, cortes: x.cortes.filter((c) => !c.excluido).length,
       ultimo_pagamento: x.historico[0] ? x.historico[0].pago_em : null, criado_em: x.criado_em, ultimo_acesso: x.ultimo_acesso, observacao: x.observacao,
     };
   }
@@ -553,6 +579,16 @@
     jaVenceu = true; c.pago_ate = diaBr(-1); c.status = 'atrasada';
     emitirSync();
     avisoDemo('Assinatura vencida.');
+  }
+  // Coloca a conta aberta só no teste grátis (sem pagamento), acabando daqui a `ms`.
+  function testeDemo(ms) {
+    if (!sessao) { avisoDemo('Abra uma conta primeiro.'); return false; }
+    const c = contas[sessao.usuario];
+    if (c.super_admin) { avisoDemo('A conta do admin não precisa de teste. Abra a conta de um cliente.'); return false; }
+    clearTimeout(timerDemo); clearTimeout(timerVencer);
+    c.status = 'pendente'; c.pago_ate = null; c.teste_ate = new Date(Date.now() + ms).toISOString();
+    agendarFimTeste(); emitirSync();
+    return true;
   }
   let timerDemo = null;
   function avisoDemo(t) { estadoDemo.textContent = t; }
@@ -601,6 +637,9 @@
         setTimeout(() => { limiteUsoDemo = false; emitirSync(); }, 3000);
       }),
       item('Próximo login: conta já em 5 computadores', () => { limite5Demo = true; avisoDemo('Saia da conta e entre de novo para ver o aviso.'); }),
+      // Teste grátis (dado pelo admin na aba Clientes): a conta fica sem pagamento e só com o teste.
+      item('Teste grátis: faltam 5 horas', () => { if (testeDemo(5 * 3600e3)) avisoDemo('Veja o aviso no canto de baixo, à direita.'); }),
+      item('Teste grátis: acabar em 10 segundos', () => { if (testeDemo(10e3)) avisoDemo('O teste acaba em 10 s… continue usando o programa.'); }),
       item('Recomeçar a demonstração', () => location.reload()),
       estadoDemo);
     botao.addEventListener('click', () => { menu.style.display = menu.style.display === 'none' ? 'block' : 'none'; });

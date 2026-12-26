@@ -7,15 +7,21 @@
   const cc = () => window.cc;
   const memoria = { busca: '', filtro: 'todos' };
 
-  // Situação exibida: bloqueada > pendente (nunca pagou) > vencida (licença inativa) > ativa.
+  // Situação exibida: bloqueada > teste grátis (acesso vem do teste) > pendente (nunca pagou) > vencida (licença inativa) > ativa.
   function situacao(x) {
     if (x.status === 'cancelada') return 'bloqueada';
+    if (x.em_teste) return 'teste';
     if (x.status === 'pendente' && !x.pago_ate) return 'pendente';
     if (x.licenca_ativa === false || x.status === 'atrasada' || x.status === 'pendente' || (x.pago_ate && x.pago_ate < hojeBrasil())) return 'vencida';
     return 'ativa';
   }
-  const NOMES = { ativa: 'Ativa', vencida: 'Vencida', pendente: 'Pendente', bloqueada: 'Bloqueada' };
-  const TIPOS = { ativa: 'estoque', vencida: 'perigo', pendente: 'aviso', bloqueada: 'saiu' };
+  const NOMES = { ativa: 'Ativa', teste: 'Teste grátis', vencida: 'Vencida', pendente: 'Pendente', bloqueada: 'Bloqueada' };
+  const TIPOS = { ativa: 'estoque', teste: 'aviso', vencida: 'perigo', pendente: 'aviso', bloqueada: 'saiu' };
+  // Opções do teste grátis (a nuvem só aceita estas).
+  const OPCOES_TESTE = [[24, '24 horas', '1 dia'], [48, '48 horas', '2 dias'], [72, '72 horas', '3 dias']];
+  // "Teste até 27/12 14:30" (horário de Brasília) enquanto o teste vale; "Teste acabou ..." depois, se não pagou.
+  const textoTeste = (x) => (x.em_teste && x.teste_ate ? `Teste até ${UI.fmtDataHoraBrasil(x.teste_ate)}`
+    : x.teste_acabou && x.teste_ate ? `Teste acabou ${UI.fmtDataHoraBrasil(x.teste_ate)}` : '');
   const idDe = (x) => x.conta_id ?? x.id;
   const perfisDe = (x) => (Array.isArray(x.perfis) ? x.perfis.map((p) => (typeof p === 'string' ? p : p.nome)).filter(Boolean) : []);
   const numAparelhos = (x) => (Array.isArray(x.aparelhos) ? x.aparelhos.length : Number(x.aparelhos || 0));
@@ -42,7 +48,7 @@
   function render(alvo) {
     const stats = h('div', { class: 'stats stats-claros' });
     const inBusca = h('input', { type: 'search', placeholder: 'Buscar conta, usuário ou perfil', value: memoria.busca, attrs: { 'aria-label': 'Buscar conta' } });
-    const filtros = [['todos', 'Todas'], ['ativa', 'Ativas'], ['vencida', 'Vencidas'], ['pendente', 'Pendentes'], ['bloqueada', 'Bloqueadas']].map(([v, t]) =>
+    const filtros = [['todos', 'Todas'], ['ativa', 'Ativas'], ['teste', 'Em teste'], ['vencida', 'Vencidas'], ['pendente', 'Pendentes'], ['bloqueada', 'Bloqueadas']].map(([v, t]) =>
       h('button', { class: ['seg-btn', memoria.filtro === v && 'ativo'], type: 'button', data: { v }, text: t }));
     const corpo = h('div', { class: 'tabela-corpo' }, carregando());
     limpar(alvo).append(
@@ -88,6 +94,8 @@
           ? botao({ texto: 'Desbloquear', icone: 'cadeadoAberto', classe: 'btn-sec btn-peq', titulo: 'Desbloquear conta', attrs: ch('bloq') })
           : botao({ texto: 'Bloquear', icone: 'bloquear', classe: 'btn-perigo-sec btn-peq', titulo: 'Bloquear acesso', attrs: ch('bloq') });
         const bMais = h('button', { class: 'btn-icone', type: 'button', title: 'Vencimento e observação', attrs: { 'aria-label': 'Mais ações: vencimento e observação', ...ch('mais') } }, icone('lapis', 16));
+        const bTeste = h('button', { class: ['btn-icone', 'btn-teste-gratis', sit === 'teste' && 'ativo'], type: 'button', title: 'Teste grátis (24, 48 ou 72 horas)', attrs: { 'aria-label': 'Teste grátis', ...ch('teste') } }, icone('relogio', 16));
+        const tTeste = textoTeste(x);
         corpo.appendChild(h('div', { class: 'tabela-linha linha-estatica', data: { conta: idDe(x) } },
           h('span', { class: 'conta-cel' }, avatar(x.nome, 'avatar-p avatar-conta'),
             h('span', { class: 'conta-txt' },
@@ -97,13 +105,15 @@
               h('span', { class: 'conta-uso', text: `${UI.plural(numCortes(x), 'corte')} · ${textoPcs(x)} · acesso ${tempoAtras(x.ultimo_acesso)}` }),
               x.observacao ? h('span', { class: 'conta-obs', title: x.observacao }, icone('documento', 13), h('span', { text: x.observacao })) : null)),
           h('span', null, selo(NOMES[sit], TIPOS[sit])),
-          h('span', { class: 'cel-2l' }, h('strong', { class: sit === 'vencida' ? 'txt-perigo' : '', text: x.pago_ate ? fmtData(x.pago_ate) : '—' }), dias ? h('span', { class: sit === 'vencida' ? 'txt-perigo' : '', text: dias }) : null),
+          h('span', { class: 'cel-2l' }, h('strong', { class: sit === 'vencida' ? 'txt-perigo' : '', text: x.pago_ate ? fmtData(x.pago_ate) : '—' }), dias ? h('span', { class: sit === 'vencida' ? 'txt-perigo' : '', text: dias }) : null,
+            tTeste ? h('span', { class: ['cel-teste', !x.em_teste && 'txt-perigo'], title: 'Horário de Brasília', text: tTeste }) : null),
           h('span', { class: 'cel-2l' }, h('strong', { text: up.data }), up.det ? h('span', { text: up.det }) : null),
           h('span', { class: 'cel-2l', title: 'Último acesso: ' + fmtDataHora(x.ultimo_acesso) },
             h('strong', { text: UI.plural(numCortes(x), 'corte') }),
             h('span', { text: textoPcs(x) }),
             h('span', { text: 'acesso ' + tempoAtras(x.ultimo_acesso) })),
-          h('span', { class: 'acoes-cel' }, bMes, bBloq, bMais)));
+          h('span', { class: 'acoes-cel' }, bMes, bBloq, bMais, bTeste)));
+        bTeste.addEventListener('click', () => testeGratis(x, sit));
         bMes.addEventListener('click', () => {
           const base = x.pago_ate && x.pago_ate > hojeBrasil() ? x.pago_ate : hojeBrasil(); // como a nuvem (dia de Brasília)
           const novo = somarMeses(base, 1);
@@ -159,6 +169,29 @@
           if (err && err.codigo === 'SENHA_INCORRETA') { mostrarErro(erro, 'Senha incorreta. Nada foi alterado.'); form.senha_admin.select(); }
           else if (!UI.app.tratarErro(err, true)) mostrarErro(erro, err.message);
         } finally { ocupado(bOk, false); }
+      });
+    }
+
+    // Teste grátis: 24, 48 ou 72 horas a partir de AGORA (relógio da nuvem). Dar de novo substitui o anterior.
+    function testeGratis(x, sit) {
+      const opcoes = h('fieldset', { class: 'teste-opcoes' },
+        h('legend', { text: 'Duração do teste grátis' }),
+        OPCOES_TESTE.map(([v, t, d], i) => h('label', { class: 'teste-opcao' },
+          h('input', { type: 'radio', name: 'horas', value: String(v), checked: i === 0 }),
+          h('strong', { text: t }), h('span', { text: d }))));
+      const avisos = [];
+      if (sit === 'bloqueada') avisos.push('Esta conta está bloqueada: desbloqueie antes de dar o teste grátis.');
+      else if (x.licenca_ativa && !x.em_teste && x.pago_ate) avisos.push(`A conta já está paga até ${fmtData(x.pago_ate)}: o teste só faz diferença se acabar depois disso.`);
+      if (x.em_teste && x.teste_ate) avisos.push(`Já está em teste até ${UI.fmtDataHoraBrasil(x.teste_ate)}. O novo teste substitui esse (conta a partir de agora, não soma).`);
+      acao(x, {
+        acao: 'teste_gratis', titulo: 'Teste grátis', icone: 'relogio', textoOk: 'Dar teste grátis',
+        mensagem: ['A conta pode usar o sistema normalmente até o fim do teste. Depois, trava como uma assinatura vencida e pede para assinar.', ...avisos].join(' '),
+        extras: opcoes,
+        ler: (f) => {
+          const marcado = f.querySelector('input[name=horas]:checked');
+          return marcado ? { dados: { horas: Number(marcado.value) } } : { erro: 'Escolha 24, 48 ou 72 horas.' };
+        },
+        sucesso: `${x.nome}: teste grátis liberado.`,
       });
     }
 

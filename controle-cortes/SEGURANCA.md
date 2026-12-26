@@ -34,9 +34,9 @@ dá mais trabalho do que pagar R$ 99,90.
 
 | Camada | O que faz | Onde |
 |---|---|---|
-| Nuvem decide | `status` e `pago_ate` só mudam pelo webhook do Asaas (autenticado), pela simulação do **modo teste** (que não existe em produção: sem `ASAAS_API_KEY` e `NODE_ENV` ≠ production, senão 404) ou pelo super admin (com a senha dele em cada ação). Nenhuma rota de cliente aceita esses campos. | `nuvem/lib/pagamento.js`, `nuvem/lib/admin.js` |
+| Nuvem decide | `status` e `pago_ate` só mudam pelo webhook do Asaas (autenticado), pela simulação do **modo teste** (que não existe em produção: sem `ASAAS_API_KEY` e `NODE_ENV` ≠ production, senão 404) ou pelo super admin (com a senha dele em cada ação). Nenhuma rota de cliente aceita esses campos. O **teste grátis** (`teste_ate`) também só é gravado pelo super admin, com a senha, em 24/48/72 h contadas pelo relógio da nuvem; nunca para conta bloqueada (`409 CONTA_BLOQUEADA`), e bloquear durante o teste trava na hora. | `nuvem/lib/pagamento.js`, `nuvem/lib/admin.js` |
 | Sync e perfis exigem pagamento | `GET/POST /v1/sync` e criar/renomear/excluir perfis respondem `402 ASSINATURA_INATIVA` se a conta não está `ativa` com hoje (Brasília) ≤ `pago_ate`. **Sem tolerância.** Conta `pendente`/`cancelada` nunca sincroniza. | `nuvem/lib/auth.js` |
-| Licença offline | Token Ed25519 `base64url(payload).base64url(assinatura)` com `valido_ate = pago_ate às 23:59:59 de Brasília`, amarrado à conta e ao `device_id`. Conta pendente/vencida recebe licença já vencida. | `nuvem/lib/licenca.js`, `desktop/lib/licenca.js` |
+| Licença offline | Token Ed25519 `base64url(payload).base64url(assinatura)` com `valido_ate = pago_ate às 23:59:59 de Brasília`, amarrado à conta e ao `device_id`. Conta pendente/vencida recebe licença já vencida. Em teste grátis, `valido_ate` = fim do teste (com hora) e o payload leva `teste: true` — assinado, então não dá para esticar o teste nem trocar a mensagem; o relógio voltado continua dando `RELOGIO_ATRASADO`. | `nuvem/lib/licenca.js`, `desktop/lib/licenca.js` |
 | Vencimento com o app aberto | O app agenda um timer para `valido_ate`; ao vencer trava cortes/estoque/perfis (`ASSINATURA_INATIVA`) e só libera com uma licença nova assinada (consulta a nuvem a cada 5 s). | `desktop/lib/nucleo.js` |
 | Relógio | O app guarda o **maior horário já visto**; se o relógio voltar mais de 10 min (ou estiver 1 dia antes da emissão da licença) → `RELOGIO_ATRASADO`. Ao renovar online, o app pode realinhar esse valor com o horário do servidor. | `desktop/lib/licenca.js` |
 | Chave pública embutida | O app tem só a chave **pública**; ela deve vir dentro do instalador, nunca ser baixada do servidor em tempo de execução (senão um servidor falso poderia trocar a chave). | `desktop/` |
@@ -61,7 +61,10 @@ Pontos que a auditoria fechou no app (não dependem de o cliente ser "hacker"):
   em JSON da nuvem ou do arquivo local (ambos poderiam ser falsificados: arquivo editado à mão ou
   `CC_NUVEM_URL` apontando para um servidor falso).
 - No app instalado a chave pública vem **só** de dentro do instalador (`desktop/lib/licenca-publica.pem`);
-  `CC_LICENCA_PUBLICA` e a chave de desenvolvimento só valem rodando pelo código-fonte.
+  `CC_LICENCA_PUBLICA` e a chave de desenvolvimento só valem rodando pelo código-fonte. "Instalado" = `app.isPackaged`
+  **ou** código rodando de dentro de um `.asar` (QA 15): `isPackaged` só olha o nome do executável, e renomear o
+  `BN ESTOQUE.exe` para `electron.exe` (ou abrir o `app.asar` com o Electron baixado) fazia o app instalado, sem mudar
+  uma linha, aceitar a chave pública do próprio cliente (`desktop/lib/config.js`, `estaEmpacotado`).
 
 Riscos que continuam (conhecidos e aceitos por enquanto):
 - **Clonar a pasta do app** (`aparelho.json` + conta) para outro PC faz os dois parecerem o mesmo
@@ -77,6 +80,13 @@ Riscos que continuam (conhecidos e aceitos por enquanto):
   offline até a licença vencer (as alterações dele só sobem quando houver vaga).
 - **Estorno**: se um Pix/boleto for devolvido depois de creditado, o mês continua valendo até o admin
   bloquear. Melhoria futura: tratar `PAYMENT_REFUNDED`/`PAYMENT_CHARGEBACK_REQUESTED` no webhook.
+- **Computador compartilhado (mesmo usuário do Windows)**: quem mexe nos arquivos da conta pode trocar o
+  `senha_hash` do `dados.json` por um de senha que ele conhece, abrir a conta sem internet e, ao reconectar, a
+  sincronização usa o refresh token guardado (o `safeStorage`/DPAPI protege contra **outro** usuário do Windows, não
+  contra o mesmo). Com isso ele usa a conta online (cortes, perfis, remover computadores) sem saber a senha; trocar a
+  senha e as ações de admin continuam pedindo a senha de verdade na nuvem. Ele já conseguiria ler os cortes no
+  `dados.json` e rodar um app modificado. Melhoria futura (decisão de produto): cifrar o refresh token com uma chave
+  derivada da senha (scrypt), para a sincronização depois de uma abertura offline exigir a senha certa.
 - Quem edita o arquivo local pode apagar o "maior horário visto" e voltar o relógio; isso só estende o
   uso **offline e local** de uma licença que já existia, e some na próxima vez que conectar.
 
@@ -118,12 +128,18 @@ Riscos que continuam (conhecidos e aceitos por enquanto):
   O access token fica só na memória.
 
 ### 5. Backup local
-- O arquivo `Documentos/ControleCortes/<usuario>/backup-controle-cortes.json` contém **só cortes**
+- O arquivo `Documentos/BN Estoque/<usuario>/backup-bn-estoque.json` contém **só cortes**
   e metadados (nome, data). Não contém senha, hash de senha, tokens nem licença.
-- O nome da pasta vem do nome de usuário, que é validado (`[A-Za-z0-9._-]`, 3–40, sem `.`/`..`) para
-  impedir *path traversal* (ex.: usuário `../../Windows`).
-- "Carregar backup" valida cada campo e tamanho antes de restaurar; os cortes restaurados sobem
-  pela sincronização normal (logo, só se a conta estiver paga).
+- O nome da pasta (aqui e em `userData/contas/`) vem do nome de usuário, validado (`[A-Za-z0-9._-]`, 3–40, nunca só
+  pontos) contra *path traversal* (ex.: `../../Windows`). Nomes que o Windows não aceita ou "encurta" (`CON`, `NUL`,
+  `aux.x`, `COM1`, ponto no início/fim) viram `~<hex>` (o `~` não existe em usuários, então não colide); o caminho
+  mais longo possível fica bem abaixo de 260 caracteres. Gravação atômica (arquivo temporário + renomear): um link
+  simbólico plantado no lugar do arquivo é substituído, não seguido.
+- "Carregar backup" (arquivo escolhido na janela do sistema; a tela não passa caminho): até 50 MB e 200 mil cortes,
+  cada campo validado, ids só UUID (sem `__proto__`), backup de outra conta recusado; os cortes restaurados sobem
+  pela sincronização normal (logo, só se a conta estiver paga). Limite conhecido: um arquivo de 50 MB feito de
+  propósito (milhões de `{}`) segura o programa uns 15 s e ~1 GB de memória antes de ser recusado — só se a própria
+  pessoa escolher esse arquivo.
 
 ### 6. Webhook do Asaas
 - Header `asaas-access-token` comparado em tempo constante com `ASAAS_WEBHOOK_TOKEN`. Sem a variável
@@ -143,7 +159,11 @@ Riscos que continuam (conhecidos e aceitos por enquanto):
 - Navegação, `window.open` e `<webview>` bloqueados; permissões (câmera, microfone etc.) negadas.
   Se um dia for preciso abrir o link do boleto, fazer pelo main com `shell.openExternal` **só** para
   `https://` em domínios do Asaas (nunca repassar URL qualquer vinda da tela).
-- CSP restrita no `index.html` (`default-src 'self'`, sem `unsafe-eval`, sem scripts externos).
+- CSP restrita no `index.html` (`default-src 'self'`, sem `unsafe-inline`/`unsafe-eval`, sem scripts externos,
+  `object-src`/`frame-src`/`base-uri`/`form-action` `'none'` — os dois últimos não são cobertos por `default-src`).
+- DevTools: sem menu no Windows não há atalho para abrir; mesmo aberto, só dá acesso ao mesmo `window.cc` da tela
+  (a lista fechada acima), nada além. O `renderer/mock-cc.js` vai no instalador mas não faz nada quando o preload
+  definiu `window.cc`.
 - Tela não usa `innerHTML` com dados do usuário sem escapar (evita XSS por nome de cliente).
 
 ### 8. Servidor
@@ -162,8 +182,8 @@ Riscos que continuam (conhecidos e aceitos por enquanto):
 - [ ] **Trocar a senha do admin** padrão `mickael2254` (definir `ADMIN_USUARIO`/`ADMIN_SENHA` fortes
       antes da 1ª execução, ou trocar pela tela logo depois). Atenção: as variáveis só criam o admin na
       1ª vez; mudar `ADMIN_SENHA` depois **não** troca a senha de um admin que já existe. Por isso, ao subir,
-      a nuvem confere se algum super admin ainda tem a senha padrão: avisa no log e, com `NODE_ENV=production`,
-      **se recusa a subir** (troque a senha dele pelo app rodando sem `NODE_ENV=production`).
+      a nuvem confere se algum super admin ainda tem a senha padrão: avisa no log e, com `NODE_ENV=production` (ou `ASAAS_API_KEY`),
+      **se recusa a subir** (troque a senha dele pelo app rodando sem `NODE_ENV=production` e sem `ASAAS_API_KEY`).
 - [ ] Variáveis secretas definidas no servidor (nunca no Git):
       `SEGREDO_TOKENS` (64 hex: `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`),
       `LICENCA_CHAVE_PRIVADA` (PEM Ed25519), `ASAAS_API_KEY`, `ASAAS_WEBHOOK_TOKEN` (longo e aleatório).
@@ -171,11 +191,23 @@ Riscos que continuam (conhecidos e aceitos por enquanto):
 - [ ] Usar a URL de produção do Asaas (`https://api.asaas.com/v3`) só quando tudo estiver testado no sandbox.
 - [ ] **Backup diário do banco SQLite** do servidor (cópia para outro lugar, ex.: outro provedor),
       e testar a restauração de vez em quando. Guardar a chave privada em local seguro separado.
-- [ ] Firewall: só portas 80/443 abertas; servidor Node escutando só em `127.0.0.1` atrás do proxy.
+- [ ] Firewall: só portas 80/443 abertas; servidor Node escutando só em `127.0.0.1` atrás do proxy
+      (variável `HOST`; com `CONFIAR_PROXY=1` o padrão já é `127.0.0.1`. Proxy em outro contêiner/máquina:
+      `HOST=0.0.0.0` **e** a porta do Node fechada no firewall).
 - [ ] Atrás do proxy, definir `CONFIAR_PROXY=1` (o limite de tentativas passa a usar o IP real do
       `X-Forwarded-For`; sem isso todos os clientes parecem vir de 127.0.0.1 e dividem o mesmo limite).
-      **Nunca** ligar isso se o Node estiver exposto direto na internet.
-- [ ] Rodar com `NODE_ENV=production`: a nuvem **se recusa a subir** sem `ADMIN_USUARIO`/`ADMIN_SENHA`.
+      **Nunca** ligar isso se o Node estiver exposto direto na internet. Vale o **último** IP do cabeçalho
+      (o que o proxy acrescentou): com dois proxies em fila (ex.: Cloudflare na frente do Nginx) configure o Nginx
+      para pôr o IP real do cliente (`real_ip_header`/`set_real_ip_from`), senão todos dividem o limite do IP da CDN.
+- [ ] Sem CORS de propósito: a API não manda `Access-Control-Allow-Origin` (o app não é navegador; páginas de outros
+      sites não leem as respostas). Não acrescentar `*`. Não há cookies (só `Authorization: Bearer`), então não há CSRF.
+- [ ] Rodar com `NODE_ENV=production`: a nuvem **se recusa a subir** sem `ADMIN_USUARIO`/`ADMIN_SENHA` (ou com um
+      super admin ainda na senha padrão). Desde a QA 15 o mesmo vale com `ASAAS_API_KEY` definida, mesmo que o
+      `NODE_ENV` tenha sido esquecido (cobrança de verdade = produção). A rota de simular pagamento só existe sem
+      `ASAAS_API_KEY` **e** sem `NODE_ENV=production`.
+- [ ] Sem `SEGREDO_TOKENS`/`LICENCA_CHAVE_PRIVADA` a nuvem gera os dois em `DATA_DIR` (0600). Funciona, mas perder a
+      pasta troca a chave da licença (todos os apps instalados deixam de aceitar licenças novas): prefira as variáveis,
+      ou inclua `segredo-tokens.key` e `licenca-privada.pem` no backup seguro (separado do banco).
 - [ ] No app instalado, `CC_NUVEM_URL` deve ser `https://...`: com `http://` (fora `localhost`) o app
       instalado **recusa** falar com a nuvem (erro `NUVEM_INSEGURA`; nem a senha sai do computador) —
       `desktop/lib/config.js` (`problemaUrlNuvem`). Rodando pelo código-fonte qualquer endereço vale.

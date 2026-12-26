@@ -15,6 +15,9 @@ const REFRESH_TTL_MS = 60 * 24 * 3600 * 1000;   // 60 dias
 const GRACA_REUSO_MS = 30 * 1000;               // reenvio do mesmo refresh logo após rotação (rede caiu na resposta)
 const LIMITE_APARELHOS = 5;   // computadores com a conta (cadastrados)
 const LIMITE_EM_USO = 3;      // computadores USANDO a conta ao mesmo tempo
+// Teste grátis dado pelo admin (aba Clientes): só estas opções, em horas.
+const OPCOES_TESTE_HORAS = [24, 48, 72];
+const MSG_TESTE_ACABOU = 'Seu teste grátis acabou. Agora assine para continuar usando.';
 const USO_TTL_MS = 3 * 60_000; // sem sincronizar por 3 min (desligou, caiu a internet) = deixou de usar
 const LICENCA_ADMIN_MS = 30 * 86400_000;
 
@@ -25,13 +28,37 @@ const obterHashFalso = () => (hashFalso ||= cripto.hashSenha(crypto.randomBytes(
 // ---------- licença ----------
 
 /**
- * Regra única do servidor: a conta pode usar cortes/sync/perfis? Decide só pelo banco.
- * Ativa ⇔ status 'ativa' e hoje (Brasília) ≤ pago_ate. Sem tolerância. Super admin: sempre.
+ * Situação de acesso da conta AGORA (relógio da nuvem). Decide só pelo banco.
+ * - pago: status 'ativa' e hoje (Brasília) ≤ pago_ate (sem tolerância);
+ * - teste: teste grátis do admin valendo (agora < teste_ate, com hora) e a conta não está bloqueada ('cancelada');
+ * - ativa = super admin, pago ou teste;
+ * - validoAteMs: fim do acesso (o maior entre o fim do dia pago e o fim do teste) — vira o valido_ate da licença;
+ * - emTeste: o acesso vem do teste (não pagou, ou o teste vai além do período pago);
+ * - testeAcabou: sem acesso, não bloqueada, e o último acesso que a conta teve foi o teste (não pagou depois dele).
  */
-function licencaAtiva(conta, hoje) {
-  if (!conta) return false;
-  if (conta.super_admin) return true;
-  return conta.status === 'ativa' && !!conta.pago_ate && hoje <= conta.pago_ate;
+function situacaoAcesso(conta, agora) {
+  const agoraMs = agora.getTime();
+  const hoje = hojeBrasil(agora);
+  const vazio = { hoje, pago: false, teste: false, ativa: false, validoAteMs: null, emTeste: false, testeAcabou: false, testeAteMs: null };
+  if (!conta) return vazio;
+  if (conta.super_admin) return { ...vazio, ativa: true, validoAteMs: agoraMs + LICENCA_ADMIN_MS };
+  const pago = conta.status === 'ativa' && !!conta.pago_ate && hoje <= conta.pago_ate;
+  const fimPagoMs = pago ? fimDoDiaBrasil(conta.pago_ate).getTime() : null;
+  const t = conta.teste_ate ? Date.parse(conta.teste_ate) : NaN;
+  const testeAteMs = Number.isFinite(t) ? t : null;
+  const teste = testeAteMs != null && conta.status !== 'cancelada' && agoraMs < testeAteMs;
+  const ativa = pago || teste;
+  const validoAteMs = ativa ? Math.max(fimPagoMs ?? -Infinity, teste ? testeAteMs : -Infinity) : null;
+  const emTeste = teste && (fimPagoMs == null || testeAteMs > fimPagoMs);
+  const fimUltimoPagoMs = conta.pago_ate ? fimDoDiaBrasil(conta.pago_ate).getTime() : null;
+  const testeAcabou = !ativa && conta.status !== 'cancelada' && testeAteMs != null && testeAteMs <= agoraMs
+    && (fimUltimoPagoMs == null || fimUltimoPagoMs < testeAteMs);
+  return { hoje, pago, teste, ativa, validoAteMs, emTeste, testeAcabou, testeAteMs };
+}
+
+/** Regra única do servidor: a conta pode usar cortes/sync/perfis agora? (pago em dia ou teste grátis valendo) */
+function licencaAtiva(conta, agora) {
+  return situacaoAcesso(conta, agora).ativa;
 }
 
 /** Status mostrado: conta 'ativa' com pago_ate vencido aparece como 'atrasada' mesmo antes da rotina rodar. */
@@ -49,31 +76,44 @@ function diasRestantes(conta, hoje) {
 
 function emitirLicencaPara(ctx, conta, deviceId) {
   const agora = ctx.agora();
-  let validoAte;
-  if (conta.super_admin) validoAte = new Date(agora.getTime() + LICENCA_ADMIN_MS);
-  else if (licencaAtiva(conta, hojeBrasil(agora))) validoAte = fimDoDiaBrasil(conta.pago_ate);
-  else validoAte = agora; // já expirada
+  const s = situacaoAcesso(conta, agora);
+  // Ativa: até o fim do acesso (fim do dia pago às 23:59:59 de Brasília, ou o instante exato do fim do teste grátis).
+  // Inativa: já expirada.
+  const validoAte = s.ativa ? new Date(s.validoAteMs) : agora;
   return licenca.emitirLicenca({
     conta_id: conta.id,
     perfil_id: null,
     device_id: deviceId,
-    status: statusEfetivo(conta, hojeBrasil(agora)),
+    status: statusEfetivo(conta, s.hoje),
     valido_ate: validoAte.toISOString(),
     emitido_em: agora.toISOString(),
+    // Assinado junto: o app sabe, mesmo sem internet, que esta licença vem do teste grátis (e, vencida, que foi o
+    // teste que acabou — mensagem própria). Não muda nada no bloqueio.
+    ...(s.emTeste || s.testeAcabou ? { teste: true } : {}),
   }, ctx.chaves.chavePrivada);
 }
 
 function contaPublica(ctx, c) {
-  const hoje = hojeBrasil(ctx.agora());
+  const s = situacaoAcesso(c, ctx.agora());
   return {
     id: c.id,
     nome: c.nome,
     usuario: c.usuario,
-    status: statusEfetivo(c, hoje),
+    status: statusEfetivo(c, s.hoje),
     pago_ate: c.super_admin ? null : c.pago_ate || null,
-    dias_restantes: diasRestantes(c, hoje),
-    licenca_ativa: licencaAtiva(c, hoje),
+    dias_restantes: diasRestantes(c, s.hoje),
+    licenca_ativa: s.ativa,
     super_admin: !!c.super_admin,
+    ...camposTeste(c, s),
+  };
+}
+
+/** Campos do teste grátis mostrados ao app e ao admin. */
+function camposTeste(c, s) {
+  return {
+    teste_ate: !c.super_admin && s.testeAteMs != null ? new Date(s.testeAteMs).toISOString() : null,
+    em_teste: s.emTeste,
+    teste_acabou: s.testeAcabou,
   };
 }
 
@@ -316,10 +356,14 @@ function autenticar(ctx, req) {
   return eu;
 }
 
-/** Bloqueia quem não tem assinatura em dia (decisão só pelo banco). */
+/**
+ * Bloqueia quem não tem assinatura em dia nem teste grátis valendo (decisão só pelo banco). Teste grátis que acabou:
+ * o MESMO bloqueio (mesmo código), só a mensagem muda.
+ */
 function exigirLicenca(ctx, eu) {
-  if (!licencaAtiva(eu.conta, hojeBrasil(ctx.agora()))) {
-    falha(402, 'Assinatura inativa. Regularize o pagamento para continuar.', 'ASSINATURA_INATIVA');
+  const s = situacaoAcesso(eu.conta, ctx.agora());
+  if (!s.ativa) {
+    falha(402, s.testeAcabou ? MSG_TESTE_ACABOU : 'Assinatura inativa. Regularize o pagamento para continuar.', 'ASSINATURA_INATIVA');
   }
 }
 
@@ -341,8 +385,8 @@ function criarSuperAdmin(ctx, usuario, senha) {
 }
 
 module.exports = {
-  ACCESS_TTL_S, LIMITE_APARELHOS, LIMITE_EM_USO, USO_TTL_MS, reservarUso, liberarUso,
-  licencaAtiva, statusEfetivo, diasRestantes, emitirLicencaPara, contaPublica, perfisDaConta,
+  ACCESS_TTL_S, LIMITE_APARELHOS, LIMITE_EM_USO, USO_TTL_MS, OPCOES_TESTE_HORAS, MSG_TESTE_ACABOU, reservarUso, liberarUso,
+  situacaoAcesso, licencaAtiva, camposTeste, statusEfetivo, diasRestantes, emitirLicencaPara, contaPublica, perfisDaConta,
   registrar, entrar, renovar, sair, autenticar, tentarAutenticar, exigirLicenca,
   abrirSessao, revogarFamilia, criarSuperAdmin, marcarAcesso,
 };

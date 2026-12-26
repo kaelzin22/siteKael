@@ -38,6 +38,34 @@ deve atualizar este arquivo.
 - **Modo teste** (sem `ASAAS_API_KEY` e `NODE_ENV` ≠ production): `POST /v1/pagamento/simular` marca a
   cobrança atual como paga **pelo mesmo caminho do webhook**. Em produção essa rota responde 404.
 
+### Teste grátis (dado pelo admin)
+- Só o super admin dá, na aba **Clientes** (ícone de relógio na linha da conta), escolhendo **24, 48 ou 72 horas**,
+  com a senha dele: `PUT /v1/admin/clientes/:id` `{acao: 'teste_gratis', horas: 24|48|72, senha}`. Outro valor →
+  `400 DADOS_INVALIDOS`; conta bloqueada (`cancelada`) → `409 CONTA_BLOQUEADA` ("Desbloqueie a conta antes...").
+- Grava `contas.teste_ate` (ISO UTC) = **agora (relógio da nuvem) + N horas**, com precisão de hora. Dar de novo
+  **substitui** (conta a partir de agora, não soma). Não mexe em `status` nem em `pago_ate`.
+- Acesso = pago **ou** em teste: `licenca_ativa` ⇔ (conta `ativa` e hoje ≤ `pago_ate`) **ou** (conta não `cancelada`
+  e agora < `teste_ate`). Bloquear durante o teste trava na hora; desbloquear antes do fim volta ao mesmo `teste_ate`.
+- Licença assinada: `valido_ate` = o maior entre o fim do dia pago e `teste_ate` (o app trava **no instante** do fim
+  do teste, com ou sem internet; a proteção contra relógio voltado continua igual). Quando o acesso vem do teste (ou
+  o teste acabou e não há mês pago depois dele) a licença leva `teste: true` — o app sabe dar a mensagem do teste
+  mesmo sem internet.
+- Teste e pagamento não se misturam: pagar durante o teste credita +1 mês a partir de max(hoje, `pago_ate`) — as
+  horas do teste não são somadas. Conta já paga pode receber o teste (só faz diferença se acabar depois do pago).
+- Fim do teste = **o mesmo** que assinatura vencida (mesmo bloqueio, telas, pagamento e comportamento offline,
+  código `402 ASSINATURA_INATIVA`); a única diferença é o texto: **"Seu teste grátis acabou. Agora assine para
+  continuar usando."** (título da tela de pagamento "Seu teste grátis acabou"; sem internet, no login:
+  "... Conecte-se à internet para assinar.").
+- Campos novos na conta (sessão, `/v1/eu`, `GET /v1/pagamento`, `EstadoLogin.conta`, lista do admin):
+  `teste_ate` (ISO ou `null`), `em_teste` (o acesso agora vem do teste), `teste_acabou` (acabou e a conta não tem
+  acesso por pagamento).
+- Durante o teste: aviso pequeno no canto de baixo, à direita ("Teste grátis: faltam N horas" / "falta 1 dia" /
+  "menos de 1 hora"; dias só quando faltam ≤ 2 dias), clique leva ao pagamento. Na aba Clientes: situação
+  "Teste grátis", filtro "Em teste" e "Teste até dd/mm hh:mm" (horário de Brasília). Os limites de computadores
+  (5 com a conta, 3 usando ao mesmo tempo) valem igual.
+- Demonstração (`mock-cc.js`): conta fictícia "Malharia Nova Era" em teste e itens "Teste grátis: faltam 5 horas" /
+  "Teste grátis: acabar em 10 segundos" no painel Demonstração.
+
 ### API da nuvem (mudanças)
 | Rota | v3 |
 |---|---|
@@ -53,8 +81,8 @@ deve atualizar este arquivo.
 | `DELETE /v1/perfis/:id` | excluir (registros mantêm o nome). Exige licença ativa |
 | `GET /v1/pagamento` | `{status, pago_ate, dias_restantes, licenca_ativa, valor_centavos, cobranca_atual, modo_teste, historico:[{pago_em, valor_centavos, forma, referencia}]}` |
 | `POST /v1/pagamento/simular` | só modo teste → `{ok, pago_ate}` |
-| `PUT /v1/admin/clientes/:conta_id` | `{acao, senha, pago_ate?, observacao?}` — **`senha` do admin obrigatória** (`SENHA_INCORRETA`). `acao`: `mais_um_mes` (+1 mês a partir de max(hoje,pago_ate), status ativa), `bloquear` (status `cancelada`), `desbloquear` (status ativa se pago_ate ≥ hoje, senão continua bloqueado até pagar), `definir_vencimento` (`pago_ate` YYYY-MM-DD), `observacao` |
-| `GET /v1/admin/clientes` | `[{conta_id, nome, usuario, perfis:[nome], status, pago_ate, dias_restantes, licenca_ativa, aparelhos, cortes, ultimo_pagamento, criado_em, ultimo_acesso, observacao}]` |
+| `PUT /v1/admin/clientes/:conta_id` | `{acao, senha, pago_ate?, observacao?}` — **`senha` do admin obrigatória** (`SENHA_INCORRETA`). `acao`: `mais_um_mes` (+1 mês a partir de max(hoje,pago_ate), status ativa), `bloquear` (status `cancelada`), `desbloquear` (status ativa se pago_ate ≥ hoje, senão continua bloqueado até pagar), `definir_vencimento` (`pago_ate` YYYY-MM-DD), `observacao`, `teste_gratis` (`horas`: 24, 48 ou 72 — ver "Teste grátis") |
+| `GET /v1/admin/clientes` | `[{conta_id, nome, usuario, perfis:[nome], status, pago_ate, dias_restantes, licenca_ativa, teste_ate, em_teste, teste_acabou, aparelhos, cortes, ultimo_pagamento, criado_em, ultimo_acesso, observacao}]` |
 
 Cortes: campos `entrada_por`, `saida_por`, `alterado_por` (texto, nome do perfil, ≤40) enviados pelo app.
 
@@ -344,7 +372,9 @@ quem os ignora) e decisões que não estavam escritas. Onde o resto do documento
   `status` mostrado é o efetivo: conta `ativa` com `pago_ate` < hoje aparece `atrasada` mesmo antes da rotina.
   `dias_restantes` = dias de hoje (Brasília) até `pago_ate`, mínimo 0 (0 = vence hoje); `null` sem `pago_ate`
   e para o super admin (que também recebe `pago_ate: null`).
-- Licença: payload `{conta_id, perfil_id: null, device_id, status, valido_ate, emitido_em}` (é da conta + computador).
+- Licença: payload `{conta_id, perfil_id: null, device_id, status, valido_ate, emitido_em}` (é da conta + computador),
+  mais `teste: true` quando o acesso vem do teste grátis (ou o teste acabou). Coluna `contas.teste_ate` (migração
+  `ALTER TABLE` em `migrar`, bancos antigos ganham a coluna vazia).
 - `PUT /v1/conta` → `{conta}`. `POST /v1/conta/senha` → `{ok}` e revoga as outras sessões **da conta**.
 - `POST /v1/perfis` → `{id, nome, criado_em}`; `PUT /v1/perfis/:id` → idem; `DELETE` → `{ok}`. Nome 1–40,
   único na conta sem diferenciar maiúsculas nem acentos ("Kátia" = "katia"; caracteres invisíveis/de controle são
@@ -380,11 +410,12 @@ quem os ignora) e decisões que não estavam escritas. Onde o resto do documento
 - Códigos de erro: `DADOS_INVALIDOS`, `JSON_INVALIDO`, `CORPO_GRANDE` (413), `USUARIO_EXISTE`, `PERFIL_EXISTE` (409),
   `SENHA_INCORRETA` (401 no login, 400 em troca de senha/ação do admin), `NAO_AUTENTICADO`, `SESSAO_INVALIDA`,
   `SESSAO_REVOGADA` (401), `ASSINATURA_INATIVA` (402), `LIMITE_APARELHOS`, `LIMITE_PERFIS`, `PROIBIDO` (403),
+  `CONTA_BLOQUEADA` (409, teste grátis para conta bloqueada),
   `NAO_ENCONTRADO` (404), `METODO_INVALIDO` (405), `MUITAS_TENTATIVAS` (429), `ERRO_PAGAMENTO` (502),
   `NAO_PRECISA_PAGAR`, `NAO_AUTORIZADO` (webhook), `ERRO_INTERNO`.
 - Variáveis: `PORT` (3000), `DATA_DIR` (`nuvem/dados`), `ADMIN_USUARIO`/`ADMIN_SENHA` (padrão de dev
   `mickael2254`, com aviso), `MENSALIDADE_CENTAVOS` (**9990**), `ASAAS_API_KEY`, `ASAAS_BASE_URL`,
-  `ASAAS_WEBHOOK_TOKEN`, `SEGREDO_TOKENS`, `LICENCA_CHAVE_PRIVADA`, `CONFIAR_PROXY=1`, `NODE_ENV=production`.
+  `ASAAS_WEBHOOK_TOKEN`, `SEGREDO_TOKENS`, `LICENCA_CHAVE_PRIVADA`, `CONFIAR_PROXY=1`, `HOST` (padrão 127.0.0.1 com `CONFIAR_PROXY=1`), `NODE_ENV=production`.
 - Rodar: `cd nuvem && npm start`. Testes: `cd nuvem && npm test`.
 
 ### App (Electron)

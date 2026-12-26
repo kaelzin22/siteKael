@@ -7,6 +7,7 @@
   const cc = () => window.cc;
   const INTERVALO_MS = 5000;
   const VALOR_PADRAO = 9990;
+  const MSG_TESTE_ACABOU = 'Seu teste grátis acabou. Agora assine para continuar usando.';
 
   const BENEFICIOS = [
     'Lançamentos e retiradas ilimitados',
@@ -32,9 +33,11 @@
     if (est.pago_ate) return UI.diasEntre(UI.hojeBrasil(), est.pago_ate);
     return typeof est.dias_restantes === 'number' ? est.dias_restantes : null;
   }
-  const estaVencida = (est) => est.licenca_ativa === false || est.status === 'atrasada' || (est.pago_ate && est.pago_ate < UI.hojeBrasil());
+  const estaVencida = (est) => !est.em_teste && (est.licenca_ativa === false || est.status === 'atrasada' || (est.pago_ate && est.pago_ate < UI.hojeBrasil()));
   function situacao(est) {
     if (est.status === 'cancelada') return ['Bloqueada', 'perigo'];
+    if (est.em_teste) return ['Teste grátis', 'aviso'];
+    if (est.teste_acabou) return ['Teste grátis acabou', 'perigo'];
     if (est.status === 'pendente' && !est.pago_ate) return ['Aguardando pagamento', 'aviso'];
     if (estaVencida(est)) return ['Vencida', 'perigo'];
     if (est.status === 'ativa' || est.licenca_ativa) return ['Ativa', 'estoque'];
@@ -53,15 +56,18 @@
     // "obrigatório" = o sistema está travado até pagar. Senão é um pagamento antecipado (Configurações → Assinatura).
     const obrigatorio = !podeVoltar || !!login.precisaPagar;
     let vivo = true, confirmado = false, timer = null, pagoAteInicial = conta.pago_ate || null, historicoInicial = null, carregado = false;
+    // Travado porque o teste grátis acabou (e não pagou depois): a ÚNICA diferença é a mensagem.
+    const testeAcabou = obrigatorio && !!conta.teste_acabou;
 
     const lado = h('section', { class: 'pag-resumo' }, carregando());
     const direita = h('section', { class: 'pag-form cartao' }, carregando());
-    const aviso = venceu
+    const aviso = venceu || testeAcabou
       ? h('div', { class: 'pag-alerta', attrs: { role: 'alert' } }, icone('cadeado', 20), h('div', null,
-          h('strong', { text: 'O sistema está travado até o pagamento.' }),
+          h('strong', { text: testeAcabou ? MSG_TESTE_ACABOU : 'O sistema está travado até o pagamento.' }),
           h('span', { text: ' Seus registros continuam guardados. Assim que o pagamento cair, tudo é liberado na hora, sem precisar fazer mais nada.' })))
       : null;
-    const titulo = novaConta ? 'Falta pouco! Ative sua assinatura'
+    const titulo = testeAcabou ? 'Seu teste grátis acabou'
+      : novaConta ? 'Falta pouco! Ative sua assinatura'
       : venceu ? 'Sua assinatura venceu'
         : !obrigatorio ? 'Pagar mensalidade'
           : 'Sua assinatura precisa ser ativada';
@@ -119,14 +125,16 @@
       if (!novo) { try { novo = await cc().estadoLogin(); } catch { novo = null; } }
       if (!vivo) return;
       const ate = pagoAte || (novo && novo.conta && novo.conta.pago_ate);
+      // Liberado pelo teste grátis que o administrador deu (não por pagamento): diz isso.
+      const teste = !!(novo && novo.conta && novo.conta.em_teste && novo.conta.teste_ate);
       const bSeguir = botao({ texto: novo && novo.perfilAtual ? 'Voltar ao sistema' : 'Continuar', icone: 'direita', classe: 'btn-pri btn-grande', attrs: { 'data-foco': '' } });
       limpar(direita).append(h('div', { class: 'pag-ok', attrs: { role: 'status' } },
         h('span', { class: 'pag-ok-ic' }, icone('check', 40)),
-        h('h2', { text: 'Pagamento confirmado!' }),
-        h('p', { text: ate ? `Sistema liberado até ${fmtData(ate)}.` : 'Sistema liberado.' }),
+        h('h2', { text: teste ? 'Teste grátis liberado!' : 'Pagamento confirmado!' }),
+        h('p', { text: teste ? `Sistema liberado até ${UI.fmtDataHoraBrasil(novo.conta.teste_ate)} (horário de Brasília).` : ate ? `Sistema liberado até ${fmtData(ate)}.` : 'Sistema liberado.' }),
         bSeguir,
         h('span', { class: 'pag-ok-auto', text: 'Continuando automaticamente...' })));
-      toast('Pagamento confirmado! Sistema liberado.');
+      toast(teste ? 'Teste grátis liberado.' : 'Pagamento confirmado! Sistema liberado.');
       bSeguir.focus();
       let foi = false;
       const seguir = () => { if (foi || !vivo) return; foi = true; UI.app.aposPagamento(novo); };
@@ -157,7 +165,10 @@
         carregado = true;
       }
       // Conta bloqueada pelo administrador: não dizer "venceu" (pode ter dias pagos sobrando).
-      if (est.status === 'cancelada' && obrigatorio) { const t = raiz.querySelector('.pag-h1'); if (t) t.textContent = 'Sua conta está bloqueada'; }
+      if (est.status === 'cancelada' && obrigatorio) {
+        const t = raiz.querySelector('.pag-h1'); if (t) t.textContent = 'Sua conta está bloqueada';
+        const a = testeAcabou && raiz.querySelector('.pag-alerta strong'); if (a) a.textContent = 'O sistema está travado até o pagamento.';
+      }
       desenharResumo(lado, est);
       if (est.cobranca_atual) desenharCobranca(direita, est.cobranca_atual, est);
       else desenharEscolha(direita, est);
@@ -202,7 +213,30 @@
         h('div', { class: 'grade-2' }, cDoc, cNome),
         erro, bGerar);
       const inpDoc = cDoc.querySelector('input');
-      inpDoc.addEventListener('input', () => { inpDoc.value = mascaraDoc(inpDoc.value); });
+      // Corrigir no meio (setas + Backspace num dígito): reformatar jogava o cursor para o fim e o próximo número
+      // entrava lá ("123.456.789-09" → Backspace no 3 → digita 9 → "124.567.890-99", CPF errado sem aviso). Agora o
+      // cursor fica onde estava, contado em dígitos (como no campo de data), e Backspace logo depois de um "." / "-"
+      // apaga o número vizinho (o separador voltaria sozinho). Nada é completado com zero.
+      let digitosAntes = '';
+      inpDoc.addEventListener('focus', () => { digitosAntes = inpDoc.value.replace(/\D/g, ''); });
+      inpDoc.addEventListener('input', (e) => {
+        const apagando = !!(e && typeof e.inputType === 'string' && e.inputType.startsWith('delete'));
+        const noFim = inpDoc.selectionStart == null || inpDoc.selectionEnd === inpDoc.value.length;
+        let antes = inpDoc.value.slice(0, inpDoc.selectionStart == null ? inpDoc.value.length : inpDoc.selectionStart).replace(/\D/g, '').length;
+        let d = inpDoc.value.replace(/\D/g, '');
+        if (apagando && d === digitosAntes) {
+          if (e.inputType === 'deleteContentBackward' && antes > 0) { d = d.slice(0, antes - 1) + d.slice(antes); antes -= 1; }
+          else if (e.inputType === 'deleteContentForward') d = d.slice(0, antes) + d.slice(antes + 1);
+        }
+        d = d.slice(0, 14);
+        inpDoc.value = mascaraDoc(d);
+        digitosAntes = d;
+        if (!noFim && document.activeElement === inpDoc) {
+          let pos = 0;
+          for (let n = 0; pos < inpDoc.value.length && n < Math.min(antes, d.length); pos++) if (/\d/.test(inpDoc.value[pos])) n++;
+          inpDoc.setSelectionRange(pos, pos);
+        }
+      });
       form.addEventListener('submit', async (e) => {
         e.preventDefault();
         const dig = form.cpf_cnpj.value.replace(/\D/g, '');

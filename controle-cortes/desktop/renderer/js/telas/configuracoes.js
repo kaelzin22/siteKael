@@ -16,6 +16,9 @@
 
   function render(alvo, ctx) {
     const login = ctx.login;
+    // A seção aberta da última vez é desta conta: outra conta aberta na mesma janela começa em "Conta".
+    const contaId = login && login.conta ? login.conta.id || login.conta.usuario : null;
+    if (memoria.conta !== contaId) { memoria.conta = contaId; memoria.secao = 'conta'; }
     const conteudo = h('div', { class: 'config-conteudo' });
     const cabConta = h('div', { class: 'config-menu-perfil' });
     function desenharCab() {
@@ -34,9 +37,12 @@
       menu.querySelectorAll('.config-item').forEach((x) => x.classList.toggle('ativo', x === b));
       abrir();
     }));
-    const ctx2 = { ...ctx, desenharCab };
+    // Assinatura aberta sem internet: carrega de novo quando a sincronização voltar a funcionar (antes ficava com o
+    // histórico vazio, "Nenhum pagamento ainda", até sair e voltar). Na 2ª tentativa sem sucesso não repete o aviso.
+    let assinaturaFalhou = false, repetindo = false;
+    const ctx2 = { ...ctx, desenharCab, assinaturaFalhou: () => { assinaturaFalhou = true; }, avisarErro: () => !repetindo };
     let secao = null; // o que a seção aberta devolveu (ex.: conta → {contaMudou})
-    function abrir() { limpar(conteudo); secao = ({ conta, perfis, backup, computadores, assinatura })[memoria.secao](conteudo, ctx2); }
+    function abrir() { assinaturaFalhou = false; limpar(conteudo); secao = ({ conta, perfis, backup, computadores, assinatura })[memoria.secao](conteudo, ctx2); }
     abrir();
     // A conta mudou em outro lugar (chegou pela sincronização: admin deu +1 mês, pagamento caiu, nome trocado em outro
     // computador): o cabeçalho e a seção aberta não podem ficar com o valor antigo — "Salvar nome" com o nome antigo
@@ -53,6 +59,7 @@
     }
     // Fim de uma sincronização: a seção que mostra dados só da nuvem (Computadores) se atualiza.
     function sincronizou() {
+      if (alvo.isConnected && memoria.secao === 'assinatura' && assinaturaFalhou) { repetindo = true; abrir(); repetindo = false; return; }
       if (alvo.isConnected && secao && typeof secao.sincronizou === 'function') secao.sincronizou();
     }
     return { contaMudou, perfisMudaram, sincronizou };
@@ -139,7 +146,9 @@
       cont.textContent = `${l.length} de ${LIM} perfis`;
       cont.classList.toggle('cheio', l.length >= LIM);
       const devolverFoco = UI.guardarFocoLinha(lista); // renomeou: o foco volta para o "Renomear" do mesmo perfil
-      const focoNaLista = lista.contains(document.activeElement); // excluiu (teclado): o botão some com a linha
+      // Excluiu (teclado): o botão some com a linha. Criou (teclado): o "Criar perfil" que recebeu o foco de volta é
+      // trocado por um novo — sem isto o foco ia parar no corpo da página e o Tab recomeçava do topo.
+      const focoNaLista = lista.contains(document.activeElement) || area.contains(document.activeElement);
       limpar(lista);
       if (!l.length) lista.appendChild(estadoVazio({ icone: 'usuario', titulo: 'Nenhum perfil ainda' }));
       l.forEach((p) => {
@@ -304,11 +313,17 @@
     alvo.append(
       cartao('Assinatura', 'Situação da mensalidade. O pagamento é liberado automaticamente assim que cai.', corpo),
       cartao('Histórico de pagamentos', null, hist));
-    let e;
+    let e, semNuvem = false;
+    const avisar = !ctx.avisarErro || ctx.avisarErro(); // lido agora: a resposta chega depois
     try { e = await cc().pagamento.estado(); }
     catch (err) {
       if (UI.app.tratarErro(err, true)) return; // sessão encerrada etc.: a tela já mudou (com um aviso só)
-      e = { status: ctx.login.conta.status, pago_ate: ctx.login.conta.pago_ate, dias_restantes: ctx.login.conta.dias_restantes, historico: [] }; toast(err.message, 'erro');
+      const lc = ctx.login.conta;
+      e = { status: lc.status, pago_ate: lc.pago_ate, dias_restantes: lc.dias_restantes, teste_ate: lc.teste_ate, em_teste: lc.em_teste, teste_acabou: lc.teste_acabou, historico: [] };
+      semNuvem = true;
+      if (!alvo.isConnected) return;
+      if (ctx.assinaturaFalhou) ctx.assinaturaFalhou();
+      if (avisar) toast(err.message, 'erro');
     }
     const P = UI.telas.pagamento;
     const [nomeSit, tipoSit] = P.situacao(e);
@@ -318,13 +333,20 @@
     const pct = typeof d === 'number' ? Math.max(0, Math.min(100, Math.round((d / 31) * 100))) : 0;
     barra.style.width = pct + '%';
     const nivel = typeof d !== 'number' || d < 0 || vencida ? 'perigo' : d <= 3 ? 'perigo' : d <= 7 ? 'aviso' : 'ok';
+    // Teste grátis (dado pelo administrador): mostra até quando vai (dia e hora de Brasília) no lugar do "pago até".
+    const teste = e.em_teste && e.teste_ate ? (UI.app.textoTeste(e.teste_ate) || 'Teste grátis') : null;
+    const textoForte = teste ? teste
+      : e.teste_acabou ? 'Teste grátis acabou'
+        : typeof d === 'number' ? (vencida || d < 0 ? 'Vencida' : d === 0 ? 'Vence hoje' : d === 1 ? 'Falta 1 dia' : `Faltam ${UI.fmtNum(d)} dias`) : 'Sem pagamento ainda';
+    const textoSub = teste ? `Teste grátis até ${UI.fmtDataHoraBrasil(e.teste_ate)} (horário de Brasília)`
+      : e.pago_ate ? `Pago até ${fmtData(e.pago_ate)}` : e.teste_acabou ? 'Agora assine para continuar usando.' : 'Faça o primeiro pagamento para liberar.';
     limpar(corpo).append(
       h('div', { class: 'assin-topo' },
         h('div', { class: ['contagem', 'contagem-' + nivel] },
           h('span', { class: 'contagem-num', text: typeof d === 'number' ? UI.fmtNum(Math.max(0, d)) : '—' }),
           h('div', { class: 'contagem-txt' },
-            h('strong', { text: typeof d === 'number' ? (vencida || d < 0 ? 'Vencida' : d === 0 ? 'Vence hoje' : d === 1 ? 'Falta 1 dia' : `Faltam ${UI.fmtNum(d)} dias`) : 'Sem pagamento ainda' }),
-            h('span', { text: e.pago_ate ? `Pago até ${fmtData(e.pago_ate)}` : 'Faça o primeiro pagamento para liberar.' }),
+            h('strong', { text: textoForte }),
+            h('span', { text: textoSub }),
             h('span', { class: 'contagem-barra' }, barra))),
         h('div', { class: 'assin-grade' },
           h('div', { class: 'info' }, h('span', { class: 'rotulo-peq', text: 'Situação' }), selo(nomeSit, tipoSit)),
@@ -337,6 +359,8 @@
 
     const l = Array.isArray(e.historico) ? e.historico : [];
     limpar(hist);
+    // Sem resposta da nuvem o histórico é desconhecido: "Nenhum pagamento ainda" era falso para quem já pagou.
+    if (semNuvem) { hist.appendChild(estadoVazio({ icone: 'nuvemOff', titulo: 'Não foi possível carregar o histórico', texto: 'Sem conexão com a nuvem agora. O histórico aparece sozinho quando a internet voltar.' })); return; }
     if (!l.length) { hist.appendChild(estadoVazio({ icone: 'documento', titulo: 'Nenhum pagamento ainda', texto: 'Os pagamentos confirmados aparecem aqui.' })); return; }
     const FORMAS = { PIX: 'Pix', BOLETO: 'Boleto', MANUAL: 'Liberação manual', ADMIN: 'Liberação manual' };
     hist.append(
