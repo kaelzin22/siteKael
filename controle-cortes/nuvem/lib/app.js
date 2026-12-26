@@ -130,7 +130,8 @@ function criarNuvem(sobrescrever = {}) {
   // errado só aparecia no primeiro e-mail que não chegava.
   const emailOk = (e) => { try { validarEmail(e); return true; } catch { return false; } };
   if (!config.adminPadrao) {
-    if (!/^[A-Za-z0-9._-]{3,40}$/.test(config.adminUsuario)) falhaConfig(`ADMIN_USUARIO="${String(config.adminUsuario).slice(0, 40)}" não serve: use de 3 a 40 letras sem acento, números, ponto, "-" ou "_" (sem espaço e sem @; ex.: bn.admin).`);
+    // Mesma regra do programa (desktop/lib/store.js): só pontos ("...") o programa recusa — o admin nunca entraria (QA 25).
+    if (!/^[A-Za-z0-9._-]{3,40}$/.test(config.adminUsuario) || /^\.+$/.test(config.adminUsuario)) falhaConfig(`ADMIN_USUARIO="${String(config.adminUsuario).slice(0, 40)}" não serve: use de 3 a 40 letras sem acento, números, ponto, "-" ou "_" (sem espaço e sem @; ex.: bn.admin).`);
     if (String(config.adminSenha).length < 6 || String(config.adminSenha).length > 200) falhaConfig('ADMIN_SENHA precisa ter de 6 a 200 caracteres (use uma senha forte, com 12 ou mais).');
   }
   if (config.adminEmail && !emailOk(config.adminEmail)) falhaConfig('ADMIN_EMAIL não é um e-mail válido (ex.: dono@gmail.com).');

@@ -28,9 +28,17 @@ async function baixarChave(endereco, { fetch = globalThis.fetch } = {}) {
   const base = validarEnderecoNuvem(endereco);
   let resp;
   try {
-    resp = await fetch(base + '/v1/licenca/chave-publica', { signal: AbortSignal.timeout(20_000) });
-  } catch {
+    // Sem seguir redirecionamento (QA 25): o programa instalado usa ESTE endereço, e num redirecionamento 301/302 o
+    // "entrar" (POST) vira GET e ninguém consegue abrir a conta — a conferência passava. Também evita cair num http://.
+    resp = await fetch(base + '/v1/licenca/chave-publica', { redirect: 'manual', signal: AbortSignal.timeout(20_000) });
+  } catch (e) {
+    const { erroDeCertificado } = require('../lib/api');
+    if (erroDeCertificado(e)) throw new Error(`O certificado https de ${base} foi recusado (endereço errado, domínio ainda sem certificado ou a data deste computador errada). Nada foi baixado.`);
     throw new Error(`Não consegui falar com ${base}. Confira o endereço, a internet e se a nuvem está no ar (o primeiro acesso pode demorar).`);
+  }
+  if (resp.status >= 300 && resp.status < 400) {
+    const destino = String(resp.headers.get('location') || '').slice(0, 200);
+    throw new Error(`${base} redireciona para ${destino || 'outro endereço'}. Use o endereço FINAL da nuvem (o mesmo do URL_PUBLICA) no npm run definir-nuvem e no npm run copiar-chave: com redirecionamento o programa instalado não consegue entrar.`);
   }
   const dados = await resp.json().catch(() => null);
   if (!resp.ok || !dados || typeof dados.chave_publica !== 'string') {

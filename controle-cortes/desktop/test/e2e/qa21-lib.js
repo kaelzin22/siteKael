@@ -6,6 +6,8 @@ const L = require('./qa2-lib');
 
 process.env.ASAAS_API_KEY = ''; // modo teste (Simular pagamento)
 delete process.env.NODE_ENV;
+delete process.env.RENDER; // QA 25: na "Render" a nuvem é produção e não sobe sem as variáveis de lá
+delete process.env.ADMIN_USUARIO; delete process.env.ADMIN_SENHA; // os testes entram com o admin padrão de desenvolvimento
 const { criarNuvem } = require('../../../nuvem/lib/app');
 const { NUVEM_TESTE } = require('../ajuda');
 

@@ -104,14 +104,17 @@ async function acao(ctx, euAuth, contaId, corpo, { antesDeConferir = () => {}, a
         if (corpo.pago_ate >= hoje) status = 'ativa';
         else status = status === 'pendente' ? 'pendente' : 'atrasada';
       }
-      db.prepare('UPDATE contas SET pago_ate = ?, status = ? WHERE id = ?').run(corpo.pago_ate, status, conta.id);
+      // QA 25: o admin decidiu o vencimento — a marca de estorno sai (senão, meses depois, ao vencer normalmente, a
+      // mensagem ainda seria "Pagamento estornado").
+      db.prepare('UPDATE contas SET pago_ate = ?, status = ?, estornado_em = NULL WHERE id = ?').run(corpo.pago_ate, status, conta.id);
     } else if (tipo === 'teste_gratis') {
       if (!OPCOES_TESTE_HORAS.includes(corpo.horas)) falha(400, 'Escolha 24, 48 ou 72 horas de teste grátis.', 'DADOS_INVALIDOS');
       if (conta.status === 'cancelada') {
         falha(409, 'Esta conta está bloqueada. Desbloqueie a conta antes de dar o teste grátis.', 'CONTA_BLOQUEADA');
       }
       const ate = new Date(ctx.agora().getTime() + corpo.horas * 3600_000).toISOString();
-      db.prepare('UPDATE contas SET teste_ate = ? WHERE id = ?').run(ate, conta.id);
+      // Teste dado depois de um estorno: ao acabar, a mensagem é "Seu teste grátis acabou" (QA 25), não a do estorno.
+      db.prepare('UPDATE contas SET teste_ate = ?, estornado_em = NULL WHERE id = ?').run(ate, conta.id);
     } else if (tipo === 'observacao') {
       db.prepare('UPDATE contas SET observacao = ? WHERE id = ?').run(texto(corpo.observacao, 'a observação', { max: 500 }), conta.id);
     }

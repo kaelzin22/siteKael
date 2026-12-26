@@ -96,8 +96,10 @@ Riscos que continuam (conhecidos e aceitos por enquanto):
   seguintes são recontados; mês dado pelo admin fica). Sem acesso: sync/perfis 402 com "Pagamento estornado. Para
   continuar usando, faça um novo pagamento.", licença nova já vencida (com `estornado: true` assinado) e o teste grátis
   em andamento acaba junto. Estorno antes do aviso de pagamento (fora de ordem) impede o crédito. Contestação ganha
-  (`PAYMENT_AWAITING_CHARGEBACK_REVERSAL`), estorno negado (`PAYMENT_REFUND_DENIED`) ou `PAYMENT_RESTORED` devolvem o
-  mês (uma vez). Limite: o computador que está aberto e **sem internet** só trava na próxima conexão ou quando a
+  (`PAYMENT_AWAITING_CHARGEBACK_REVERSAL`) ou estorno negado (`PAYMENT_REFUND_DENIED`) devolvem o mês (uma vez) — cada
+  um só desfaz o PRÓPRIO motivo (QA 25: estorno feito + contestação ganha não devolve o mês; aviso de contestação que
+  chega depois da vitória não trava de novo); "recebimento em dinheiro desfeito" volta a valer quando a mesma cobrança é
+  paga de novo. `PAYMENT_RESTORED` (cobrança apagada restaurada, em aberto) não devolve nada. Limite: o computador que está aberto e **sem internet** só trava na próxima conexão ou quando a
   licença dele vencer (no máximo o `pago_ate` que ele já tinha).
 - **Computador compartilhado (mesmo usuário do Windows)**: quem mexe nos arquivos da conta pode trocar o
   `senha_hash` do `dados.json` por um de senha que ele conhece, abrir a conta sem internet e, ao reconectar, a

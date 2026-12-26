@@ -24,9 +24,12 @@ function criarAmbiente(nome) {
 
 // QA 19: a nuvem dos testes é a de verdade (lib/app.js) com e-mails em arquivo (GET /v1/dev/emails) e os limites
 // novos da QA 17 folgados (nuvem-e2e.js). Os e-mails (códigos, "Permitir") são lidos pela rota de teste.
+// Sempre fora de produção (QA 25): uma ASAAS_API_KEY, RENDER ou ADMIN_* esquecidos no terminal faziam a nuvem de teste
+// se achar em produção e não subir (conferências do lançamento) ou trocavam a senha do admin que os testes usam.
+const AMBIENTE_TESTE = { NODE_ENV: '', RENDER: '', ASAAS_API_KEY: '', ADMIN_USUARIO: '', ADMIN_SENHA: '', EMAIL_MODO: 'arquivo', URL_PUBLICA: '' };
 async function iniciarNuvem(amb) {
   const p = spawn(process.execPath, ['--no-warnings', path.join(__dirname, 'nuvem-e2e.js')], {
-    cwd: NUVEM, env: { ...process.env, DATA_DIR: amb.dataDir, PORT: String(amb.porta), NODE_ENV: '', EMAIL_MODO: 'arquivo', URL_PUBLICA: '' }, stdio: ['ignore', 'pipe', 'pipe'],
+    cwd: NUVEM, env: { ...process.env, ...AMBIENTE_TESTE, DATA_DIR: amb.dataDir, PORT: String(amb.porta) }, stdio: ['ignore', 'pipe', 'pipe'],
   });
   amb.nuvem = p;
   const out = fs.createWriteStream(path.join(amb.dir, 'nuvem.log'), { flags: 'a' });

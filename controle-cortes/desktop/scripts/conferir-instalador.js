@@ -26,7 +26,7 @@ function arquivos(pasta) {
 function conferir(base = DESKTOP) {
   const problemas = [];
   const pem = (() => { try { return fs.readFileSync(path.join(base, 'lib', 'licenca-publica.pem'), 'utf8'); } catch { return null; } })();
-  if (!pem) problemas.push('Falta a chave pública da licença em desktop/lib/licenca-publica.pem (npm run copiar-chave <arquivo>).');
+  if (!pem) problemas.push('Falta a chave pública da licença em desktop/lib/licenca-publica.pem (npm run copiar-chave https://<endereço da nuvem>).');
   else {
     try {
       const k = crypto.createPublicKey(pem);

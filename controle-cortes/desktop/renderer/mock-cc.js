@@ -923,13 +923,13 @@
         else if (acao === 'desbloquear') x.status = statusPelaData();
         else if (acao === 'definir_vencimento') {
           if (!/^\d{4}-\d{2}-\d{2}$/.test(pago_ate || '')) throw falha('Data de vencimento inválida.', 'DADOS_INVALIDOS');
-          x.pago_ate = pago_ate;
+          x.pago_ate = pago_ate; x.estornado = false; // como a nuvem (QA 25): o admin decidiu, a marca de estorno sai
           if (x.status !== 'cancelada') x.status = statusPelaData();
         } else if (acao === 'teste_gratis') {
           // Como a nuvem: 24/48/72 h a partir de agora, substitui o anterior; conta bloqueada é recusada.
           if (![24, 48, 72].includes(horas)) throw falha('Escolha 24, 48 ou 72 horas de teste grátis.', 'DADOS_INVALIDOS');
           if (x.status === 'cancelada') throw falha('Esta conta está bloqueada. Desbloqueie a conta antes de dar o teste grátis.', 'CONTA_BLOQUEADA');
-          x.teste_ate = new Date(Date.now() + horas * 3600e3).toISOString();
+          x.teste_ate = new Date(Date.now() + horas * 3600e3).toISOString(); x.estornado = false;
         } else if (acao === 'observacao') x.observacao = String(observacao || '').slice(0, 300);
         else throw falha('Ação inválida.', 'DADOS_INVALIDOS');
         if (real && sessao && sessao.usuario === real.usuario) emitirSync();

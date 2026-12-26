@@ -245,10 +245,13 @@ test('mês dado pelo admin continua quando o pagamento é estornado', async (t) 
 
 test('contestação ganha / estorno negado devolvem o acesso (uma vez só)', async (t) => {
   const { n, webhook, pagar, banco, sync } = await cenario(t);
-  for (const desfaz of ['PAYMENT_AWAITING_CHARGEBACK_REVERSAL', 'PAYMENT_REFUND_DENIED', 'PAYMENT_RESTORED']) {
+  // QA 25: cada "desfeito" desfaz só o próprio motivo; PAYMENT_RESTORED (cobrança apagada restaurada) não devolve nada.
+  for (const [tira, desfaz] of [['PAYMENT_CHARGEBACK_REQUESTED', 'PAYMENT_AWAITING_CHARGEBACK_REVERSAL'], ['PAYMENT_REFUND_IN_PROGRESS', 'PAYMENT_REFUND_DENIED']]) {
     const s = await n.registrar();
     const pid = await pagar(s);
-    await webhook('PAYMENT_CHARGEBACK_REQUESTED', pid);
+    await webhook(tira, pid);
+    await webhook('PAYMENT_RESTORED', pid);
+    assert.equal((await sync(s)).status, 402, 'PAYMENT_RESTORED não devolve o mês');
     assert.equal((await sync(s)).status, 402);
     await webhook(desfaz, pid);
     await webhook(desfaz, pid);

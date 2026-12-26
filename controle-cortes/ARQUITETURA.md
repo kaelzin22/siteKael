@@ -169,8 +169,9 @@ Conta aberta:
 - Campos novos na conta (sessão, `/v1/eu`, `GET /v1/pagamento`, `EstadoLogin.conta`, lista do admin):
   `teste_ate` (ISO ou `null`), `em_teste` (o acesso agora vem do teste), `teste_acabou` (acabou e a conta não tem
   acesso por pagamento).
-- Durante o teste: aviso pequeno no canto de baixo, à direita ("Teste grátis: faltam N horas" / "falta 1 dia" /
-  "menos de 1 hora"; dias só quando faltam ≤ 2 dias), clique leva ao pagamento. Na aba Clientes: situação
+- Durante o teste: aviso pequeno no canto de baixo, à direita, clique leva ao pagamento. Mais de 24 h: dias
+  arredondados para cima (pedido do dono: teste de 48 h = "Teste grátis: faltam 2 dias", 72 h = "faltam 3 dias"); nas
+  últimas 24 h: "faltam N horas" / "falta 1 hora" / "menos de 1 hora". Na aba Clientes: situação
   "Teste grátis", filtro "Em teste" e "Teste até dd/mm hh:mm" (horário de Brasília). Os limites de computadores
   (5 com a conta, 3 usando ao mesmo tempo) valem igual.
 - Demonstração (`mock-cc.js`): conta fictícia "Malharia Nova Era" em teste e itens "Teste grátis: faltam 5 horas" /
@@ -284,7 +285,7 @@ Dados locais: `userData/contas/<usuario>/dados.json`; backup em `Documentos/BN E
     Y vencem em até 7 dias · Z sem validade". Vazio: "Nenhum produto com data de validade." Atualiza quando o dia vira.
   - **Alerta de vencimento**: botão pequeno vermelho claro fixo no canto **inferior esquerdo** (todas as telas depois de
     entrar) quando algum produto em estoque tem validade ≤ hoje + 7 dias (inclui vencidos e "vence hoje"):
-    "N produtos em vencimento"; título/aria-label com "X vencidos · Y vencem em até 7 dias". Clique (ou Enter) abre
+    "N produtos em vencimento"; ao passar o mouse mostra só esse número (pedido do dono). Clique (ou Enter) abre
     Estoque → Vencimentos. Atualiza ao registrar, editar, dar baixa, excluir, carregar backup, sincronizar e quando o dia
     vira; some quando nada vence em 7 dias. Na demonstração fica acima do botão "Demonstração" (item "Validade:
     produtos vencendo" põe 4 produtos vencendo). Não cobre o aviso da assinatura (direita) nem os avisos (toasts).

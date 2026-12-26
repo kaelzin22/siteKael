@@ -122,8 +122,24 @@ const EVENTOS_ESTORNO = new Set([
   'PAYMENT_REFUNDED', 'PAYMENT_PARTIALLY_REFUNDED', 'PAYMENT_REFUND_IN_PROGRESS',
   'PAYMENT_CHARGEBACK_REQUESTED', 'PAYMENT_CHARGEBACK_DISPUTE', 'PAYMENT_RECEIVED_IN_CASH_UNDONE',
 ]);
-// Estorno desfeito: contestação ganha por nós (aguardando o repasse), estorno negado, cobrança restaurada.
-const EVENTOS_DESFAZ_ESTORNO = new Set(['PAYMENT_AWAITING_CHARGEBACK_REVERSAL', 'PAYMENT_REFUND_DENIED', 'PAYMENT_RESTORED']);
+// Estorno desfeito: contestação ganha por nós (aguardando o repasse), estorno negado.
+// QA 25: cada evento desfaz só o MESMO motivo (estorno negado não desfaz contestação e vice-versa): antes, estorno +
+// contestação + contestação ganha devolvia o mês a quem já tinha recebido o dinheiro de volta (mês grátis).
+// PAYMENT_RESTORED saiu: é "cobrança apagada restaurada" (volta a ficar em aberto, NÃO paga) — dava mês grátis depois
+// de um "recebimento em dinheiro desfeito".
+const MOTIVO_ESTORNO = {
+  PAYMENT_REFUNDED: 'reembolso', PAYMENT_PARTIALLY_REFUNDED: 'reembolso', PAYMENT_REFUND_IN_PROGRESS: 'reembolso',
+  PAYMENT_CHARGEBACK_REQUESTED: 'contestacao', PAYMENT_CHARGEBACK_DISPUTE: 'contestacao',
+  PAYMENT_RECEIVED_IN_CASH_UNDONE: 'dinheiro',
+};
+const MOTIVO_DESFAZ = { PAYMENT_AWAITING_CHARGEBACK_REVERSAL: 'contestacao', PAYMENT_REFUND_DENIED: 'reembolso' };
+// Marca (não é motivo ativo): a contestação deste pagamento já foi ganha. Um aviso de contestação que chegue depois
+// (fora de ordem/repetido com outro id) não trava de novo quem pagou.
+const CONTESTACAO_GANHA = 'contestacao_ganha';
+const lerMotivos = (reg) => (reg && reg.estorno_motivos ? reg.estorno_motivos.split(',').filter(Boolean) : []);
+const ativos = (motivos) => motivos.filter((m) => m !== CONTESTACAO_GANHA);
+const gravarMotivos = (db, pagamentoId, motivos) =>
+  db.prepare('UPDATE pagamentos SET estorno_motivos = ? WHERE pagamento_id = ?').run([...new Set(motivos)].join(',') || null, pagamentoId);
 
 /** Conta do pagamento: a da nossa cobrança; sem ela, o externalReference (nunca o super admin). */
 function contaDoPagamento(db, pagamento, cobranca) {
@@ -141,24 +157,31 @@ function contaDoPagamento(db, pagamento, cobranca) {
  * acesso → conta travada na hora (licença nova já vencida, sync 402) com a mensagem de estorno. Um teste grátis em
  * andamento acaba junto (o estorno não "ressuscita" o teste).
  */
-function estornar(ctx, pagamentoId, pagamento) {
+function estornar(ctx, pagamentoId, pagamento, motivo) {
   const db = ctx.db;
   const agora = ctx.agora();
   const agoraIso = agora.toISOString();
   const reg = db.prepare('SELECT rowid AS rid, * FROM pagamentos WHERE pagamento_id = ?').get(pagamentoId);
-  if (reg && reg.estornado_em) return { ok: true, repetido: true };
+  const motivos = lerMotivos(reg);
+  // A contestação deste pagamento já foi ganha: aviso de contestação atrasado não trava de novo (QA 25).
+  if (motivo === 'contestacao' && motivos.includes(CONTESTACAO_GANHA)) return { ok: true, ignorado: true };
+  if (reg && reg.estornado_em) { // já sem o mês: só anota o motivo (para "estorno negado" não desfazer a contestação)
+    gravarMotivos(db, pagamentoId, [...motivos, motivo]);
+    return { ok: true, repetido: true };
+  }
   if (!reg || !reg.recebido) {
     // O estorno chegou antes do aviso de pagamento (fora de ordem): guarda, para o pagamento não creditar quando chegar.
     if (reg) {
       db.prepare('UPDATE pagamentos SET estornado_em = ? WHERE pagamento_id = ?').run(agoraIso, pagamentoId);
+      gravarMotivos(db, pagamentoId, [...motivos, motivo]);
       return { ok: true, estornado: true };
     }
     const cobranca = db.prepare('SELECT conta_id, valor_centavos, forma, modo_teste FROM cobrancas WHERE id = ?').get(pagamentoId);
     const contaId = contaDoPagamento(db, pagamento, cobranca);
     if (!contaId) return { ok: true, ignorado: true };
-    db.prepare(`INSERT INTO pagamentos (pagamento_id, conta_id, pago_em, valor_centavos, forma, pago_ate, modo_teste, recebido, estornado_em)
-                VALUES (?, ?, ?, ?, ?, '', ?, 0, ?)`)
-      .run(pagamentoId, contaId, agoraIso, cobranca ? cobranca.valor_centavos : 0, cobranca ? cobranca.forma : '', cobranca && cobranca.modo_teste ? 1 : 0, agoraIso);
+    db.prepare(`INSERT INTO pagamentos (pagamento_id, conta_id, pago_em, valor_centavos, forma, pago_ate, modo_teste, recebido, estornado_em, estorno_motivos)
+                VALUES (?, ?, ?, ?, ?, '', ?, 0, ?, ?)`)
+      .run(pagamentoId, contaId, agoraIso, cobranca ? cobranca.valor_centavos : 0, cobranca ? cobranca.forma : '', cobranca && cobranca.modo_teste ? 1 : 0, agoraIso, motivo);
     return { ok: true, estornado: true };
   }
   const conta = db.prepare('SELECT pago_ate, status, teste_ate FROM contas WHERE id = ?').get(reg.conta_id);
@@ -198,15 +221,31 @@ function estornar(ctx, pagamentoId, pagamento) {
   db.prepare('UPDATE contas SET pago_ate = ?, status = ?, teste_ate = ?, estornado_em = CASE WHEN ? THEN ? ELSE estornado_em END WHERE id = ?')
     .run(novo, status, testeAte, cortou ? 1 : 0, agoraIso, reg.conta_id);
   db.prepare('UPDATE pagamentos SET estornado_em = ? WHERE pagamento_id = ?').run(agoraIso, pagamentoId);
+  gravarMotivos(db, pagamentoId, [...motivos, motivo]);
   console.warn(`[asaas] pagamento ${pagamentoId} estornado/contestado: conta ${reg.conta_id} agora paga até ${novo || '—'}.`);
   return { ok: true, estornado: true, pago_ate: novo };
 }
 
-/** Estorno desfeito (contestação ganha, estorno negado): o pagamento volta a valer — credita o mês de novo. */
-function desfazerEstorno(ctx, pagamentoId) {
+/**
+ * Estorno desfeito (contestação ganha, estorno negado, recebimento em dinheiro refeito): o pagamento volta a valer —
+ * credita o mês de novo. Só se o MESMO motivo o tirou e nenhum outro continua valendo (QA 25: estorno feito + contestação
+ * ganha não devolve o mês; o dinheiro já voltou para o cliente).
+ */
+function desfazerEstorno(ctx, pagamentoId, motivo) {
   const db = ctx.db;
   const reg = db.prepare('SELECT * FROM pagamentos WHERE pagamento_id = ?').get(pagamentoId);
-  if (!reg || !reg.estornado_em) return { ok: true, ignorado: true };
+  if (!reg) return { ok: true, ignorado: true };
+  const motivos = lerMotivos(reg);
+  const marca = motivo === 'contestacao' ? [CONTESTACAO_GANHA] : motivos.filter((m) => m === CONTESTACAO_GANHA);
+  const tinha = ativos(motivos);
+  // Sem motivo anotado (estornado antes da QA 25): vale como o mesmo motivo.
+  if (!reg.estornado_em || (tinha.length && !tinha.includes(motivo))) {
+    if (marca.length) gravarMotivos(db, pagamentoId, [...motivos, ...marca]);
+    return { ok: true, ignorado: true };
+  }
+  const restantes = tinha.filter((m) => m !== motivo);
+  gravarMotivos(db, pagamentoId, [...restantes, ...marca]);
+  if (restantes.length) return { ok: true, ignorado: true }; // ainda estornado por outro motivo
   if (!reg.recebido) { // o aviso de pagamento ainda não chegou: quando chegar, credita normalmente
     db.prepare('UPDATE pagamentos SET estornado_em = NULL WHERE pagamento_id = ?').run(pagamentoId);
     return { ok: true, ignorado: true };
@@ -236,12 +275,17 @@ function processarEventoPagamento(ctx, corpo) {
     if (db.prepare('SELECT 1 FROM eventos_asaas WHERE id = ?').get(eventoId)) return { ok: true, repetido: true };
     db.prepare('INSERT INTO eventos_asaas (id, recebido_em) VALUES (?, ?)').run(eventoId, ctx.agora().toISOString());
     if (!pagamentoId) return { ok: true, ignorado: true };
-    if (EVENTOS_ESTORNO.has(evento)) return estornar(ctx, pagamentoId, pagamento);
-    if (EVENTOS_DESFAZ_ESTORNO.has(evento)) return desfazerEstorno(ctx, pagamentoId);
+    if (EVENTOS_ESTORNO.has(evento)) return estornar(ctx, pagamentoId, pagamento, MOTIVO_ESTORNO[evento]);
+    if (MOTIVO_DESFAZ[evento]) return desfazerEstorno(ctx, pagamentoId, MOTIVO_DESFAZ[evento]);
     if (!EVENTOS_PAGO.has(evento)) return { ok: true, ignorado: true };
     // CONFIRMED e RECEIVED chegam para o mesmo pagamento: credita uma vez só.
-    const reg = db.prepare('SELECT recebido, estornado_em FROM pagamentos WHERE pagamento_id = ?').get(pagamentoId);
-    if (reg && reg.recebido) return { ok: true, repetido: true };
+    const reg = db.prepare('SELECT recebido, estornado_em, estorno_motivos FROM pagamentos WHERE pagamento_id = ?').get(pagamentoId);
+    if (reg && reg.recebido) {
+      // QA 25: "recebimento em dinheiro desfeito" e depois a MESMA cobrança foi paga (Pix/dinheiro de novo): volta a valer.
+      // Antes: "repetido" — o cliente pagou e ficava travado.
+      if (reg.estornado_em && ativos(lerMotivos(reg)).join() === 'dinheiro') return desfazerEstorno(ctx, pagamentoId, 'dinheiro');
+      return { ok: true, repetido: true };
+    }
     const cobranca = db.prepare('SELECT conta_id, valor_centavos, forma, modo_teste FROM cobrancas WHERE id = ?').get(pagamentoId);
     // Defesa extra: o valor recebido não pode ser menor que o cobrado. Valor que não é número (ex.: "9.99")
     // não passa; pagamento sem cobrança nossa (só externalReference) precisa trazer valor ≥ mensalidade.

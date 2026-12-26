@@ -13,6 +13,7 @@ const L = require('./qa2-lib');
 
 process.env.ASAAS_API_KEY = ''; // modo teste (rota de simular pagamento)
 delete process.env.NODE_ENV;
+delete process.env.RENDER; delete process.env.ADMIN_USUARIO; delete process.env.ADMIN_SENHA; // QA 25: sempre fora de produção
 const { criarNuvem } = require('../../../nuvem/lib/app');
 const { NUVEM_TESTE } = require('../ajuda'); // QA 17: e-mails em arquivo (códigos e links) e limites folgados
 

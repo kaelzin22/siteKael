@@ -280,6 +280,9 @@ function migrar(db) {
   if (!colPagamentos.includes('estornado_em')) db.exec('ALTER TABLE pagamentos ADD COLUMN estornado_em TEXT');
   if (!colPagamentos.includes('pago_ate_antes')) db.exec('ALTER TABLE pagamentos ADD COLUMN pago_ate_antes TEXT');
   if (!colPagamentos.includes('recebido')) db.exec('ALTER TABLE pagamentos ADD COLUMN recebido INTEGER NOT NULL DEFAULT 1');
+  // QA 25: por que o pagamento está estornado ('reembolso', 'contestacao', 'dinheiro'; vírgulas) — cada "desfeito" só
+  // desfaz o próprio motivo. 'contestacao_ganha' marca que a contestação já foi ganha.
+  if (!colPagamentos.includes('estorno_motivos')) db.exec('ALTER TABLE pagamentos ADD COLUMN estorno_motivos TEXT');
 }
 
 /** Executa fn dentro de uma transação (BEGIN IMMEDIATE), com rollback em caso de erro. */
