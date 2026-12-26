@@ -122,6 +122,10 @@ Riscos que continuam (conhecidos e aceitos por enquanto):
   clique, que só busca o código de novo — nada de cobranças perdidas em aberto no Asaas. Conhecido e aceito: depois de um
   reembolso parcial, um "estorno em processamento" de um SEGUNDO reembolso do mesmo pagamento também é ignorado; o
   acesso cai quando chega o `PAYMENT_REFUNDED` (estorno total).
+  QA 30: o Asaas só avisa os eventos marcados no webhook — o guia (COLOCAR-NO-AR.md, passo 4) mandava marcar só
+  "pagamento recebido/confirmado" e, seguido à risca, nenhum estorno, contestação ou cobrança apagada chegava à nuvem
+  (o estorno não bloqueava). Agora o passo 4 manda marcar todos os eventos de Cobrança e lista os 12 que a nuvem trata
+  (teste `qa30-guia-webhook` confere que a lista acompanha o código).
 - **Computador compartilhado (mesmo usuário do Windows)**: quem mexe nos arquivos da conta pode trocar o
   `senha_hash` do `dados.json` por um de senha que ele conhece, abrir a conta sem internet e, ao reconectar, a
   sincronização usa o refresh token guardado (o `safeStorage`/DPAPI protege contra **outro** usuário do Windows, não

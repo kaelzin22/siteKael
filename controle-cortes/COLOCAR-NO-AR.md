@@ -95,7 +95,12 @@ O webhook é o aviso que o Asaas manda para a nuvem quando o cliente paga; é el
    - E-mail: o seu (o Asaas avisa se o envio falhar)
    - Versão da API: v3 · Webhook ativo: sim · Fila de sincronização: ativada · Tipo de envio: sequencial
    - Token de autenticação: clicar em **Gerar token** e **copiar** (o Asaas exige 32+ caracteres sem espaço e só mostra uma vez)
-   - Eventos: **Pagamento recebido** (`PAYMENT_RECEIVED`) e **Pagamento confirmado** (`PAYMENT_CONFIRMED`)
+   - Eventos: marcar **todos os eventos de Cobrança** (os que começam com `PAYMENT_`). O Asaas só avisa os eventos
+     marcados: com só "pagamento recebido/confirmado", o **estorno não bloquearia** o cliente. Conferir que estes 12
+     estão marcados: `PAYMENT_RECEIVED`, `PAYMENT_CONFIRMED` (pagou), `PAYMENT_REFUNDED`, `PAYMENT_REFUND_IN_PROGRESS`,
+     `PAYMENT_PARTIALLY_REFUNDED`, `PAYMENT_REFUND_DENIED` (estornos), `PAYMENT_CHARGEBACK_REQUESTED`,
+     `PAYMENT_CHARGEBACK_DISPUTE`, `PAYMENT_AWAITING_CHARGEBACK_REVERSAL` (contestação), `PAYMENT_RECEIVED_IN_CASH_UNDONE`
+     (dinheiro desfeito), `PAYMENT_DELETED`, `PAYMENT_RESTORED` (cobrança apagada/restaurada). Os outros a nuvem ignora.
 2. Na Render → Environment → `ASAAS_WEBHOOK_TOKEN` = o token copiado (o mesmo, sem espaço) → salvar → deploy.
 3. **Não** criar clientes nem cobranças à mão no Asaas: a nuvem faz isso quando o cliente clica em "Pagar agora".
 4. Não ligar a "lista de IPs autorizados" da chave de API no Asaas (a Render não tem IP fixo).
@@ -146,7 +151,8 @@ npm run dist:win
      instante ("Pagamento estornado") e liberar sozinho em até 1 minuto, está certo (o Asaas às vezes avisa "estorno em
      processamento" antes). Se ficar bloqueada: Asaas → Webhooks → anotar a ordem dos eventos e avisar o programador.
    - **Reembolso total**: em até 1 minuto o programa mostra "Pagamento estornado. Para continuar usando, faça um novo
-     pagamento." e, na aba Clientes do admin, a conta aparece como **Estornado**.
+     pagamento." e, na aba Clientes do admin, a conta aparece como **Estornado**. Se continuar liberada: Asaas →
+     Webhooks → conferir se os eventos de estorno do passo 4 estão marcados.
    - Clicar **Pagar** duas vezes seguidas sem pagar: aparece **o mesmo Pix** (não cria duas cobranças no Asaas).
 6. Fazer o "Teste no Windows" (fim desta página) com este instalador.
 
