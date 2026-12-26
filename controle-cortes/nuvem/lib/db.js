@@ -194,6 +194,20 @@ const ESQUEMA = `
       criado_em TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_links_ref ON links_email(tipo, ref_id);
+    -- Registro das ações do super admin na aba Clientes (QA 24): quem, quando, em qual conta, o quê, antes e depois.
+    -- Sem chave estrangeira: o registro fica mesmo se a conta sumir. Nunca guarda a senha.
+    CREATE TABLE IF NOT EXISTS acoes_admin (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      em TEXT NOT NULL,
+      admin_id TEXT NOT NULL,
+      admin_usuario TEXT NOT NULL,
+      conta_id TEXT NOT NULL,
+      conta_usuario TEXT NOT NULL,
+      acao TEXT NOT NULL,
+      antes TEXT NOT NULL,
+      depois TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_acoes_admin_conta ON acoes_admin(conta_id, em);
 `;
 
 /**
@@ -252,6 +266,20 @@ function migrar(db) {
   // Validade do produto (opcional). Produtos que já existiam ficam sem validade (NULL).
   const colCortes = db.prepare("SELECT name FROM pragma_table_info('cortes')").all().map((c) => c.name);
   if (!colCortes.includes('data_validade')) db.exec('ALTER TABLE cortes ADD COLUMN data_validade TEXT');
+  // QA 24: em que Asaas (modo teste, Sandbox ou conta real) o cliente/cobrança foi criado. Vazio (antigo) = não se sabe:
+  // não é reaproveitado (o cliente do Sandbox não existe na conta real; a cobrança falsa do modo teste não se paga).
+  if (!colContas.includes('asaas_ambiente')) db.exec('ALTER TABLE contas ADD COLUMN asaas_ambiente TEXT');
+  const colCobrancas = db.prepare("SELECT name FROM pragma_table_info('cobrancas')").all().map((c) => c.name);
+  if (!colCobrancas.includes('ambiente')) db.exec('ALTER TABLE cobrancas ADD COLUMN ambiente TEXT');
+  // QA 24 — estorno/contestação tira o acesso na hora (decisão do dono, dez/2026). contas.estornado_em: o último acesso
+  // pago foi tirado por estorno (mensagem própria; limpo quando um pagamento é creditado). pagamentos.estornado_em: este
+  // pagamento foi estornado/contestado; pago_ate_antes: pago_ate da conta antes do crédito ('' = não tinha; NULL =
+  // pagamento antigo, não se sabe); recebido = 0: o estorno chegou antes do aviso de pagamento (não credita quando chegar).
+  if (!colContas.includes('estornado_em')) db.exec('ALTER TABLE contas ADD COLUMN estornado_em TEXT');
+  const colPagamentos = db.prepare("SELECT name FROM pragma_table_info('pagamentos')").all().map((c) => c.name);
+  if (!colPagamentos.includes('estornado_em')) db.exec('ALTER TABLE pagamentos ADD COLUMN estornado_em TEXT');
+  if (!colPagamentos.includes('pago_ate_antes')) db.exec('ALTER TABLE pagamentos ADD COLUMN pago_ate_antes TEXT');
+  if (!colPagamentos.includes('recebido')) db.exec('ALTER TABLE pagamentos ADD COLUMN recebido INTEGER NOT NULL DEFAULT 1');
 }
 
 /** Executa fn dentro de uma transação (BEGIN IMMEDIATE), com rollback em caso de erro. */

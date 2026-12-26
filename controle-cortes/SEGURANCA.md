@@ -51,7 +51,7 @@ dá mais trabalho do que pagar R$ 89,90.
 | Licença offline | Token Ed25519 `base64url(payload).base64url(assinatura)` com `valido_ate = pago_ate às 23:59:59 de Brasília`, amarrado à conta e ao `device_id`. Conta pendente/vencida recebe licença já vencida. Em teste grátis, `valido_ate` = fim do teste (com hora) e o payload leva `teste: true` — assinado, então não dá para esticar o teste nem trocar a mensagem; o relógio voltado continua dando `RELOGIO_ATRASADO`. | `nuvem/lib/licenca.js`, `desktop/lib/licenca.js` |
 | Vencimento com o app aberto | O app agenda um timer para `valido_ate`; ao vencer trava cortes/estoque/perfis (`ASSINATURA_INATIVA`) e só libera com uma licença nova assinada (consulta a nuvem a cada 5 s). | `desktop/lib/nucleo.js` |
 | Relógio | O app guarda o **maior horário já visto**; se o relógio voltar mais de 10 min (ou estiver 1 dia antes da emissão da licença) → `RELOGIO_ATRASADO`. Ao renovar online, o app pode realinhar esse valor com o horário do servidor. | `desktop/lib/licenca.js` |
-| Chave pública embutida | O app tem só a chave **pública**; ela deve vir dentro do instalador, nunca ser baixada do servidor em tempo de execução (senão um servidor falso poderia trocar a chave). | `desktop/` |
+| Chave pública embutida | O app tem só a chave **pública**; ela deve vir dentro do instalador, nunca ser baixada do servidor em tempo de execução (senão um servidor falso poderia trocar a chave). Ela só é baixada **na hora de gerar o instalador** (QA 24: `npm run copiar-chave https://<nuvem>` → `GET /v1/licenca/chave-publica`, por https com certificado conferido) e a conferência do instalador recusa uma chave diferente da nuvem do `nuvem.json`. | `desktop/scripts/`, `nuvem/lib/app.js` |
 
 **O que um cliente mal-intencionado PODE fazer** (limitações inerentes a app desktop):
 - Modificar o JavaScript do app instalado (o código do Electron não é secreto) e remover a checagem
@@ -90,8 +90,15 @@ Riscos que continuam (conhecidos e aceitos por enquanto):
   e quase nunca ocupar vaga: até 5 computadores (o limite de cadastrados continua valendo) em vez de 3.
 - **Sem internet** não há como contar computadores em uso: um 4º/5º computador já cadastrado usa a conta
   offline até a licença vencer (as alterações dele só sobem quando houver vaga).
-- **Estorno**: se um Pix/boleto for devolvido depois de creditado, o mês continua valendo até o admin
-  bloquear. Melhoria futura: tratar `PAYMENT_REFUNDED`/`PAYMENT_CHARGEBACK_REQUESTED` no webhook.
+- **Estorno / contestação** (QA 24, decisão do dono: "bloqueia na hora"): `PAYMENT_REFUNDED`, `PAYMENT_PARTIALLY_REFUNDED`,
+  `PAYMENT_REFUND_IN_PROGRESS`, `PAYMENT_CHARGEBACK_REQUESTED`, `PAYMENT_CHARGEBACK_DISPUTE` e
+  `PAYMENT_RECEIVED_IN_CASH_UNDONE` tiram na hora o tempo que AQUELE pagamento deu (mesmo que não seja o último; os
+  seguintes são recontados; mês dado pelo admin fica). Sem acesso: sync/perfis 402 com "Pagamento estornado. Para
+  continuar usando, faça um novo pagamento.", licença nova já vencida (com `estornado: true` assinado) e o teste grátis
+  em andamento acaba junto. Estorno antes do aviso de pagamento (fora de ordem) impede o crédito. Contestação ganha
+  (`PAYMENT_AWAITING_CHARGEBACK_REVERSAL`), estorno negado (`PAYMENT_REFUND_DENIED`) ou `PAYMENT_RESTORED` devolvem o
+  mês (uma vez). Limite: o computador que está aberto e **sem internet** só trava na próxima conexão ou quando a
+  licença dele vencer (no máximo o `pago_ate` que ele já tinha).
 - **Computador compartilhado (mesmo usuário do Windows)**: quem mexe nos arquivos da conta pode trocar o
   `senha_hash` do `dados.json` por um de senha que ele conhece, abrir a conta sem internet e, ao reconectar, a
   sincronização usa o refresh token guardado (o `safeStorage`/DPAPI protege contra **outro** usuário do Windows, não
@@ -109,6 +116,11 @@ Riscos que continuam (conhecidos e aceitos por enquanto):
   corte com aquele id **de outra conta**, a mudança é recusada (não sobrescreve dado alheio).
 - Rotas de admin exigem `super_admin = 1` no banco (não só no token) **e**, em cada ação, a senha do
   super admin conferida contra o hash do banco (senha errada não muda nada; 5 erros em 15 min → 429).
+- Toda ação do admin fica registrada (QA 24) na tabela `acoes_admin` (quando, qual admin, qual conta, ação, situação
+  antes/depois; nunca a senha) e numa linha `[admin] ...` do log da hospedagem; senha errada também vai para o log.
+- Troca do Asaas (modo teste → Sandbox → conta real) com o mesmo banco (QA 24): cliente e cobrança do Asaas anterior
+  não são reaproveitados (`contas.asaas_ambiente`, `cobrancas.ambiente`) — antes o cliente nunca conseguia pagar com
+  aquele CPF ("Cliente inexistente") e a cobrança falsa/do Sandbox aparecia como a cobrança a pagar.
 
 ### 3. Senhas
 - `scrypt` (N=2^15, r=8, p=1, salt aleatório de 16 bytes, saída de 32 bytes), formato versionado
@@ -263,10 +275,15 @@ Nunca no código, no Git, no app instalado ou em documentos.
       `EMAIL_REMETENTE_NOME` (padrão "BN ESTOQUE"), `SMTP_HOST`/`SMTP_PORTA` (padrão `smtp.gmail.com`/465),
       `URL_PUBLICA=https://...` (endereço público da nuvem, usado nos links Permitir/Bloquear) e `ADMIN_EMAIL`
       (e-mail do super admin — senão ele mesmo informa e confirma no primeiro login). Sem isso a nuvem não sobe em produção.
-- [ ] Copiar a **chave pública** da licença para dentro do app antes de gerar o instalador.
+      O envio é só por TLS direto (465): `SMTP_PORTA` 587/25 (STARTTLS) é recusada ao subir (QA 24). `EMAIL_USUARIO`,
+      `ADMIN_EMAIL` e `ADMIN_USUARIO` (3–40 de `[A-Za-z0-9._-]`, o que o programa aceita) também são conferidos ao subir.
+- [ ] Copiar a **chave pública** da licença para dentro do app antes de gerar o instalador: `npm run copiar-chave https://<nuvem>`
+      (QA 24; sem endereço o comando copia a chave de DESENVOLVIMENTO e avisa). `conferir-instalador`/`dist:win` comparam
+      a chave com a da nuvem (precisa de internet; sem conferir, não gera).
 - [ ] Usar a URL de produção do Asaas (`https://api.asaas.com/v3`) só quando tudo estiver testado no sandbox.
-- [ ] **Backup diário do banco SQLite** do servidor (cópia para outro lugar, ex.: outro provedor),
-      e testar a restauração de vez em quando. Guardar a chave privada em local seguro separado.
+- [ ] **Backup diário do banco SQLite** do servidor: na Render, o snapshot diário do disco (≥ 7 dias) cobre o banco **e** as
+      chaves geradas em `DATA_DIR`; além disso, uma cópia mensal de `/var/data` fora da Render (Shell/SSH), e testar a
+      restauração de vez em quando. Guardar a chave privada em local seguro separado.
 - [ ] Firewall: só portas 80/443 abertas; servidor Node escutando só em `127.0.0.1` atrás do proxy
       (variável `HOST`; com `CONFIAR_PROXY=1` o padrão já é `127.0.0.1`. Proxy em outro contêiner/máquina:
       `HOST=0.0.0.0` **e** a porta do Node fechada no firewall). **Na Render** (QA 21) o padrão é `0.0.0.0` sozinho
@@ -286,9 +303,12 @@ Nunca no código, no Git, no app instalado ou em documentos.
       não preenchesse o cabeçalho, quem chama a API direto poderia forjá-lo: só os limites POR IP ficariam fracos; os
       limites por usuário, por código e por conta continuam.)
 - [ ] **`DATA_DIR`** apontando para o disco persistente (ex.: `/var/data` na Render): em produção a nuvem **não sobe**
-      sem ela (QA 21) — senão o banco ficava na pasta do programa, apagada a cada atualização.
+      sem ela (QA 21) — senão o banco ficava na pasta do programa, apagada a cada atualização. Na Render, se `DATA_DIR` não
+      estiver dentro de um disco montado (`/proc/self/mountinfo`), o log avisa `AVISO IMPORTANTE: ... não está num disco
+      persistente` (QA 24: Mount Path diferente do `DATA_DIR` perdia tudo no deploy seguinte; só aviso, não impede de subir).
 - [ ] Com `ASAAS_API_KEY` a nuvem **não sobe** sem `ASAAS_WEBHOOK_TOKEN` (QA 21: o cliente pagava e a conta não era
-      liberada) nem com chave de produção (`$aact_prod_...`) apontando para o Sandbox (sem `ASAAS_BASE_URL`).
+      liberada) nem com chave de produção (`$aact_prod_...`) apontando para o Sandbox (sem `ASAAS_BASE_URL`). Espaços/quebra de linha colados no fim de `ASAAS_API_KEY`/`ASAAS_WEBHOOK_TOKEN` são tirados (QA 24); token com menos de 32
+      caracteres gera aviso (o Asaas exige 32+: usar o "Gerar token" do painel).
 - [ ] Sem CORS de propósito: a API não manda `Access-Control-Allow-Origin` (o app não é navegador; páginas de outros
       sites não leem as respostas). Não acrescentar `*`. Não há cookies (só `Authorization: Bearer`), então não há CSRF.
 - [ ] Rodar com `NODE_ENV=production`: a nuvem **se recusa a subir** sem `ADMIN_USUARIO`/`ADMIN_SENHA` (ou com um
@@ -297,9 +317,10 @@ Nunca no código, no Git, no app instalado ou em documentos.
       isso, esquecido o `NODE_ENV` antes da chave do Asaas, a nuvem subia com a senha padrão do admin e a rota de simular
       pagamento ligada). A rota de simular pagamento só existe fora de produção (sem `ASAAS_API_KEY`, sem
       `NODE_ENV=production` e fora da Render).
-- [ ] Sem `SEGREDO_TOKENS`/`LICENCA_CHAVE_PRIVADA` a nuvem gera os dois em `DATA_DIR` (0600). Funciona, mas perder a
-      pasta troca a chave da licença (todos os apps instalados deixam de aceitar licenças novas): prefira as variáveis,
-      ou inclua `segredo-tokens.key` e `licenca-privada.pem` no backup seguro (separado do banco).
+- [ ] Sem `SEGREDO_TOKENS`/`LICENCA_CHAVE_PRIVADA` a nuvem gera os dois em `DATA_DIR` (0600). É o caminho do
+      `COLOCAR-NO-AR.md` (QA 24: o dono não manuseia chave privada nenhuma; o snapshot do disco as protege). O risco: perder
+      a pasta troca a chave da licença (todos os apps instalados deixam de aceitar licenças novas) — inclua
+      `segredo-tokens.key` e `licenca-privada.pem` na cópia mensal fora da Render (separada do banco).
 - [ ] **Endereço da nuvem no instalador** (QA 22): `npm run definir-nuvem https://<endereço da nuvem>` grava
       `desktop/lib/nuvem.json`; o app instalado usa só ele (`CC_NUVEM_URL` vale só pelo código-fonte). Sem `https://`
       (fora `localhost`) o app instalado **recusa** falar com a nuvem (`NUVEM_INSEGURA`; nem a senha sai do computador).

@@ -25,6 +25,8 @@ const dataHoraValida = (v) => typeof v === 'string' && v.length <= 40 && /^\d{4}
 const ACOES_ADMIN = new Set(['mais_um_mes', 'bloquear', 'desbloquear', 'definir_vencimento', 'observacao', 'teste_gratis']);
 /** Teste grátis que acabou: o MESMO bloqueio de assinatura vencida (mesmo código), só a mensagem muda. */
 const MSG_TESTE_ACABOU = 'Seu teste grátis acabou. Agora assine para continuar usando.';
+// Estorno/contestação do pagamento tirou o acesso (QA 24): a nuvem trava na hora; aqui só muda a mensagem.
+const MSG_ESTORNADO = 'Pagamento estornado. Para continuar usando, faça um novo pagamento.';
 const MSG_SEM_INTERNET = 'Sem internet. Para abrir a conta é preciso estar conectado.';
 /** Códigos da nuvem que encerram a sessão deste computador (senha trocada, computador bloqueado ou removido). */
 const CODIGOS_SESSAO_ENCERRADA = new Set(['SESSAO_INVALIDA', 'SESSAO_REVOGADA', 'APARELHO_BLOQUEADO']);
@@ -192,12 +194,14 @@ function criarNucleo({
    */
   function situacaoTeste(conta, lic = situacaoLicenca(conta)) {
     const c = conta.dados.conta;
-    if (c.super_admin) return { emTeste: false, testeAcabou: false, testeAte: null };
+    if (c.super_admin) return { emTeste: false, testeAcabou: false, testeAte: null, estornado: false };
     const doTeste = !!(lic.payload && lic.payload.teste === true);
     const emTeste = lic.valida && doTeste;
-    const testeAcabou = !lic.valida && ((doTeste && lic.motivo === 'EXPIRADA') || c.teste_acabou === true);
+    // Estornado (QA 24): licença assinada da nuvem dizendo que travou por estorno, ou a nuvem disse (sem licença valendo).
+    const estornado = !lic.valida && (!!(lic.payload && lic.payload.estornado === true) || c.estornado === true);
+    const testeAcabou = !lic.valida && !estornado && ((doTeste && lic.motivo === 'EXPIRADA') || c.teste_acabou === true);
     const testeAte = emTeste ? new Date(lic.validoAte).toISOString() : (typeof c.teste_ate === 'string' ? c.teste_ate : null);
-    return { emTeste, testeAcabou, testeAte };
+    return { emTeste, testeAcabou, testeAte, estornado };
   }
 
   /** Data de emissão (ms) de uma licença com assinatura válida; null se inválida. */
@@ -237,6 +241,7 @@ function criarNucleo({
       teste_ate: superAdmin ? null : t.testeAte,
       em_teste: t.emTeste,
       teste_acabou: t.testeAcabou,
+      estornado: t.estornado, // a tela de pagamento diz "Pagamento estornado. Para continuar usando, faça um novo pagamento."
       // E-mail da empresa (mascarado: "b***@gmail.com") — vai o código de cadastro, aprovação de computador, senha e PIN.
       email_mascarado: typeof c.email_mascarado === 'string' ? c.email_mascarado : null,
       email_verificado: c.email_verificado === true,
@@ -298,6 +303,7 @@ function criarNucleo({
         // Teste grátis (só para mensagens; quem decide o acesso é a licença assinada).
         teste_ate: typeof r.conta.teste_ate === 'string' && dataHoraValida(r.conta.teste_ate) ? r.conta.teste_ate : null,
         teste_acabou: r.conta.teste_acabou === true,
+        estornado: r.conta.estornado === true,
         email_mascarado: typeof r.conta.email_mascarado === 'string' ? r.conta.email_mascarado.slice(0, 260) : null,
         email_verificado: r.conta.email_verificado === true,
       };
@@ -539,7 +545,8 @@ function criarNucleo({
     const a = exigirConta();
     if (precisaPagar(a)) {
       reavaliar(a); // garante que a tela de pagamento apareça e a consulta do pagamento esteja ligada
-      throw new ErroApp(situacaoTeste(a.conta).testeAcabou ? MSG_TESTE_ACABOU : 'Assinatura vencida. Faça o pagamento para continuar usando.', 'ASSINATURA_INATIVA');
+      const t = situacaoTeste(a.conta);
+      throw new ErroApp(t.estornado ? MSG_ESTORNADO : t.testeAcabou ? MSG_TESTE_ACABOU : 'Assinatura vencida. Faça o pagamento para continuar usando.', 'ASSINATURA_INATIVA');
     }
     return a;
   }

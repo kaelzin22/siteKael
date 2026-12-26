@@ -142,6 +142,8 @@
     { conta_id: 'c4', nome: 'Ateliê Fernanda', usuario: 'fer.rocha', perfis: [], status: 'pendente', pago_ate: null, aparelhos: 1, cortes: 0, ultimo_pagamento: null, criado_em: isoEm(diasAtras(5), '10:00:00'), ultimo_acesso: new Date(Date.now() - 5 * 86400e3).toISOString(), observacao: '' },
     { conta_id: 'c5', nome: 'Lavanderia Tavares', usuario: 'tavares', perfis: ['Marcos', 'Lu', 'Beto'], status: 'ativa', pago_ate: diaBr(24), aparelhos: 2, cortes: 733, ultimo_pagamento: isoEm(diasAtras(6), '14:30:00'), criado_em: isoEm(diasAtras(160), '10:00:00'), ultimo_acesso: new Date(Date.now() - 40 * 60e3).toISOString(), observacao: '' },
     { conta_id: 'c7', nome: 'Malharia Nova Era', usuario: 'novaera', perfis: ['Sandra'], status: 'pendente', pago_ate: null, teste_ate: new Date(Date.now() + 30 * 3600e3).toISOString(), aparelhos: 1, cortes: 12, ultimo_pagamento: null, criado_em: isoEm(diasAtras(1), '09:00:00'), ultimo_acesso: new Date(Date.now() - 2 * 3600e3).toISOString(), observacao: 'Teste grátis de 48 h combinado por telefone.' },
+    // Pagou, usou e pediu estorno (QA 24): a nuvem tirou o mês na hora — aparece "Estornado".
+    { conta_id: 'c8', nome: 'Confecção Bom Fio', usuario: 'bomfio', perfis: ['Rita'], status: 'pendente', pago_ate: null, estornado: true, aparelhos: 1, cortes: 40, ultimo_pagamento: null, criado_em: isoEm(diasAtras(12), '11:00:00'), ultimo_acesso: new Date(Date.now() - 3 * 3600e3).toISOString(), observacao: 'Pix estornado pelo banco.' },
     { conta_id: 'c6', nome: 'Costura Patrícia', usuario: 'patricia', perfis: ['Patrícia'], status: 'cancelada', pago_ate: diaBr(-41), aparelhos: 0, cortes: 95, ultimo_pagamento: isoEm(diasAtras(71), '08:10:00'), criado_em: isoEm(diasAtras(400), '10:00:00'), ultimo_acesso: new Date(Date.now() - 45 * 86400e3).toISOString(), observacao: 'Cancelou em outubro.' },
   ];
 
@@ -162,10 +164,13 @@
   const testeAtivo = (c) => !c.super_admin && c.status !== 'cancelada' && testeMs(c) != null && Date.now() < testeMs(c);
   const ativa = (c) => c.super_admin || pagoAtivo(c) || testeAtivo(c);
   const emTeste = (c) => testeAtivo(c) && (!pagoAtivo(c) || testeMs(c) > fimDiaBr(c.pago_ate));
-  const testeAcabou = (c) => !c.super_admin && !ativa(c) && c.status !== 'cancelada' && testeMs(c) != null && testeMs(c) <= Date.now()
+  // Estorno/contestação tirou o acesso (QA 24; `c.estornado` marcado na conta, limpo quando um pagamento cai).
+  const estornado = (c) => !c.super_admin && !ativa(c) && c.status !== 'cancelada' && !!c.estornado;
+  const testeAcabou = (c) => !c.super_admin && !ativa(c) && !estornado(c) && c.status !== 'cancelada' && testeMs(c) != null && testeMs(c) <= Date.now()
     && (!c.pago_ate || fimDiaBr(c.pago_ate) < testeMs(c));
-  const camposTeste = (c) => ({ teste_ate: c.super_admin ? null : c.teste_ate || null, em_teste: emTeste(c), teste_acabou: testeAcabou(c) });
+  const camposTeste = (c) => ({ teste_ate: c.super_admin ? null : c.teste_ate || null, em_teste: emTeste(c), teste_acabou: testeAcabou(c), estornado: estornado(c) });
   const MSG_TESTE_ACABOU = 'Seu teste grátis acabou. Agora assine para continuar usando.';
+  const MSG_ESTORNADO = 'Pagamento estornado. Para continuar usando, faça um novo pagamento.';
   // Como o back-end: nunca negativo (0 = vence hoje); null sem pago_ate e para o super admin.
   const diasRestantes = (c) => (c.super_admin || !c.pago_ate ? null : Math.max(0, diasEntre(hojeBr(), c.pago_ate)));
   // Status efetivo: conta ativa com pago_ate < hoje aparece "atrasada".
@@ -182,7 +187,7 @@
 
   function contaAtual() { if (!sessao) throw falha('Abra a conta novamente.', 'NAO_AUTENTICADO'); return contas[sessao.usuario]; }
   function perfilAtual() { const c = contaAtual(); return c.perfis.find((p) => p.id === sessao.perfilId) || null; }
-  function exigirLicenca() { const c = contaAtual(); if (!ativa(c)) throw falha(testeAcabou(c) ? MSG_TESTE_ACABOU : 'Sua assinatura venceu. Faça o pagamento para continuar.', 'ASSINATURA_INATIVA'); }
+  function exigirLicenca() { const c = contaAtual(); if (!ativa(c)) throw falha(estornado(c) ? MSG_ESTORNADO : testeAcabou(c) ? MSG_TESTE_ACABOU : 'Sua assinatura venceu. Faça o pagamento para continuar.', 'ASSINATURA_INATIVA'); }
   function exigirPerfil() { exigirLicenca(); const p = perfilAtual(); if (!p) throw falha('Escolha um perfil para continuar.', 'PERFIL_NAO_ESCOLHIDO'); return p; }
   function contaPublica(c) {
     return { id: c.id, nome: c.nome, usuario: c.usuario, status: statusEfetivo(c), pago_ate: c.pago_ate, dias_restantes: diasRestantes(c), licenca_ativa: ativa(c), super_admin: c.super_admin, ...camposTeste(c),
@@ -253,7 +258,7 @@
   function aprovarPagamento(usuario) {
     const c = contas[usuario]; if (!c || !cobranca || cobranca.usuario !== usuario) return null;
     const base = c.pago_ate && c.pago_ate > hojeBr() ? c.pago_ate : hojeBr();
-    c.pago_ate = somarMes(base); c.status = 'ativa';
+    c.pago_ate = somarMes(base); c.status = 'ativa'; c.estornado = false;
     c.historico.unshift({ pago_em: agoraIso(), valor_centavos: cobranca.valor_centavos, forma: cobranca.forma, referencia: 'Mensalidade' });
     cobranca = null; clearTimeout(timerAprovar);
     // Como o app real: a rodada de verificação (5 s) percebe e emite sync com precisaPagar:false.
@@ -913,7 +918,7 @@
         if (!x) throw falha('Conta não encontrada.', 'NAO_ENCONTRADO');
         const h = hojeBr();
         const statusPelaData = () => (x.pago_ate && x.pago_ate >= h ? 'ativa' : x.pago_ate ? 'atrasada' : 'pendente');
-        if (acao === 'mais_um_mes') { x.pago_ate = somarMes(x.pago_ate && x.pago_ate > h ? x.pago_ate : h); x.status = 'ativa'; }
+        if (acao === 'mais_um_mes') { x.pago_ate = somarMes(x.pago_ate && x.pago_ate > h ? x.pago_ate : h); x.status = 'ativa'; x.estornado = false; }
         else if (acao === 'bloquear') x.status = 'cancelada';
         else if (acao === 'desbloquear') x.status = statusPelaData();
         else if (acao === 'definir_vencimento') {

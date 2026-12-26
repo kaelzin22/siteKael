@@ -1,43 +1,199 @@
-# Lembrete: o que falta para colocar o BN ESTOQUE no ar
+# Colocar o BN ESTOQUE no ar — passo a passo
 
-Lista combinada com o dono do produto. Quando começarmos a parte do servidor, seguir esta lista.
+Siga **na ordem**. Cada passo diz o que fazer e como conferir. Onde está escrito **(confirmar no painel)**, o nome do
+botão ou da tela pode estar um pouco diferente no site (não deu para abrir o site da Render/Asaas daqui); procure algo
+parecido. Ensaio completo feito em 26/12/2026 num computador de teste, com um "Gmail falso", um "Asaas falso" e um
+"proxy da Render falso" (QA 24): todos os passos funcionaram.
 
-1. **Hospedagem da nuvem: Render** (alternativa: Railway).
-   - Porteiro (nuvem Node) + banco no mesmo lugar, HTTPS pronto, backup diário, atualização automática pelo GitHub.
-   - Custo aproximado: US$ 15 a 20 por mês (≈ R$ 90 a R$ 110). Conferir o preço no site antes de contratar.
-   - Disco persistente apontado em `DATA_DIR` (sem ele os dados somem a cada atualização).
-   - Seguir a lista de produção do `SEGURANCA.md` (`NODE_ENV=production`, `ADMIN_*`, `SEGREDO_TOKENS`, chave da licença,
-     `DATA_DIR`, `CONFIAR_PROXY=1` e `CABECALHO_IP=true-client-ip`). Na Render **não** definir `HOST` (o padrão lá já é
-     `0.0.0.0`; com `127.0.0.1` o deploy falha). Sem `DATA_DIR` a nuvem não sobe em produção; na Render ela também não sobe
-     sem `ADMIN_*`, `CONFIAR_PROXY=1` e `CABECALHO_IP` (mesmo que o `NODE_ENV` seja esquecido).
-2. **E-mail automático: Gmail do sistema** (criado pelo dono) com **senha de app**.
-   - **Gerar uma senha de app NOVA no dia** e apagar a antiga, que foi escrita numa conversa.
-   - A senha vai **só no painel da hospedagem** (variável de ambiente), nunca no código nem no GitHub.
-   - Testar o primeiro envio de verdade (o ambiente de desenvolvimento não alcança o servidor de e-mail do Google).
-   - Variáveis (já suportadas pela nuvem, QA 17): `EMAIL_MODO=smtp`, `EMAIL_USUARIO=<o Gmail do sistema>`,
-     `EMAIL_SENHA_APP=<a senha de app nova>`, `EMAIL_REMETENTE_NOME=BN ESTOQUE` (opcional), `SMTP_HOST`/`SMTP_PORTA`
-     (padrão `smtp.gmail.com`/465 — só mudar para outro provedor), `URL_PUBLICA=https://<endereço da nuvem>` (links
-     Permitir/Bloquear dos e-mails) e `ADMIN_EMAIL=<e-mail do administrador>`. Sem elas a nuvem não sobe em produção.
-   - Futuro opcional: domínio próprio (ex.: `bnestoque.com.br`, ~R$ 40/ano) para enviar de `nao-responda@...`.
-3. **Pagamento: Asaas** — ligar Pix e boleto reais (`ASAAS_API_KEY`).
-   - **Não criar cobranças nem clientes à mão no painel do Asaas**: a nuvem cadastra o cliente e gera a cobrança
-     sozinha quando ele clica em "Pagar agora" (`nuvem/lib/pagamento/asaas.js`).
-   - Do Asaas só precisa: conta aprovada, **chave de API** (Integrações → Chave de API; vai só no painel da
-     hospedagem) e o **webhook** apontando para `https://<nuvem>/v1/webhooks/asaas` com o token secreto.
-   - Testar antes no **Sandbox** do Asaas (conta separada, sem dinheiro de verdade).
-   - Variáveis no painel da hospedagem: `ASAAS_API_KEY` (a chave), `ASAAS_WEBHOOK_TOKEN` (segredo aleatório, o mesmo
-     digitado no webhook do Asaas) e **`ASAAS_BASE_URL=https://api.asaas.com/v3` na conta real** — sem ela o sistema
-     usa o endereço do Sandbox (`https://api-sandbox.asaas.com/v3`) e a chave real não funciona.
-4. **Instalador do programa** (QA 22: "fuses" do Electron já configurados; falta a assinatura de código):
-   - Gerar **num computador Windows** (no Linux o instalador precisa do programa `wine`), dentro de `desktop/`:
-     `npm install`, `npm run copiar-chave <licenca-publica.pem da nuvem de produção>`,
-     `npm run definir-nuvem https://<endereço da nuvem>` e `npm run dist:win`. O instalador sai em `desktop/dist/`.
-   - Ele **se recusa a ser gerado** sem a chave pública, sem o endereço `https://` ou com algo que pareça senha/chave
-     nos arquivos do programa. O programa instalado usa **só** esse endereço (a variável `CC_NUVEM_URL` não vale nele).
-   - A cada versão nova: aumentar `version` em `desktop/package.json` e **nunca** mudar o `appId`.
-5. **Atualizações do programa** (para corrigir bugs depois do lançamento): hoje o programa não se atualiza sozinho.
-   Definir antes de lançar: atualização automática (ex.: o programa baixa a versão nova de um endereço nosso) ou
-   instalador novo enviado aos clientes. A nuvem se atualiza sozinha pela Render a cada envio ao GitHub.
+**Regra de ouro:** senha, chave e token **só** no painel da Render (aba Environment) e no painel do Asaas. Nunca no
+código, no GitHub, no WhatsApp, em e-mail ou nesta conversa. Se colar uma por engano: apague, gere outra e troque.
+
+## Antes do dia (decisões)
+
+- [ ] **Endereço da nuvem**: o instalador fica **preso** a ele. Usar o da Render (`https://<nome>.onrender.com`) ou um
+      domínio próprio (ex.: `https://nuvem.bnestoque.com.br`, configurado antes na Render em Settings → Custom Domains,
+      confirmar no painel). Trocar depois = mandar instalador novo para todos os clientes.
+- [ ] **O código no GitHub**: a Render publica um "branch" do GitHub (normalmente o `main`). O programador junta as
+      mudanças no `main` antes. Todo envio novo ao `main` vai para o ar sozinho (a nuvem fica ~1 min fora a cada vez).
+- [ ] **Gmail do sistema** criado e com **verificação em duas etapas ligada** (sem ela o Google não mostra "Senhas de app").
+- [ ] **Asaas**: conta real aprovada e uma conta **Sandbox** (de teste, separada: sandbox.asaas.com).
+- [ ] **Computador Windows** com Node.js 22 LTS (nodejs.org) e a pasta do projeto baixada do GitHub (para o instalador).
+- [ ] Cartão para a Render: precisa do plano **pago** (Starter, ~US$ 7/mês + disco ~US$ 0,25/GB por mês; conferir o
+      preço no site). No plano grátis **não funciona**: não tem disco (os dados somem) e a Render bloqueia o envio de
+      e-mail (portas 465/587).
+
+## Passo 1 — Senha de app do Gmail (5 min)
+
+1. Entrar no Gmail do sistema → myaccount.google.com → Segurança → **Senhas de app** (ou direto
+   myaccount.google.com/apppasswords). Criar uma com o nome "BN ESTOQUE". Aparecem 16 letras (ex.: `abcd efgh ijkl mnop`).
+2. **Apagar a senha de app antiga** (a que foi escrita numa conversa). Usar só a nova.
+3. Não salvar em lugar nenhum: ela vai direto para a Render no passo 2 (se perder, gere outra).
+
+## Passo 2 — Criar a nuvem na Render (20 min)
+
+1. render.com → **New** → **Web Service** → conectar o GitHub → escolher o repositório `siteKael`.
+2. Preencher (confirmar no painel):
+
+   | Campo | Valor |
+   |---|---|
+   | Name | `bn-estoque` (vira o endereço `https://bn-estoque.onrender.com`; se o nome estiver ocupado, a Render mostra outro) |
+   | Region | Virginia (US East) — a mais perto do Brasil |
+   | Branch | `main` |
+   | Root Directory | `controle-cortes/nuvem` |
+   | Runtime / Language | Node |
+   | Build Command | `npm install` |
+   | Start Command | `node --no-warnings server.js` (**não** usar `npm start`: com ele a nuvem não recebe o aviso de desligar e cada atualização demora mais) |
+   | Instance Type | **Starter** (pago) |
+   | Health Check Path | `/v1` (em Advanced; opcional) |
+   | Auto-Deploy | Yes (On Commit) |
+
+3. **Disco** (em Advanced → Add Disk, ou depois na aba Disks): Name `dados`, **Mount Path `/var/data`**, Size `1` GB.
+   O Mount Path tem de ser **igual** ao `DATA_DIR` abaixo, letra por letra.
+4. **Environment Variables** (Add Environment Variable, uma por linha). Começar com o Asaas **Sandbox**:
+
+   | Nome | Valor |
+   |---|---|
+   | `NODE_ENV` | `production` |
+   | `NODE_VERSION` | `22` (a versão testada; confirmar no painel que a Render usa essa variável) |
+   | `DATA_DIR` | `/var/data` |
+   | `CONFIAR_PROXY` | `1` |
+   | `CABECALHO_IP` | `true-client-ip` |
+   | `ADMIN_USUARIO` | o seu usuário de admin, ex.: `bn.admin` (3 a 40 letras sem acento, números, `.` `-` `_`; **sem espaço e sem @**) |
+   | `ADMIN_SENHA` | uma senha forte (12+ caracteres). Só vale na **1ª** vez; depois troque pelo programa |
+   | `ADMIN_EMAIL` | o **seu** e-mail (recebe "Um computador novo quer entrar" da conta admin) |
+   | `EMAIL_USUARIO` | o Gmail do sistema completo, ex.: `bnestoque.sistema@gmail.com` |
+   | `EMAIL_SENHA_APP` | a senha de app do passo 1 (com ou sem os espaços) |
+   | `EMAIL_REMETENTE_NOME` | `BN ESTOQUE` (opcional; já é o padrão) |
+   | `URL_PUBLICA` | `https://bn-estoque.onrender.com` (o endereço que a Render mostrou no topo da página do serviço, **sem** `/` no fim) |
+   | `ASAAS_API_KEY` | a chave do **Sandbox** (começa com `$aact_hmlg_`; colar inteira, com o `$`) |
+   | `ASAAS_WEBHOOK_TOKEN` | deixar para o passo 4 — por enquanto ponha qualquer texto, ex.: `trocar-no-passo-4-xxxxxxxxxxxxxxxxxxxxxxxx` |
+
+   **Não criar**: `PORT`, `RENDER`, `HOST` (a Render cuida; com `HOST=127.0.0.1` o deploy falha), `EMAIL_MODO`,
+   `SMTP_HOST`, `SMTP_PORTA` (o padrão já é o Gmail: `smtp.gmail.com`, porta 465 com TLS direto — a porta 587 **não**
+   funciona e a nuvem recusa subir com ela), `ASAAS_BASE_URL` (sem ela é o Sandbox), `SEGREDO_TOKENS` e
+   `LICENCA_CHAVE_PRIVADA` (a nuvem gera as duas sozinha dentro do disco `/var/data` e o backup do disco as protege).
+5. **Create Web Service**. Acompanhar a aba **Logs**. Deu certo quando aparecer:
+   `Nuvem do Controle de Cortes rodando na porta 10000 (dados em /var/data).`
+6. Se aparecer `ERRO: a nuvem do BN ESTOQUE NÃO subiu. Corrija estes N pontos:` — a lista diz **exatamente** qual
+   variável falta ou está errada (vêm todas de uma vez). Corrigir na aba **Environment**, salvar e fazer o deploy de novo
+   (Manual Deploy → Deploy latest commit, se não recomeçar sozinho).
+
+## Passo 3 — Conferir a nuvem (5 min)
+
+1. No navegador, abrir `https://bn-estoque.onrender.com/v1` → tem de mostrar `{"app":"controle-cortes-nuvem","versao":3,"ok":true}`.
+2. **Teste do disco** (o mais importante): abrir `https://bn-estoque.onrender.com/v1/licenca/chave-publica` e anotar
+   as últimas 6 letras antes de `END PUBLIC KEY`. Fazer **Manual Deploy → Deploy latest commit**, esperar o "rodando"
+   e abrir de novo: **tem de ser igual**. Se mudou, o disco não está ligado ao `DATA_DIR` (tudo some a cada deploy):
+   conferir o Mount Path `/var/data` (passo 2.3) antes de continuar.
+3. No log **não** pode aparecer `AVISO IMPORTANTE: DATA_DIR=... não está num disco persistente` (mesmo problema).
+
+## Passo 4 — Webhook do Asaas **Sandbox** (10 min)
+
+O webhook é o aviso que o Asaas manda para a nuvem quando o cliente paga; é ele que libera a conta sozinha.
+1. No **Sandbox** do Asaas: Integrações → **Webhooks** → Adicionar (confirmar no painel):
+   - URL: `https://bn-estoque.onrender.com/v1/webhooks/asaas`
+   - E-mail: o seu (o Asaas avisa se o envio falhar)
+   - Versão da API: v3 · Webhook ativo: sim · Fila de sincronização: ativada · Tipo de envio: sequencial
+   - Token de autenticação: clicar em **Gerar token** e **copiar** (o Asaas exige 32+ caracteres sem espaço e só mostra uma vez)
+   - Eventos: **Pagamento recebido** (`PAYMENT_RECEIVED`) e **Pagamento confirmado** (`PAYMENT_CONFIRMED`)
+2. Na Render → Environment → `ASAAS_WEBHOOK_TOKEN` = o token copiado (o mesmo, sem espaço) → salvar → deploy.
+3. **Não** criar clientes nem cobranças à mão no Asaas: a nuvem faz isso quando o cliente clica em "Pagar agora".
+4. Não ligar a "lista de IPs autorizados" da chave de API no Asaas (a Render não tem IP fixo).
+
+## Passo 5 — Gerar o instalador (no computador Windows, 15 min)
+
+No Prompt de Comando, dentro da pasta `controle-cortes\desktop` do projeto, um comando por vez:
+```
+npm install
+npm run copiar-chave https://bn-estoque.onrender.com
+npm run definir-nuvem https://bn-estoque.onrender.com
+npm run conferir-instalador
+npm run dist:win
+```
+- `copiar-chave` **baixa da nuvem** a chave pública da licença (não é segredo). Use **sempre com o endereço**: sem ele
+  o comando pega a chave de teste do computador e avisa "ATENÇÃO ... DESENVOLVIMENTO".
+- `conferir-instalador` tem de terminar com `OK: chave pública igual à da nuvem...`. Ele (e o `dist:win`) **se recusa**
+  se a chave não for a da nuvem, se não conseguir falar com a nuvem, sem o endereço `https://` ou se achar algo
+  parecido com senha nos arquivos do programa.
+- O instalador sai em `desktop\dist\` (`BN ESTOQUE Setup <versão>.exe`).
+- A cada versão nova: aumentar `version` em `desktop/package.json` e **nunca** mudar o `appId`.
+- Se um dia a nuvem perder o disco (chave nova), **todos** os instaladores param de aceitar licenças: por isso o passo 3.2
+  e o backup do disco.
+
+## Passo 6 — Primeiro acesso do admin (5 min)
+
+1. Instalar o programa e entrar com `ADMIN_USUARIO` / `ADMIN_SENHA`.
+2. A tela pede para autorizar o computador: chega no `ADMIN_EMAIL` o e-mail **"Um computador novo quer entrar na
+   conta ..."** → abrir → **Permitir**. O programa abre sozinho (este vira o computador principal do admin).
+   Se o e-mail não chegar em 2 minutos: veja "Se der errado" (e-mail).
+3. Trocar a senha do admin pelo programa (Configurações → Senha da conta) se a do passo 2 foi vista por alguém.
+4. Na Render → Logs: se aparecer `AVISO: o cabeçalho true-client-ip (CABECALHO_IP) não veio no pedido`, a Render usa
+   outro nome de cabeçalho para o IP do cliente. Tudo funciona, mas os limites de tentativas ficam valendo para todos os
+   clientes juntos: perguntar ao suporte da Render "qual cabeçalho traz o IP do cliente" e trocar `CABECALHO_IP`.
+
+## Passo 7 — Teste completo no Sandbox (20 min)
+
+1. Num computador, criar uma conta de cliente de teste (usuário `teste.lancamento`, com um e-mail seu): o **código**
+   chega por e-mail → a conta abre na tela de pagamento.
+2. Na tela de pagamento: Pix → CPF e nome de teste → **Gerar cobrança** → aparece o Pix de **R$ 89,90**.
+3. No **Sandbox** do Asaas: Cobranças → abrir essa cobrança → simular o pagamento (ex.: **Confirmar recebimento**;
+   confirmar no painel). Em até 1 minuto o programa sai da tela de pagamento sozinho. Se não sair: Asaas → Webhooks →
+   ver o envio (resposta 401 = token diferente; outro nome de evento = avisar o programador).
+4. Em outro computador, entrar com a mesma conta → e-mail "Um computador novo..." → Permitir → abre e mostra os mesmos
+   cortes. No 1º computador: Configurações → Computadores → **Bloquear** o 2º → ele fecha a conta.
+5. Fazer o "Teste no Windows" (fim desta página) com este instalador.
+
+## Passo 8 — Virar para o Asaas de verdade (15 min)
+
+1. Na conta **real** do Asaas: Integrações → Chave de API → gerar (começa com `$aact_prod_`). Criar o webhook igual ao
+   passo 4, com **Gerar token** de novo (o token do Sandbox não vale aqui).
+2. Na Render → Environment, trocar **as três juntas** e salvar uma vez só:
+   - `ASAAS_API_KEY` = a chave real (`$aact_prod_...`)
+   - `ASAAS_WEBHOOK_TOKEN` = o token novo do webhook real
+   - `ASAAS_BASE_URL` = `https://api.asaas.com/v3` (nova; **sem ela a chave real não funciona** e a nuvem não sobe)
+3. Deploy → conferir o "rodando" no log.
+4. Pagar **uma** mensalidade de verdade (R$ 89,90 no Pix, com o seu CPF) numa conta de teste: a conta tem de liberar
+   sozinha. Depois, se quiser, estornar pelo painel do Asaas e bloquear essa conta na aba Clientes (programa do admin).
+5. As contas de teste do Sandbox continuam na nuvem: bloqueie-as na aba **Clientes** do admin.
+6. Instalador: **não** precisa gerar outro (ele guarda só o endereço da nuvem e a chave pública, que não mudaram).
+
+## Se der errado
+
+| O que aparece | O que fazer |
+|---|---|
+| Log: `ERRO: a nuvem do BN ESTOQUE NÃO subiu. Corrija...` | Corrigir as variáveis da lista (Environment) e fazer o deploy de novo. |
+| Log: `AVISO IMPORTANTE: DATA_DIR=... não está num disco persistente` | Mount Path do disco ≠ `DATA_DIR`. Corrigir **antes** de ter clientes. |
+| Log: `Falha ao enviar e-mail (smtp): 535` | Gmail recusou a senha: gerar outra senha de app (passo 1) e conferir `EMAIL_USUARIO`. |
+| Log: `Falha ao enviar e-mail (smtp): TIMEOUT` ou `ECONNREFUSED`/`ETIMEDOUT` | A Render não deixou sair: plano grátis (bloqueia e-mail) ou `SMTP_PORTA` mexida (apagar). |
+| Log: `AVISO: o cabeçalho true-client-ip ... não veio` | Passo 6.4. |
+| Log: `AVISO: ASAAS_WEBHOOK_TOKEN tem menos de 32 caracteres` | Usar o token do "Gerar token" do Asaas (passo 4). |
+| Cliente pagou e não liberou | Asaas → Webhooks → ver os envios: erro **401** = token diferente nos dois painéis (copiar de novo, sem espaço). Se o Asaas avisar que a **fila foi pausada/interrompida**, corrigir e **reativar a fila** no painel do Asaas (os avisos parados são reenviados). Em último caso, liberar o cliente na aba Clientes ("Dar mais um mês"). |
+| Programa: "O sistema de pagamento recusou a cobrança" | Chave do Asaas errada ou de outro ambiente (Sandbox × real): conferir passo 8.2. |
+| Programa: "Não foi possível fazer uma conexão segura..." | Data/hora do computador do cliente erradas, ou rede de empresa/hotel. |
+| `conferir-instalador`: `NÃO é a da nuvem` | Rodar de novo `npm run copiar-chave https://<nuvem>` (passo 5). |
+
+## Backup e nuvem fora do ar
+
+- **Backup**: a Render tira uma "foto" (snapshot) do disco **todo dia** e guarda por pelo menos 7 dias (aba **Disks** →
+  Snapshots; confirmar no painel). O disco tem tudo: clientes, cortes, pagamentos **e a chave da licença**.
+  - **Nunca** apagar o disco nem o serviço. Perder a chave = todos os programas instalados param de aceitar licenças.
+  - Uma vez por mês, pedir ao programador uma cópia de `/var/data` guardada fora da Render (pelo Shell/SSH da Render).
+  - Restaurar um snapshot **volta tudo** para aquele dia (o que foi feito depois se perde): só em caso de desastre.
+- **Nuvem fora do ar**: quem já está com o programa aberto continua trabalhando (sincroniza quando voltar). Mas **ninguém
+  consegue abrir a conta** (entrar sempre precisa da nuvem). O que fazer:
+  1. Render → serviço → **Logs/Events**: se o último deploy falhou, **Rollback** para o anterior que funcionava
+     (Events → deploy anterior → Rollback; confirmar no painel).
+  2. Se não houve deploy: Manual Deploy → **Restart service** (confirmar no painel) e olhar status.render.com.
+  3. Avisar os clientes para **não fechar** o programa até voltar.
+
+## Depois do lançamento
+
+- **Atualizações do programa**: hoje o programa não se atualiza sozinho. Decidir: atualização automática (o programa
+  baixa a versão nova de um endereço nosso) ou instalador novo enviado aos clientes. A nuvem se atualiza sozinha pela
+  Render a cada envio ao GitHub.
+- Assinatura de código do instalador (o Windows para de avisar "o Windows protegeu o computador").
+- Futuro opcional: domínio próprio (ex.: `bnestoque.com.br`, ~R$ 40/ano) para enviar e-mail de `nao-responda@...`
+  (o Gmail grátis manda até ~500 e-mails por dia).
 
 ## Teste no Windows antes de lançar
 

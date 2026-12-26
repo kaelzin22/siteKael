@@ -82,7 +82,11 @@ function criarAsaas({ apiKey, baseUrl = BASE_PADRAO, fetch = globalThis.fetch } 
     return r;
   }
 
-  return { modoTeste, garantirCliente, criarCobranca };
+  // Onde os clientes/cobranças existem (QA 24): modo teste, Sandbox ou conta real são mundos separados. Um cliente ou
+  // cobrança criado num deles não existe no outro — ao trocar a chave (teste → Sandbox → produção) não dá para reaproveitar.
+  const ambiente = modoTeste ? 'teste' : String(baseUrl).trim().replace(/\/+$/, '').toLowerCase();
+
+  return { modoTeste, ambiente, garantirCliente, criarCobranca };
 }
 
 function cobrancaFalsa({ forma, valorCentavos, vencimento }) {

@@ -22,7 +22,7 @@ confecções, vendido como **mensalidade**. Os dados ficam na **nuvem** e podem 
 - Cortes que saíram ficam guardados por **1 ano** e depois são apagados automaticamente.
 
 ## Rodar em desenvolvimento
-Requisitos: **Node.js 22.5+** (https://nodejs.org, versão LTS).
+Requisitos: **Node.js 22.13+** (https://nodejs.org, versão LTS; o banco da nuvem usa o `node:sqlite`, que antes da 22.13 pedia uma opção extra).
 
 ```bash
 # 1) Nuvem (terminal 1)
@@ -45,10 +45,11 @@ e o admin libera a conta pela aba **Clientes**. Com a chave do Asaas (sandbox ou
 `ASAAS_WEBHOOK_TOKEN`, a conta é liberada automaticamente quando o pagamento cai.
 
 ## Antes de vender
-Veja o checklist do `SEGURANCA.md`. Os principais pontos:
-1. Hospedar a nuvem com **HTTPS** e disco persistente.
-2. **Trocar a senha do admin**, definindo `ADMIN_USUARIO` e `ADMIN_SENHA`.
-3. Gerar a chave de licença de produção e embutir a chave pública no programa (`npm run copiar-chave`).
+Passo a passo do lançamento (Render, Gmail, Asaas e instalador): **`COLOCAR-NO-AR.md`**. Checklist técnico: `SEGURANCA.md`.
+Resumo:
+1. Hospedar a nuvem com **HTTPS** e disco persistente (`DATA_DIR` = o "Mount Path" do disco).
+2. **Trocar a senha do admin**, definindo `ADMIN_USUARIO` e `ADMIN_SENHA` antes do 1º deploy.
+3. Embutir a chave pública da nuvem de produção no programa: `npm run copiar-chave https://<endereço da nuvem>`.
 4. Gravar o endereço da nuvem no programa: `npm run definir-nuvem https://<endereço da nuvem>`.
 5. Gerar o instalador (num PC Windows): `npm run dist:win`, de preferência com assinatura de código. Ele se recusa a
-   gerar sem a chave pública ou sem o endereço `https://`.
+   gerar sem a chave pública, com uma chave diferente da nuvem, ou sem o endereço `https://`.

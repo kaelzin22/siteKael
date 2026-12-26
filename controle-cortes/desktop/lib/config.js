@@ -9,7 +9,7 @@
 //   1. arquivo apontado por CC_LICENCA_PUBLICA (caminho de um .pem)
 //   2. desktop/lib/licenca-publica.pem  ← em produção, copie para cá a chave da nuvem e gere o instalador
 //   3. ../nuvem/dados/licenca-publica.pem (só em desenvolvimento, nuvem rodando na mesma pasta)
-// Para copiar: `npm run copiar-chave` (lê ../nuvem/dados/licenca-publica.pem ou o caminho passado).
+// Para o instalador: `npm run copiar-chave https://<nuvem>` (baixa da nuvem de produção); sem nada, lê a de desenvolvimento.
 // A chave pública não é segredo; a PRIVADA nunca sai da nuvem.
 
 const fs = require('node:fs');

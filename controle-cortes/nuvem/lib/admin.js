@@ -12,6 +12,9 @@ const { creditarMes } = require('./pagamento');
 const VENCIMENTO_MAXIMO = '2999-12-31';
 const ACOES = new Set(['mais_um_mes', 'bloquear', 'desbloquear', 'definir_vencimento', 'observacao', 'teste_gratis']);
 
+/** O que muda numa ação do admin (para o registro em acoes_admin). */
+const fotoConta = (c) => ({ status: c.status, pago_ate: c.pago_ate || null, teste_ate: c.teste_ate || null });
+
 /** Rotas de admin exigem super_admin = 1 lido do banco (não do token). */
 function exigirAdmin(euAuth) {
   if (!euAuth.conta.super_admin) falha(403, 'Apenas o administrador do sistema.', 'PROIBIDO');
@@ -47,7 +50,7 @@ const SQL_CLIENTES = `
     (SELECT COUNT(*) FROM aparelhos a WHERE a.conta_id = c.id) AS aparelhos,
     (SELECT COUNT(*) FROM aparelhos a WHERE a.conta_id = c.id AND a.em_uso_ate > ?) AS aparelhos_em_uso,
     (SELECT COUNT(*) FROM cortes k WHERE k.conta_id = c.id AND k.excluido = 0) AS cortes,
-    (SELECT MAX(p.pago_em) FROM pagamentos p WHERE p.conta_id = c.id) AS ultimo_pagamento
+    (SELECT MAX(p.pago_em) FROM pagamentos p WHERE p.conta_id = c.id AND p.recebido = 1 AND p.estornado_em IS NULL) AS ultimo_pagamento
   FROM contas c WHERE c.super_admin = 0`;
 
 function listar(ctx, euAuth) {
@@ -75,6 +78,7 @@ async function acao(ctx, euAuth, contaId, corpo, { antesDeConferir = () => {}, a
   antesDeConferir(); // conta a tentativa ANTES (a conferência é assíncrona); devolvida se a senha estiver certa
   const senha = typeof corpo.senha === 'string' ? corpo.senha : '';
   if (!senha || !(await cripto.conferirSenhaAsync(senha, euAuth.conta.senha_hash))) {
+    console.warn(`[admin] senha do administrador errada (${euAuth.conta.usuario}) ao tentar "${tipo}" na conta ${String(contaId).slice(0, 36)}.`);
     falha(400, 'Senha do administrador incorreta.', 'SENHA_INCORRETA');
   }
   aoAcertarSenha();
@@ -82,6 +86,7 @@ async function acao(ctx, euAuth, contaId, corpo, { antesDeConferir = () => {}, a
   const conta = db.prepare('SELECT * FROM contas WHERE id = ? AND super_admin = 0').get(String(contaId));
   if (!conta) falha(404, 'Cliente não encontrado.', 'NAO_ENCONTRADO');
   const hoje = hojeBrasil(ctx.agora());
+  let registro = null;
 
   transacao(db, () => {
     if (tipo === 'mais_um_mes') {
@@ -110,7 +115,16 @@ async function acao(ctx, euAuth, contaId, corpo, { antesDeConferir = () => {}, a
     } else if (tipo === 'observacao') {
       db.prepare('UPDATE contas SET observacao = ? WHERE id = ?').run(texto(corpo.observacao, 'a observação', { max: 500 }), conta.id);
     }
+    // Registro da ação (QA 24), na mesma transação: sem ele não havia como saber quem deu meses grátis/desbloqueou.
+    const depois = db.prepare('SELECT status, pago_ate, teste_ate, observacao FROM contas WHERE id = ?').get(conta.id);
+    const extra = tipo === 'teste_gratis' ? { horas: corpo.horas } : tipo === 'observacao' ? { observacao: depois.observacao } : {};
+    registro = { antes: fotoConta(conta), depois: { ...fotoConta(depois), ...extra } };
+    db.prepare(`INSERT INTO acoes_admin (em, admin_id, admin_usuario, conta_id, conta_usuario, acao, antes, depois)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(ctx.agora().toISOString(), euAuth.conta.id, euAuth.conta.usuario, conta.id, conta.usuario, tipo, JSON.stringify(registro.antes), JSON.stringify(registro.depois));
   });
+  const resumo = (f) => `${f.status}, pago até ${f.pago_ate || '—'}, teste até ${f.teste_ate || '—'}`;
+  console.log(`[admin] ${euAuth.conta.usuario}: "${tipo}" na conta @${conta.usuario} (${conta.id}) — antes: ${resumo(registro.antes)}; depois: ${resumo(registro.depois)}.`);
   return montarCliente(ctx, db.prepare(SQL_CLIENTES + ' AND c.id = ?').get(ctx.agora().getTime(), conta.id), hoje);
 }
 

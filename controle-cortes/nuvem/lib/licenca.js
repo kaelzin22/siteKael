@@ -63,7 +63,7 @@ function carregarChaves(dataDir) {
 }
 
 /**
- * Assina uma licença. payload: {conta_id, perfil_id, device_id, status, valido_ate, emitido_em, teste?}.
+ * Assina uma licença. payload: {conta_id, perfil_id, device_id, status, valido_ate, emitido_em, teste?, estornado?}.
  * Acrescenta `v: 1`. Datas aceitas como Date ou string ISO.
  */
 function emitirLicenca(payload, chavePrivada) {
@@ -83,6 +83,8 @@ function emitirLicenca(payload, chavePrivada) {
     emitido_em: iso(payload.emitido_em ?? new Date()),
     // Só quando o acesso vem (ou veio) do teste grátis: o app mostra "Seu teste grátis acabou" sem internet.
     ...(payload.teste === true ? { teste: true } : {}),
+    // Travada por estorno/contestação (QA 24): o app mostra a mensagem do estorno sem internet.
+    ...(payload.estornado === true ? { estornado: true } : {}),
   };
   if (Number.isNaN(Date.parse(corpo.valido_ate)) || Number.isNaN(Date.parse(corpo.emitido_em))) {
     throw new TypeError('Datas da licença inválidas.');

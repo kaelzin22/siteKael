@@ -11,6 +11,7 @@
   function situacao(x) {
     if (x.status === 'cancelada') return 'bloqueada';
     if (x.em_teste) return 'teste';
+    if (x.estornado) return 'vencida'; // estorno/contestação tirou o acesso (QA 24): conta como vencida, selo "Estornado"
     if (x.status === 'pendente' && !x.pago_ate) return 'pendente';
     if (x.licenca_ativa === false || x.status === 'atrasada' || x.status === 'pendente' || (x.pago_ate && x.pago_ate < hojeBrasil())) return 'vencida';
     return 'ativa';
@@ -105,7 +106,7 @@
               h('span', { class: 'conta-perfis', title: perfis.join(', ') }, icone('pessoas', 13), h('span', { text: perfis.length ? `${perfis.join(', ')} (${perfis.length} de 3)` : 'Nenhum perfil ainda' })),
               h('span', { class: 'conta-uso', text: `${UI.plural(numCortes(x), 'produto')} · ${textoPcs(x)} · acesso ${tempoAtras(x.ultimo_acesso)}` }),
               x.observacao ? h('span', { class: 'conta-obs', title: x.observacao }, icone('documento', 13), h('span', { text: x.observacao })) : null)),
-          h('span', null, selo(NOMES[sit], TIPOS[sit])),
+          h('span', null, sit === 'vencida' && x.estornado ? selo('Estornado', 'perigo') : selo(NOMES[sit], TIPOS[sit])),
           h('span', { class: 'cel-2l' }, h('strong', { class: sit === 'vencida' ? 'txt-perigo' : '', text: x.pago_ate ? fmtData(x.pago_ate) : '—' }), dias ? h('span', { class: sit === 'vencida' ? 'txt-perigo' : '', text: dias }) : null,
             tTeste ? h('span', { class: ['cel-teste', !x.em_teste && 'txt-perigo'], title: 'Horário de Brasília', text: tTeste }) : null),
           h('span', { class: 'cel-2l' }, h('strong', { text: up.data }), up.det ? h('span', { text: up.det }) : null),

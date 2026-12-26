@@ -5,7 +5,7 @@
 
 const { iguaisTempoConstante } = require('./cripto');
 const { transacao } = require('./db');
-const { falha, texto, hojeBrasil, somarDias, somarMeses } = require('./util');
+const { falha, texto, hojeBrasil, somarDias, somarMeses, diasEntre } = require('./util');
 const { contaPublica } = require('./auth');
 
 const MAX_HISTORICO = 24;
@@ -34,12 +34,16 @@ function cnpjValido(cnpj) {
   return dv(12) === Number(cnpj[12]) && dv(13) === Number(cnpj[13]);
 }
 
+// Só pagamentos que chegaram; `estornado`: o estorno/contestação tirou o mês que ele deu (QA 24).
 const historico = (ctx, contaId, limite = MAX_HISTORICO) =>
-  ctx.db.prepare(`SELECT pago_em, valor_centavos, forma, pagamento_id AS referencia FROM pagamentos
-                  WHERE conta_id = ? ORDER BY pago_em DESC LIMIT ?`).all(contaId, limite);
+  ctx.db.prepare(`SELECT pago_em, valor_centavos, forma, pagamento_id AS referencia, estornado_em FROM pagamentos
+                  WHERE conta_id = ? AND recebido = 1 ORDER BY pago_em DESC LIMIT ?`).all(contaId, limite)
+    .map(({ estornado_em: est, ...p }) => ({ ...p, estornado: !!est }));
 
-const cobrancaAtual = (ctx, contaId) => ctx.db.prepare(`SELECT * FROM cobrancas WHERE conta_id = ? AND pago = 0 AND vencimento >= ?
-                                                        ORDER BY criado_em DESC, rowid DESC LIMIT 1`).get(contaId, hojeBrasil(ctx.agora()));
+// Só cobranças do Asaas em uso agora (QA 24): depois de trocar a chave (modo teste → Sandbox → conta real), a cobrança
+// falsa/do Sandbox ainda "aberta" aparecia como a cobrança a pagar (código Pix que nenhum banco aceita).
+const cobrancaAtual = (ctx, contaId) => ctx.db.prepare(`SELECT * FROM cobrancas WHERE conta_id = ? AND pago = 0 AND vencimento >= ? AND ambiente = ?
+                                                        ORDER BY criado_em DESC, rowid DESC LIMIT 1`).get(contaId, hojeBrasil(ctx.agora()), ctx.asaas.ambiente);
 
 /** GET /v1/pagamento. */
 function estado(ctx, euAuth) {
@@ -54,6 +58,7 @@ function estado(ctx, euAuth) {
     teste_ate: pub.teste_ate,
     em_teste: pub.em_teste,
     teste_acabou: pub.teste_acabou,
+    estornado: pub.estornado,
     valor_centavos: ctx.config.mensalidadeCentavos,
     cobranca_atual: atual ? JSON.parse(atual.dados) : null,
     modo_teste: ctx.modoTeste,
@@ -62,9 +67,9 @@ function estado(ctx, euAuth) {
 }
 
 function guardarCobranca(ctx, contaId, forma, valor, vencimento, cobranca) {
-  ctx.db.prepare(`INSERT INTO cobrancas (id, conta_id, forma, valor_centavos, vencimento, dados, modo_teste, criado_em)
-                  VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
-    .run(cobranca.cobranca_id, contaId, forma, valor, vencimento, JSON.stringify(cobranca), cobranca.modo_teste ? 1 : 0, ctx.agora().toISOString());
+  ctx.db.prepare(`INSERT INTO cobrancas (id, conta_id, forma, valor_centavos, vencimento, dados, modo_teste, criado_em, ambiente)
+                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(cobranca.cobranca_id, contaId, forma, valor, vencimento, JSON.stringify(cobranca), cobranca.modo_teste ? 1 : 0, ctx.agora().toISOString(), ctx.asaas.ambiente);
 }
 
 /** POST /v1/pagamento {forma, cpf_cnpj, nome}. */
@@ -81,7 +86,9 @@ async function gerar(ctx, euAuth, corpo) {
   const vencimento = somarDias(hoje, forma === 'PIX' ? 1 : 3);
   const valor = ctx.config.mensalidadeCentavos;
 
-  const mesmoDoc = conta.asaas_cpf_cnpj === cpfCnpj;
+  // Reaproveita o cliente só se for do MESMO Asaas (QA 24): o cliente do modo teste ("cus_teste_...") ou do Sandbox não
+  // existe na conta real — o Asaas recusava toda cobrança e o cliente nunca conseguia pagar com aquele CPF/CNPJ.
+  const mesmoDoc = conta.asaas_cpf_cnpj === cpfCnpj && conta.asaas_ambiente === ctx.asaas.ambiente;
   const clienteId = await ctx.asaas.garantirCliente({
     clienteId: mesmoDoc ? conta.asaas_cliente_id : null, nome, cpfCnpj, contaId: conta.id,
   });
@@ -89,7 +96,7 @@ async function gerar(ctx, euAuth, corpo) {
     clienteId, forma, valorCentavos: valor, vencimento, contaId: conta.id, descricao: 'Mensalidade BN ESTOQUE',
   });
   transacao(ctx.db, () => {
-    ctx.db.prepare('UPDATE contas SET asaas_cliente_id = ?, asaas_cpf_cnpj = ? WHERE id = ?').run(clienteId, cpfCnpj, conta.id);
+    ctx.db.prepare('UPDATE contas SET asaas_cliente_id = ?, asaas_cpf_cnpj = ?, asaas_ambiente = ? WHERE id = ?').run(clienteId, cpfCnpj, ctx.asaas.ambiente, conta.id);
     guardarCobranca(ctx, conta.id, forma, valor, vencimento, cobranca);
   });
   return cobranca;
@@ -104,15 +111,118 @@ function creditarMes(ctx, contaId) {
   const hoje = hojeBrasil(ctx.agora());
   const base = conta.pago_ate && conta.pago_ate > hoje ? conta.pago_ate : hoje;
   const novo = somarMeses(base, 1);
-  ctx.db.prepare(`UPDATE contas SET status = 'ativa', pago_ate = ? WHERE id = ?`).run(novo, contaId);
+  ctx.db.prepare(`UPDATE contas SET status = 'ativa', pago_ate = ?, estornado_em = NULL WHERE id = ?`).run(novo, contaId);
   return novo;
 }
 
 const EVENTOS_PAGO = new Set(['PAYMENT_RECEIVED', 'PAYMENT_CONFIRMED']);
+// Estorno ou contestação (chargeback): tira NA HORA o acesso que o pagamento deu (decisão do dono, dez/2026: "o estorno
+// tem que bloquear na hora"). "Recebimento em dinheiro desfeito" também: o pagamento deixou de existir.
+const EVENTOS_ESTORNO = new Set([
+  'PAYMENT_REFUNDED', 'PAYMENT_PARTIALLY_REFUNDED', 'PAYMENT_REFUND_IN_PROGRESS',
+  'PAYMENT_CHARGEBACK_REQUESTED', 'PAYMENT_CHARGEBACK_DISPUTE', 'PAYMENT_RECEIVED_IN_CASH_UNDONE',
+]);
+// Estorno desfeito: contestação ganha por nós (aguardando o repasse), estorno negado, cobrança restaurada.
+const EVENTOS_DESFAZ_ESTORNO = new Set(['PAYMENT_AWAITING_CHARGEBACK_REVERSAL', 'PAYMENT_REFUND_DENIED', 'PAYMENT_RESTORED']);
+
+/** Conta do pagamento: a da nossa cobrança; sem ela, o externalReference (nunca o super admin). */
+function contaDoPagamento(db, pagamento, cobranca) {
+  if (cobranca) return cobranca.conta_id;
+  if (typeof pagamento.externalReference !== 'string') return null;
+  const c = db.prepare('SELECT id FROM contas WHERE id = ? AND super_admin = 0').get(pagamento.externalReference);
+  return c ? c.id : null;
+}
+
+/**
+ * Estorno/contestação do pagamento: tira o tempo que ELE deu, mesmo que não seja o último. Os pagamentos seguintes
+ * que vinham "em cima" dele são recontados (cada um a partir do fim do anterior ou do dia em que foi pago, como no
+ * crédito); um pagamento feito depois de um período vencido não perde nada (o mês estornado já tinha passado). Se o
+ * admin mexeu no vencimento depois, tira os mesmos dias do vencimento atual (o mês dado pelo admin fica). Acabou o
+ * acesso → conta travada na hora (licença nova já vencida, sync 402) com a mensagem de estorno. Um teste grátis em
+ * andamento acaba junto (o estorno não "ressuscita" o teste).
+ */
+function estornar(ctx, pagamentoId, pagamento) {
+  const db = ctx.db;
+  const agora = ctx.agora();
+  const agoraIso = agora.toISOString();
+  const reg = db.prepare('SELECT rowid AS rid, * FROM pagamentos WHERE pagamento_id = ?').get(pagamentoId);
+  if (reg && reg.estornado_em) return { ok: true, repetido: true };
+  if (!reg || !reg.recebido) {
+    // O estorno chegou antes do aviso de pagamento (fora de ordem): guarda, para o pagamento não creditar quando chegar.
+    if (reg) {
+      db.prepare('UPDATE pagamentos SET estornado_em = ? WHERE pagamento_id = ?').run(agoraIso, pagamentoId);
+      return { ok: true, estornado: true };
+    }
+    const cobranca = db.prepare('SELECT conta_id, valor_centavos, forma, modo_teste FROM cobrancas WHERE id = ?').get(pagamentoId);
+    const contaId = contaDoPagamento(db, pagamento, cobranca);
+    if (!contaId) return { ok: true, ignorado: true };
+    db.prepare(`INSERT INTO pagamentos (pagamento_id, conta_id, pago_em, valor_centavos, forma, pago_ate, modo_teste, recebido, estornado_em)
+                VALUES (?, ?, ?, ?, ?, '', ?, 0, ?)`)
+      .run(pagamentoId, contaId, agoraIso, cobranca ? cobranca.valor_centavos : 0, cobranca ? cobranca.forma : '', cobranca && cobranca.modo_teste ? 1 : 0, agoraIso);
+    return { ok: true, estornado: true };
+  }
+  const conta = db.prepare('SELECT pago_ate, status, teste_ate FROM contas WHERE id = ?').get(reg.conta_id);
+  if (!conta) return { ok: true, ignorado: true };
+  const hoje = hojeBrasil(agora);
+  const diaDe = (iso) => hojeBrasil(new Date(iso));
+  // Fim da conta antes deste pagamento ('' = não tinha; NULL = pagamento antigo: 1 mês antes do fim dele).
+  const antesP = reg.pago_ate_antes != null ? reg.pago_ate_antes || null : somarMeses(reg.pago_ate, -1);
+  const inicioP = antesP && antesP > diaDe(reg.pago_em) ? antesP : diaDe(reg.pago_em);
+  let fimOriginal = reg.pago_ate; // fim da corrente como estava
+  let fimNovo = antesP;           // fim da corrente sem este pagamento
+  let intacta = true;
+  const seguintes = db.prepare(`SELECT rowid AS rid, * FROM pagamentos WHERE conta_id = ? AND recebido = 1 AND estornado_em IS NULL
+                                AND (pago_em > ? OR (pago_em = ? AND rowid > ?)) ORDER BY pago_em, rowid`)
+    .all(reg.conta_id, reg.pago_em, reg.pago_em, reg.rid);
+  for (const q of seguintes) {
+    // Algo mudou o vencimento entre os dois (admin) ou pagamento antigo sem o "antes": para de recontar.
+    if (q.pago_ate_antes !== fimOriginal) { intacta = false; break; }
+    const base = fimNovo && fimNovo > diaDe(q.pago_em) ? fimNovo : diaDe(q.pago_em);
+    const fimQ = somarMeses(base, 1);
+    db.prepare('UPDATE pagamentos SET pago_ate_antes = ?, pago_ate = ? WHERE rowid = ?').run(fimNovo || '', fimQ, q.rid);
+    fimOriginal = q.pago_ate;
+    fimNovo = fimQ;
+  }
+  let novo;
+  if (intacta && conta.pago_ate === fimOriginal) novo = fimNovo;
+  else {
+    // O vencimento atual não é o fim da corrente (admin deu mês/definiu data depois): tira os dias que a corrente perdeu.
+    const dias = Math.max(0, diasEntre(fimNovo && fimNovo > inicioP ? fimNovo : inicioP, fimOriginal));
+    novo = conta.pago_ate ? somarDias(conta.pago_ate, -dias) : null;
+  }
+  const status = conta.status === 'cancelada' ? 'cancelada' : novo && novo >= hoje ? conta.status : novo ? 'atrasada' : 'pendente';
+  const t = conta.teste_ate ? Date.parse(conta.teste_ate) : NaN;
+  const testeAte = Number.isFinite(t) && t > agora.getTime() ? agoraIso : conta.teste_ate;
+  // Mensagem de estorno só quando o estorno tirou o acesso (se ainda há dias pagos, ao vencer é "venceu" normal).
+  const cortou = !(novo && novo >= hoje);
+  db.prepare('UPDATE contas SET pago_ate = ?, status = ?, teste_ate = ?, estornado_em = CASE WHEN ? THEN ? ELSE estornado_em END WHERE id = ?')
+    .run(novo, status, testeAte, cortou ? 1 : 0, agoraIso, reg.conta_id);
+  db.prepare('UPDATE pagamentos SET estornado_em = ? WHERE pagamento_id = ?').run(agoraIso, pagamentoId);
+  console.warn(`[asaas] pagamento ${pagamentoId} estornado/contestado: conta ${reg.conta_id} agora paga até ${novo || '—'}.`);
+  return { ok: true, estornado: true, pago_ate: novo };
+}
+
+/** Estorno desfeito (contestação ganha, estorno negado): o pagamento volta a valer — credita o mês de novo. */
+function desfazerEstorno(ctx, pagamentoId) {
+  const db = ctx.db;
+  const reg = db.prepare('SELECT * FROM pagamentos WHERE pagamento_id = ?').get(pagamentoId);
+  if (!reg || !reg.estornado_em) return { ok: true, ignorado: true };
+  if (!reg.recebido) { // o aviso de pagamento ainda não chegou: quando chegar, credita normalmente
+    db.prepare('UPDATE pagamentos SET estornado_em = NULL WHERE pagamento_id = ?').run(pagamentoId);
+    return { ok: true, ignorado: true };
+  }
+  const antes = db.prepare('SELECT pago_ate FROM contas WHERE id = ?').get(reg.conta_id);
+  if (!antes) return { ok: true, ignorado: true };
+  const pagoAte = creditarMes(ctx, reg.conta_id);
+  db.prepare('UPDATE pagamentos SET estornado_em = NULL, pago_ate = ?, pago_ate_antes = ? WHERE pagamento_id = ?')
+    .run(pagoAte, antes.pago_ate || '', pagamentoId);
+  console.log(`[asaas] estorno do pagamento ${pagamentoId} desfeito: conta ${reg.conta_id} paga até ${pagoAte}.`);
+  return { ok: true, pago_ate: pagoAte };
+}
 
 /**
  * Processa um evento no formato do webhook do Asaas ({id, event, payment:{id, value?, billingType?,
- * externalReference?}}). Idempotente: o mesmo evento ou o mesmo pagamento nunca creditam duas vezes.
+ * externalReference?}}). Idempotente: o mesmo evento ou o mesmo pagamento nunca creditam (nem estornam) duas vezes.
  * Usada pelo webhook (depois de conferir o token) e pela simulação do modo teste.
  */
 function processarEventoPagamento(ctx, corpo) {
@@ -125,9 +235,13 @@ function processarEventoPagamento(ctx, corpo) {
   return transacao(db, () => {
     if (db.prepare('SELECT 1 FROM eventos_asaas WHERE id = ?').get(eventoId)) return { ok: true, repetido: true };
     db.prepare('INSERT INTO eventos_asaas (id, recebido_em) VALUES (?, ?)').run(eventoId, ctx.agora().toISOString());
-    if (!EVENTOS_PAGO.has(evento) || !pagamentoId) return { ok: true, ignorado: true };
+    if (!pagamentoId) return { ok: true, ignorado: true };
+    if (EVENTOS_ESTORNO.has(evento)) return estornar(ctx, pagamentoId, pagamento);
+    if (EVENTOS_DESFAZ_ESTORNO.has(evento)) return desfazerEstorno(ctx, pagamentoId);
+    if (!EVENTOS_PAGO.has(evento)) return { ok: true, ignorado: true };
     // CONFIRMED e RECEIVED chegam para o mesmo pagamento: credita uma vez só.
-    if (db.prepare('SELECT 1 FROM pagamentos WHERE pagamento_id = ?').get(pagamentoId)) return { ok: true, repetido: true };
+    const reg = db.prepare('SELECT recebido, estornado_em FROM pagamentos WHERE pagamento_id = ?').get(pagamentoId);
+    if (reg && reg.recebido) return { ok: true, repetido: true };
     const cobranca = db.prepare('SELECT conta_id, valor_centavos, forma, modo_teste FROM cobrancas WHERE id = ?').get(pagamentoId);
     // Defesa extra: o valor recebido não pode ser menor que o cobrado. Valor que não é número (ex.: "9.99")
     // não passa; pagamento sem cobrança nossa (só externalReference) precisa trazer valor ≥ mensalidade.
@@ -137,23 +251,31 @@ function processarEventoPagamento(ctx, corpo) {
       console.warn(`[asaas] pagamento ${pagamentoId} com valor ${pagamento.value} menor que o cobrado — ignorado.`);
       return { ok: true, ignorado: true };
     }
-    let contaId = cobranca ? cobranca.conta_id : null;
-    if (!contaId && typeof pagamento.externalReference === 'string') {
-      const c = db.prepare('SELECT id FROM contas WHERE id = ? AND super_admin = 0').get(pagamento.externalReference);
-      contaId = c ? c.id : null;
-    }
+    const contaId = contaDoPagamento(db, pagamento, cobranca);
     if (!contaId) {
       console.warn(`[asaas] pagamento ${pagamentoId} sem conta correspondente — ignorado.`);
       return { ok: true, ignorado: true };
     }
-    const pagoAte = creditarMes(ctx, contaId);
     const valor = cobranca ? cobranca.valor_centavos
       : typeof pagamento.value === 'number' && pagamento.value > 0 ? Math.round(pagamento.value * 100) : 0;
     const forma = cobranca ? cobranca.forma : typeof pagamento.billingType === 'string' ? pagamento.billingType.slice(0, 20) : '';
-    db.prepare(`INSERT INTO pagamentos (pagamento_id, conta_id, pago_em, valor_centavos, forma, pago_ate, modo_teste)
-                VALUES (?, ?, ?, ?, ?, ?, ?)`)
-      .run(pagamentoId, contaId, ctx.agora().toISOString(), valor, forma, pagoAte, cobranca && cobranca.modo_teste ? 1 : 0);
     db.prepare('UPDATE cobrancas SET pago = 1 WHERE id = ?').run(pagamentoId);
+    if (reg && reg.estornado_em) {
+      // Estornado antes de o aviso de pagamento chegar: registra que foi recebido, mas não credita.
+      db.prepare('UPDATE pagamentos SET recebido = 1, valor_centavos = ?, forma = ?, pago_em = ? WHERE pagamento_id = ?')
+        .run(valor, forma, ctx.agora().toISOString(), pagamentoId);
+      return { ok: true, ignorado: true };
+    }
+    const antes = db.prepare('SELECT pago_ate FROM contas WHERE id = ?').get(contaId);
+    const pagoAte = creditarMes(ctx, contaId);
+    if (reg) {
+      db.prepare('UPDATE pagamentos SET recebido = 1, conta_id = ?, pago_em = ?, valor_centavos = ?, forma = ?, pago_ate = ?, pago_ate_antes = ? WHERE pagamento_id = ?')
+        .run(contaId, ctx.agora().toISOString(), valor, forma, pagoAte, antes.pago_ate || '', pagamentoId);
+    } else {
+      db.prepare(`INSERT INTO pagamentos (pagamento_id, conta_id, pago_em, valor_centavos, forma, pago_ate, modo_teste, pago_ate_antes, recebido)
+                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)`)
+        .run(pagamentoId, contaId, ctx.agora().toISOString(), valor, forma, pagoAte, cobranca && cobranca.modo_teste ? 1 : 0, antes.pago_ate || '');
+    }
     console.log(`[asaas] conta ${contaId} paga até ${pagoAte}.`);
     return { ok: true, pago_ate: pagoAte };
   });
@@ -167,7 +289,7 @@ function webhook(ctx, req, corpo) {
     falha(401, 'Não autorizado.', 'NAO_AUTORIZADO');
   }
   const r = processarEventoPagamento(ctx, corpo);
-  return { ok: true, ...(r.repetido ? { repetido: true } : {}), ...(r.ignorado ? { ignorado: true } : {}) };
+  return { ok: true, ...(r.repetido ? { repetido: true } : {}), ...(r.ignorado ? { ignorado: true } : {}), ...(r.estornado ? { estornado: true } : {}) };
 }
 
 /**

@@ -84,7 +84,7 @@ test('pagamento em modo teste e webhook do Asaas', async (t) => {
     // histórico de pagamentos recebidos (mais recente primeiro), sem repetidos
     const est = await n.chamar('GET', '/v1/pagamento', { token: s.access_token });
     assert.equal(est.dados.historico.length, 2);
-    assert.deepEqual(Object.keys(est.dados.historico[0]).sort(), ['forma', 'pago_em', 'referencia', 'valor_centavos']);
+    assert.deepEqual(Object.keys(est.dados.historico[0]).sort(), ['estornado', 'forma', 'pago_em', 'referencia', 'valor_centavos']);
     assert.deepEqual(est.dados.historico.map((h) => h.referencia).sort(), [pid, 'pay_outro'].sort());
     assert.equal(est.dados.historico.find((h) => h.referencia === pid).forma, 'PIX');
     assert.equal(est.dados.historico.find((h) => h.referencia === pid).valor_centavos, 8990);

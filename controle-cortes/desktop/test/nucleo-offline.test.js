@@ -73,7 +73,7 @@ test('abrir é sempre pela nuvem; aberta, sem internet: perfil escolhido, cortes
   assert.equal(est.precisaPagar, false);
   assert.equal(est.perfilAtual, null, 'a tela sempre mostra a escolha do perfil');
   assert.deepEqual(est.perfis.map((p) => p.nome), ['Moacir', 'Kátia']);
-  assert.deepEqual(Object.keys(est.conta).sort(), ['dias_restantes', 'em_teste', 'email_mascarado', 'email_verificado', 'nome', 'pago_ate', 'status', 'super_admin', 'teste_acabou', 'teste_ate', 'usuario']);
+  assert.deepEqual(Object.keys(est.conta).sort(), ['dias_restantes', 'em_teste', 'email_mascarado', 'email_verificado', 'estornado', 'nome', 'pago_ate', 'status', 'super_admin', 'teste_acabou', 'teste_ate', 'usuario']);
   assert.equal(est.conta.email_mascarado, 'd***@lavanderia.com.br');
   assert.equal(est.aparelho.principal, true);
   assert.equal(est.manterConectado, false);

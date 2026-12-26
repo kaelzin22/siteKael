@@ -58,6 +58,7 @@ Erros: `{erro, codigo, ...detalhes}` (os detalhes chegam ao app em `erro.dados`)
 | `POST /v1/senha/redefinir` | `{usuario, codigo, nova}` → `{ok}` (revoga todas as sessões; avisa por e-mail) |
 | `POST /v1/aparelhos/remover-este` | `{usuario, senha, device_id}` → `{ok}` (senha conferida na nuvem; sessões deste computador caem) |
 | `POST /v1/renovar` | + 401 `APARELHO_BLOQUEADO` quando o computador foi bloqueado |
+| `GET /v1/licenca/chave-publica` | sem login → `{chave_publica}` (PEM da chave **pública** da licença; QA 24: usada só por `npm run copiar-chave https://<nuvem>` e pela conferência do instalador — o programa instalado nunca a baixa) |
 | **Sessão** / `GET /v1/eu` | + `conta.email_mascarado`, `conta.email_verificado`, `aparelho:{id, nome, principal}`, `perfis:[{id, nome, tem_pin}]` |
 | `POST /v1/conta/email` | `{senha, email}` → `{email_mascarado, expira_em}` (só principal; código no e-mail NOVO) |
 | `POST /v1/conta/email/confirmar` | `{codigo}` → `{conta}` (aviso no e-mail antigo) |
@@ -527,6 +528,10 @@ quem os ignora) e decisões que não estavam escritas. Onde o resto do documento
   `POST /v1/pagamento/simular` marca como paga a `cobranca_atual`; se não houver, cria uma cobrança Pix de teste
   antes. Só é registrada quando `ctx.modoTeste` (sem `ASAAS_API_KEY` **e** `NODE_ENV` ≠ production); fora disso
   responde `404 NAO_ENCONTRADO` como rota inexistente. `modo_teste` em `GET /v1/pagamento` segue a mesma regra.
+- **Estorno/contestação (QA 24)**: ver `SEGURANCA.md` (eventos, recontagem, desfazer). Campos novos: `conta.estornado`
+  (Sessão, `/v1/eu`, `GET /v1/pagamento`, admin), `historico[].estornado`, licença com `estornado: true`. Banco:
+  `contas.estornado_em`, `pagamentos.estornado_em/pago_ate_antes/recebido`, `acoes_admin` (registro do admin),
+  `contas.asaas_ambiente` e `cobrancas.ambiente` (cliente/cobrança só reaproveitados no mesmo Asaas).
 - **Admin** (`PUT /v1/admin/clientes/:id`): `senha` do super admin conferida no banco a cada ação; errada →
   `400 SENHA_INCORRETA` e nada muda. Depois de 5 senhas erradas em 15 min (por conta admin) responde `429` até a
   janela passar, mesmo com a senha certa. Resposta = o cliente atualizado (mesmo formato da lista).
@@ -547,7 +552,7 @@ quem os ignora) e decisões que não estavam escritas. Onde o resto do documento
   `NAO_PRECISA_PAGAR`, `NAO_AUTORIZADO` (webhook), `ERRO_INTERNO`.
 - Variáveis: `PORT` (3000), `DATA_DIR` (`nuvem/dados`), `ADMIN_USUARIO`/`ADMIN_SENHA` (padrão de dev
   `mickael2254`, com aviso), `MENSALIDADE_CENTAVOS` (**8990**), `ASAAS_API_KEY`, `ASAAS_BASE_URL`,
-  `ASAAS_WEBHOOK_TOKEN`, `SEGREDO_TOKENS`, `LICENCA_CHAVE_PRIVADA`, `CONFIAR_PROXY=1`, `HOST` (padrão 127.0.0.1 com `CONFIAR_PROXY=1`; 0.0.0.0 na Render, `RENDER` definida), `CABECALHO_IP` (QA 21: cabeçalho do proxy com só o IP do cliente, ex.: `true-client-ip` na Render; só com `CONFIAR_PROXY=1`), `NODE_ENV=production` (exige `DATA_DIR`; com `ASAAS_API_KEY` exige `ASAAS_WEBHOOK_TOKEN`). Na Render (`RENDER` definida) é produção mesmo sem `NODE_ENV` e exige também `CONFIAR_PROXY=1` e `CABECALHO_IP` (QA 23).
+  `ASAAS_WEBHOOK_TOKEN`, `SEGREDO_TOKENS`, `LICENCA_CHAVE_PRIVADA`, `CONFIAR_PROXY=1`, `HOST` (padrão 127.0.0.1 com `CONFIAR_PROXY=1`; 0.0.0.0 na Render, `RENDER` definida), `CABECALHO_IP` (QA 21: cabeçalho do proxy com só o IP do cliente, ex.: `true-client-ip` na Render; só com `CONFIAR_PROXY=1`), `NODE_ENV=production` (exige `DATA_DIR`; com `ASAAS_API_KEY` exige `ASAAS_WEBHOOK_TOKEN`). Na Render (`RENDER` definida) é produção mesmo sem `NODE_ENV` e exige também `CONFIAR_PROXY=1` e `CABECALHO_IP` (QA 23). QA 24: todos os problemas de configuração são conferidos antes de abrir o banco e aparecem juntos (`server.js` mostra a lista em português, sem stack, e sai com 1); também recusa `SMTP_PORTA` 587/25 (só TLS direto), `ADMIN_USUARIO` fora de `[A-Za-z0-9._-]{3,40}`, `ADMIN_SENHA` fora de 6–200, `ADMIN_EMAIL`/`EMAIL_USUARIO` que não são e-mail; `ASAAS_*` sem espaços nas pontas; na Render avisa se `DATA_DIR` não está num disco montado. Node ≥ 22.13 (`node:sqlite` sem opção extra).
 - Rodar: `cd nuvem && npm start`. Testes: `cd nuvem && npm test`.
 
 ### App (Electron)

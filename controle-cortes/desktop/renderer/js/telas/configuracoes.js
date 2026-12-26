@@ -602,7 +602,7 @@
     catch (err) {
       if (UI.app.tratarErro(err, true)) return; // sessão encerrada etc.: a tela já mudou (com um aviso só)
       const lc = ctx.login.conta;
-      e = { status: lc.status, pago_ate: lc.pago_ate, dias_restantes: lc.dias_restantes, teste_ate: lc.teste_ate, em_teste: lc.em_teste, teste_acabou: lc.teste_acabou, historico: [] };
+      e = { status: lc.status, pago_ate: lc.pago_ate, dias_restantes: lc.dias_restantes, teste_ate: lc.teste_ate, em_teste: lc.em_teste, teste_acabou: lc.teste_acabou, estornado: lc.estornado, historico: [] };
       semNuvem = true;
       if (!alvo.isConnected) return;
       if (ctx.assinaturaFalhou) ctx.assinaturaFalhou();
@@ -619,10 +619,12 @@
     // Teste grátis (dado pelo administrador): mostra até quando vai (dia e hora de Brasília) no lugar do "pago até".
     const teste = e.em_teste && e.teste_ate ? (UI.app.textoTeste(e.teste_ate) || 'Teste grátis') : null;
     const textoForte = teste ? teste
-      : e.teste_acabou ? 'Teste grátis acabou'
+      : e.estornado ? 'Pagamento estornado'
+        : e.teste_acabou ? 'Teste grátis acabou'
         : typeof d === 'number' ? (vencida || d < 0 ? 'Vencida' : d === 0 ? 'Vence hoje' : d === 1 ? 'Falta 1 dia' : `Faltam ${UI.fmtNum(d)} dias`) : 'Sem pagamento ainda';
     const textoSub = teste ? `Teste grátis até ${UI.fmtDataHoraBrasil(e.teste_ate)} (horário de Brasília)`
-      : e.pago_ate ? `Pago até ${fmtData(e.pago_ate)}` : e.teste_acabou ? 'Agora assine para continuar usando.' : 'Faça o primeiro pagamento para liberar.';
+      : e.estornado ? 'Para continuar usando, faça um novo pagamento.'
+        : e.pago_ate ? `Pago até ${fmtData(e.pago_ate)}` : e.teste_acabou ? 'Agora assine para continuar usando.' : 'Faça o primeiro pagamento para liberar.';
     limpar(corpo).append(
       h('div', { class: 'assin-topo' },
         h('div', { class: ['contagem', 'contagem-' + nivel] },
@@ -650,7 +652,7 @@
       h('div', { class: 'hist-cab' }, ['Data', 'Forma', 'Referência', 'Valor'].map((t) => h('span', { text: t }))),
       ...l.map((p) => h('div', { class: 'hist-linha' },
         h('span', { text: fmtDataHora(p.pago_em) }),
-        h('span', { text: FORMAS[p.forma] || p.forma || '—' }),
+        h('span', { text: (FORMAS[p.forma] || p.forma || '—') + (p.estornado ? ' · estornado' : '') }), // QA 24: estorno tirou o mês
         h('span', { text: p.referencia || 'Mensalidade' }),
         h('span', { class: 'num forte', text: p.valor_centavos != null ? fmtReal(p.valor_centavos) : '—' }))));
   }

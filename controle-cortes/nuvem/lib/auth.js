@@ -20,6 +20,8 @@ const LIMITE_EM_USO = 3;      // computadores USANDO a conta ao mesmo tempo
 // Teste grátis dado pelo admin (aba Clientes): só estas opções, em horas.
 const OPCOES_TESTE_HORAS = [24, 48, 72];
 const MSG_TESTE_ACABOU = 'Seu teste grátis acabou. Agora assine para continuar usando.';
+// Estorno/contestação tirou o acesso (QA 24, decisão do dono: bloqueia na hora).
+const MSG_ESTORNADO = 'Pagamento estornado. Para continuar usando, faça um novo pagamento.';
 const USO_TTL_MS = 3 * 60_000; // sem sincronizar por 3 min (desligou, caiu a internet) = deixou de usar
 const LICENCA_ADMIN_MS = 30 * 86400_000;
 const MSG_BLOQUEADO = 'Este computador foi bloqueado pelo computador principal da conta. Ele não pode mais abrir esta conta.';
@@ -42,7 +44,7 @@ const obterHashFalso = () => (hashFalso ||= cripto.hashSenha(crypto.randomBytes(
 function situacaoAcesso(conta, agora) {
   const agoraMs = agora.getTime();
   const hoje = hojeBrasil(agora);
-  const vazio = { hoje, pago: false, teste: false, ativa: false, validoAteMs: null, emTeste: false, testeAcabou: false, testeAteMs: null };
+  const vazio = { hoje, pago: false, teste: false, ativa: false, validoAteMs: null, emTeste: false, testeAcabou: false, testeAteMs: null, estornado: false };
   if (!conta) return vazio;
   if (conta.super_admin) return { ...vazio, ativa: true, validoAteMs: agoraMs + LICENCA_ADMIN_MS };
   const pago = conta.status === 'ativa' && !!conta.pago_ate && hoje <= conta.pago_ate;
@@ -54,9 +56,11 @@ function situacaoAcesso(conta, agora) {
   const validoAteMs = ativa ? Math.max(fimPagoMs ?? -Infinity, teste ? testeAteMs : -Infinity) : null;
   const emTeste = teste && (fimPagoMs == null || testeAteMs > fimPagoMs);
   const fimUltimoPagoMs = conta.pago_ate ? fimDoDiaBrasil(conta.pago_ate).getTime() : null;
-  const testeAcabou = !ativa && conta.status !== 'cancelada' && testeAteMs != null && testeAteMs <= agoraMs
+  // Estornado: sem acesso porque um estorno/contestação tirou o mês pago (vale até um pagamento novo ser creditado).
+  const estornado = !ativa && conta.status !== 'cancelada' && !!conta.estornado_em;
+  const testeAcabou = !ativa && !estornado && conta.status !== 'cancelada' && testeAteMs != null && testeAteMs <= agoraMs
     && (fimUltimoPagoMs == null || fimUltimoPagoMs < testeAteMs);
-  return { hoje, pago, teste, ativa, validoAteMs, emTeste, testeAcabou, testeAteMs };
+  return { hoje, pago, teste, ativa, validoAteMs, emTeste, testeAcabou, testeAteMs, estornado };
 }
 
 /** Regra única do servidor: a conta pode usar cortes/sync/perfis agora? (pago em dia ou teste grátis valendo) */
@@ -93,6 +97,8 @@ function emitirLicencaPara(ctx, conta, deviceId) {
     // Assinado junto: o app sabe, mesmo sem internet, que esta licença vem do teste grátis (e, vencida, que foi o
     // teste que acabou — mensagem própria). Não muda nada no bloqueio.
     ...(s.emTeste || s.testeAcabou ? { teste: true } : {}),
+    // Assinado também: sem internet o app sabe que travou por estorno (só muda a mensagem).
+    ...(s.estornado ? { estornado: true } : {}),
   }, ctx.chaves.chavePrivada);
 }
 
@@ -120,6 +126,7 @@ function camposTeste(c, s) {
     teste_ate: !c.super_admin && s.testeAteMs != null ? new Date(s.testeAteMs).toISOString() : null,
     em_teste: s.emTeste,
     teste_acabou: s.testeAcabou,
+    estornado: s.estornado, // QA 24: travada porque o pagamento foi estornado/contestado
   };
 }
 
@@ -429,7 +436,7 @@ function autenticar(ctx, req) {
 function exigirLicenca(ctx, eu) {
   const s = situacaoAcesso(eu.conta, ctx.agora());
   if (!s.ativa) {
-    falha(402, s.testeAcabou ? MSG_TESTE_ACABOU : 'Assinatura inativa. Regularize o pagamento para continuar.', 'ASSINATURA_INATIVA');
+    falha(402, s.estornado ? MSG_ESTORNADO : s.testeAcabou ? MSG_TESTE_ACABOU : 'Assinatura inativa. Regularize o pagamento para continuar.', 'ASSINATURA_INATIVA');
   }
 }
 
@@ -455,7 +462,7 @@ function criarSuperAdmin(ctx, usuario, senha, email = '') {
 }
 
 module.exports = {
-  removerEste, ACCESS_TTL_S, LIMITE_APARELHOS, LIMITE_EM_USO, USO_TTL_MS, OPCOES_TESTE_HORAS, MSG_TESTE_ACABOU, reservarUso, liberarUso,
+  removerEste, ACCESS_TTL_S, LIMITE_APARELHOS, LIMITE_EM_USO, USO_TTL_MS, OPCOES_TESTE_HORAS, MSG_TESTE_ACABOU, MSG_ESTORNADO, reservarUso, liberarUso,
   situacaoAcesso, licencaAtiva, camposTeste, statusEfetivo, diasRestantes, emitirLicencaPara, contaPublica, perfisDaConta,
   entrar, renovar, sair, autenticar, tentarAutenticar, exigirLicenca,
   abrirSessao, abrirSessaoLogin, revogarFamilia, criarSuperAdmin, marcarAcesso, obterHashFalso,

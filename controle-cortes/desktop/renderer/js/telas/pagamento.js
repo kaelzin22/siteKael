@@ -8,6 +8,7 @@
   const INTERVALO_MS = 5000;
   const VALOR_PADRAO = 8990;
   const MSG_TESTE_ACABOU = 'Seu teste grátis acabou. Agora assine para continuar usando.';
+  const MSG_ESTORNADO = 'Pagamento estornado. Para continuar usando, faça um novo pagamento.';
 
   const BENEFICIOS = [
     'Lançamentos e retiradas ilimitados',
@@ -36,6 +37,7 @@
   const estaVencida = (est) => !est.em_teste && (est.licenca_ativa === false || est.status === 'atrasada' || (est.pago_ate && est.pago_ate < UI.hojeBrasil()));
   function situacao(est) {
     if (est.status === 'cancelada') return ['Bloqueada', 'perigo'];
+    if (est.estornado) return ['Pagamento estornado', 'perigo'];
     if (est.em_teste) return ['Teste grátis', 'aviso'];
     if (est.teste_acabou) return ['Teste grátis acabou', 'perigo'];
     if (est.status === 'pendente' && !est.pago_ate) return ['Aguardando pagamento', 'aviso'];
@@ -63,16 +65,19 @@
     let ultimoPagInicial = null;
     const chaveUltimoPag = (hist) => (Array.isArray(hist) ? (hist[0] ? `${hist[0].pago_em}|${hist[0].referencia}` : '') : null);
     // Travado porque o teste grátis acabou (e não pagou depois): a ÚNICA diferença é a mensagem.
-    const testeAcabou = obrigatorio && !!conta.teste_acabou;
+    // Travado porque o pagamento foi estornado/contestado (QA 24): também só muda a mensagem.
+    const estornado = obrigatorio && !!conta.estornado;
+    const testeAcabou = obrigatorio && !!conta.teste_acabou && !estornado;
 
     const lado = h('section', { class: 'pag-resumo' }, carregando());
     const direita = h('section', { class: 'pag-form cartao' }, carregando());
-    const aviso = venceu || testeAcabou
+    const aviso = venceu || testeAcabou || estornado
       ? h('div', { class: 'pag-alerta', attrs: { role: 'alert' } }, icone('cadeado', 20), h('div', null,
-          h('strong', { text: testeAcabou ? MSG_TESTE_ACABOU : 'O sistema está travado até o pagamento.' }),
+          h('strong', { text: estornado ? MSG_ESTORNADO : testeAcabou ? MSG_TESTE_ACABOU : 'O sistema está travado até o pagamento.' }),
           h('span', { text: ' Seus registros continuam guardados. Assim que o pagamento cair, tudo é liberado na hora, sem precisar fazer mais nada.' })))
       : null;
-    const titulo = testeAcabou ? 'Seu teste grátis acabou'
+    const titulo = estornado ? 'Pagamento estornado'
+      : testeAcabou ? 'Seu teste grátis acabou'
       : novaConta ? 'Falta pouco! Ative sua assinatura'
       : venceu ? 'Sua assinatura venceu'
         : !obrigatorio ? 'Pagar mensalidade'
@@ -168,7 +173,7 @@
         // vinha um 2º aviso igual por cima dela.
         if (err && ['SESSAO_EXPIRADA', 'NAO_AUTENTICADO', 'SESSAO_REVOGADA', 'APARELHO_REMOVIDO'].includes(err.codigo)) { UI.app.tratarErro(err); return; }
         // Sem resposta da nuvem (ex.: venceu sem internet): se está travado, a licença não vale — mostra "Vencida".
-        est = { status: conta.status, pago_ate: conta.pago_ate, dias_restantes: conta.dias_restantes, licenca_ativa: obrigatorio ? false : undefined, valor_centavos: VALOR_PADRAO, cobranca_atual: null, historico: [] };
+        est = { status: conta.status, pago_ate: conta.pago_ate, dias_restantes: conta.dias_restantes, licenca_ativa: obrigatorio ? false : undefined, estornado: estornado, valor_centavos: VALOR_PADRAO, cobranca_atual: null, historico: [] };
         toast(err.message || 'Não foi possível consultar a assinatura.', 'erro');
       }
       if (!vivo || confirmado) return;
@@ -184,7 +189,7 @@
       if (est.status === 'cancelada' && obrigatorio) {
         bloqueada = true;
         const t = raiz.querySelector('.pag-h1'); if (t) t.textContent = 'Sua conta está bloqueada';
-        const a = testeAcabou && raiz.querySelector('.pag-alerta strong'); if (a) a.textContent = 'O sistema está travado até o pagamento.';
+        const a = (testeAcabou || estornado) && raiz.querySelector('.pag-alerta strong'); if (a) a.textContent = 'O sistema está travado até o pagamento.';
       }
       desenharResumo(lado, est);
       if (est.cobranca_atual) desenharCobranca(direita, est.cobranca_atual, est);
@@ -340,5 +345,5 @@
     };
   }
 
-  UI.telas.pagamento = { mostrar, situacao, textoDias, diasAte, estaVencida, BENEFICIOS };
+  UI.telas.pagamento = { mostrar, situacao, textoDias, diasAte, estaVencida, BENEFICIOS, MSG_ESTORNADO };
 })();

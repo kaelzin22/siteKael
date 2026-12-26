@@ -6,7 +6,7 @@ const path = require('node:path');
 const cripto = require('./cripto');
 const licenca = require('./licenca');
 const { abrirBanco } = require('./db');
-const { ErroHttp, falha, enviarJson, enviarHtml, lerCorpo, lerFormulario, criarLimitador } = require('./util');
+const { ErroHttp, falha, enviarJson, enviarHtml, lerCorpo, lerFormulario, criarLimitador, validarEmail } = require('./util');
 const auth = require('./auth');
 const contas = require('./contas');
 const seguranca = require('./seguranca');
@@ -24,6 +24,21 @@ const LIMITE_CORPO_SYNC = 1024 * 1024;
 const INTERVALO_RETENCAO_MS = 6 * 3600 * 1000;
 const ADMIN_PADRAO = 'mickael2254'; // usuário e senha padrão do super admin (públicos: estão no código)
 
+/**
+ * A pasta está num disco montado à parte (não no "/" do contêiner)? (QA 24) Na Render, DATA_DIR diferente do "Mount Path"
+ * do disco (ex.: disco em /var/data e DATA_DIR=/data) gravava tudo no disco temporário: funcionava até o próximo deploy e
+ * aí SUMIAM clientes, pagamentos e a chave da licença. `mountinfo`: texto de /proc/self/mountinfo (null = não dá para
+ * saber → não avisa). Só avisa, nunca impede de subir (não dá para testar aqui o disco de verdade da Render).
+ */
+function pastaEmDiscoSeparado(pasta, mountinfo) {
+  if (typeof mountinfo !== 'string' || !mountinfo) return null;
+  let real = path.resolve(pasta);
+  try { real = require('node:fs').realpathSync(real); } catch { /* ainda não existe */ }
+  const pontos = mountinfo.split('\n').map((l) => l.split(' ')[4]).filter((m) => m && m !== '/')
+    .map((m) => m.replace(/\\040/g, ' '));
+  return pontos.some((m) => real === m || real.startsWith(m.endsWith('/') ? m : m + '/'));
+}
+
 /** Lê a configuração do ambiente; `sobrescrever` é usado pelos testes. */
 function lerConfig(sobrescrever = {}) {
   const env = process.env;
@@ -38,9 +53,11 @@ function lerConfig(sobrescrever = {}) {
     host: env.HOST || (env.RENDER ? '0.0.0.0' : env.CONFIAR_PROXY === '1' ? '127.0.0.1' : undefined),
     dataDir: env.DATA_DIR || path.join(__dirname, '..', 'dados'),
     mensalidadeCentavos: Number.parseInt(env.MENSALIDADE_CENTAVOS, 10) > 0 ? Number.parseInt(env.MENSALIDADE_CENTAVOS, 10) : 8990,
-    asaasApiKey: env.ASAAS_API_KEY || '',
-    asaasBaseUrl: env.ASAAS_BASE_URL || BASE_PADRAO,
-    asaasWebhookToken: env.ASAAS_WEBHOOK_TOKEN || '',
+    // Sem espaços nas pontas (QA 24): colados no painel da hospedagem com um espaço/quebra de linha no fim, a chave era
+    // recusada pelo Asaas e o token do webhook nunca batia (toda confirmação de pagamento → 401). Nenhum dos dois tem espaço.
+    asaasApiKey: (env.ASAAS_API_KEY || '').trim(),
+    asaasBaseUrl: (env.ASAAS_BASE_URL || '').trim() || BASE_PADRAO,
+    asaasWebhookToken: (env.ASAAS_WEBHOOK_TOKEN || '').trim(),
     adminUsuario: env.ADMIN_USUARIO || ADMIN_PADRAO,
     adminSenha: env.ADMIN_SENHA || ADMIN_PADRAO,
     adminPadrao: !env.ADMIN_USUARIO || !env.ADMIN_SENHA,
@@ -100,11 +117,24 @@ function criarNuvem(sobrescrever = {}) {
   // super admin de senha pública, a rota de "simular pagamento" ligada (qualquer um se liberava de graça) e os
   // e-mails num arquivo do servidor.
   const producao = process.env.NODE_ENV === 'production' || !!config.asaasApiKey || !!config.naRender;
+  // Tudo conferido ANTES de abrir o banco (nada é criado numa pasta errada; o super admin não nasce com uma senha
+  // digitada errado num deploy que ia falhar) e TODOS os problemas de uma vez (QA 24): antes era um por deploy — o dono
+  // corrigia uma variável, esperava o deploy e só então via a próxima. O server.js mostra a lista sem "stack".
+  const problemas = [];
+  const falhaConfig = (msg) => { problemas.push(msg); };
   if (producao && config.adminPadrao) {
-    throw new Error('Em produção (NODE_ENV=production, ASAAS_API_KEY definida ou na Render) defina ADMIN_USUARIO e ADMIN_SENHA (a senha padrão do super admin é pública).');
+    falhaConfig('Em produção (NODE_ENV=production, ASAAS_API_KEY definida ou na Render) defina ADMIN_USUARIO e ADMIN_SENHA (a senha padrão do super admin é pública).');
   }
-  // Conferido antes de abrir o banco (nada é criado numa pasta errada).
-  const falhaConfig = (msg) => { throw new Error(msg); };
+  // O super admin só é criado UMA vez, com o que estiver nas variáveis (QA 24): um ADMIN_USUARIO que o programa não aceita
+  // (ex.: um e-mail, ou com espaço) criava um admin que nunca conseguia entrar; ADMIN_EMAIL ou EMAIL_USUARIO digitado
+  // errado só aparecia no primeiro e-mail que não chegava.
+  const emailOk = (e) => { try { validarEmail(e); return true; } catch { return false; } };
+  if (!config.adminPadrao) {
+    if (!/^[A-Za-z0-9._-]{3,40}$/.test(config.adminUsuario)) falhaConfig(`ADMIN_USUARIO="${String(config.adminUsuario).slice(0, 40)}" não serve: use de 3 a 40 letras sem acento, números, ponto, "-" ou "_" (sem espaço e sem @; ex.: bn.admin).`);
+    if (String(config.adminSenha).length < 6 || String(config.adminSenha).length > 200) falhaConfig('ADMIN_SENHA precisa ter de 6 a 200 caracteres (use uma senha forte, com 12 ou mais).');
+  }
+  if (config.adminEmail && !emailOk(config.adminEmail)) falhaConfig('ADMIN_EMAIL não é um e-mail válido (ex.: dono@gmail.com).');
+  if (producao && !emailInjetado && config.emailUsuario && !emailOk(config.emailUsuario)) falhaConfig('EMAIL_USUARIO tem de ser o endereço completo do Gmail do sistema (ex.: bnestoque.sistema@gmail.com).');
   // Produção (QA 21): sem DATA_DIR os dados ficam na pasta do código — na Render ela é apagada a cada atualização
   // (banco, segredo dos tokens e chave da licença perdidos: todos os clientes sem dados e sem licença nova).
   if (producao && !config.dataDirDefinido && !Object.hasOwn(resto, 'dataDir')) {
@@ -120,6 +150,26 @@ function criarNuvem(sobrescrever = {}) {
     falhaConfig('Na Render defina CONFIAR_PROXY=1 e CABECALHO_IP=true-client-ip: sem eles todos os clientes dividem o mesmo limite de tentativas (o IP do proxy da Render).');
   }
   if (!config.emailModo) config.emailModo = producao ? 'smtp' : 'arquivo';
+  // E-mail em produção: sem SMTP configurado a nuvem NÃO sobe (cadastro, aprovação de computador e "esqueci a senha"
+  // dependem do e-mail; subir "meio funcionando" deixaria clientes presos sem saber por quê). Também não aceita o modo
+  // arquivo (os códigos ficariam num arquivo no servidor). Links: URL_PUBLICA com https://.
+  if (producao && !emailInjetado) {
+    if (config.emailModo !== 'smtp') falhaConfig('Em produção EMAIL_MODO tem de ser "smtp" (os códigos não podem ficar num arquivo do servidor).');
+    if (!config.emailUsuario || !config.emailSenhaApp) falhaConfig('Em produção defina EMAIL_USUARIO e EMAIL_SENHA_APP (e, se não for Gmail, SMTP_HOST/SMTP_PORTA): sem e-mail ninguém consegue criar conta nem aprovar computador.');
+    // O envio é só por TLS direto (QA 24): 587 e 25 pedem STARTTLS, que a nuvem não faz — subia e nenhum e-mail saía
+    // (o Gmail também aceita 465; a Render bloqueia a 25).
+    if (config.emailModo === 'smtp' && [25, 587].includes(config.smtpPorta)) falhaConfig(`SMTP_PORTA=${config.smtpPorta} não funciona (essa porta usa STARTTLS, que a nuvem não faz): use 465 (TLS direto, a do Gmail) ou apague SMTP_PORTA.`);
+  }
+  // Cobrança de verdade (ASAAS_API_KEY) sem o token do webhook: o Asaas cobra, a nuvem recusa todo aviso de pagamento e
+  // nenhum cliente é liberado sozinho depois de pagar.
+  if (config.asaasApiKey && !config.asaasWebhookToken) {
+    falhaConfig('Com ASAAS_API_KEY defina também ASAAS_WEBHOOK_TOKEN (o mesmo token secreto digitado no webhook do Asaas): sem ele nenhum pagamento libera a conta sozinho.');
+  }
+  if (producao && !/^https:\/\/[^/\s]+$/.test(config.urlPublica)) {
+    falhaConfig('Em produção defina URL_PUBLICA com o endereço https:// da nuvem (ex.: https://nuvem.bnestoque.com.br): os links dos e-mails usam esse endereço.');
+  }
+  if (!['arquivo', 'smtp'].includes(config.emailModo) && !emailInjetado) falhaConfig('EMAIL_MODO deve ser "arquivo" ou "smtp".');
+  if (problemas.length) throw Object.assign(new Error(problemas.join('\n')), { problemasConfig: problemas });
   const ctx = {
     config,
     producao,
@@ -156,29 +206,21 @@ function criarNuvem(sobrescrever = {}) {
       console.warn('AVISO: ' + msg);
     }
   }
-  // E-mail em produção: sem SMTP configurado a nuvem NÃO sobe (cadastro, aprovação de computador e "esqueci a senha"
-  // dependem do e-mail; subir "meio funcionando" deixaria clientes presos sem saber por quê). Também não aceita o modo
-  // arquivo (os códigos ficariam num arquivo no servidor). Links: URL_PUBLICA com https://.
-  const recusar = (msg) => { try { ctx.db.close(); } catch { /* já fechado */ } throw new Error(msg); };
-  if (producao && !emailInjetado) {
-    if (config.emailModo !== 'smtp') recusar('Em produção EMAIL_MODO tem de ser "smtp" (os códigos não podem ficar num arquivo do servidor).');
-    if (!config.emailUsuario || !config.emailSenhaApp) recusar('Em produção defina EMAIL_USUARIO e EMAIL_SENHA_APP (e, se não for Gmail, SMTP_HOST/SMTP_PORTA): sem e-mail ninguém consegue criar conta nem aprovar computador.');
-  }
-  // Cobrança de verdade (ASAAS_API_KEY) sem o token do webhook: o Asaas cobra, a nuvem recusa todo aviso de pagamento e
-  // nenhum cliente é liberado sozinho depois de pagar.
-  if (config.asaasApiKey && !config.asaasWebhookToken) {
-    recusar('Com ASAAS_API_KEY defina também ASAAS_WEBHOOK_TOKEN (o mesmo token secreto digitado no webhook do Asaas): sem ele nenhum pagamento libera a conta sozinho.');
-  }
-  if (producao && !/^https:\/\/[^/\s]+$/.test(config.urlPublica)) {
-    recusar('Em produção defina URL_PUBLICA com o endereço https:// da nuvem (ex.: https://nuvem.bnestoque.com.br): os links dos e-mails usam esse endereço.');
-  }
-  if (!['arquivo', 'smtp'].includes(config.emailModo) && !emailInjetado) recusar('EMAIL_MODO deve ser "arquivo" ou "smtp".');
+  // (E-mail, webhook do Asaas e URL_PUBLICA: conferidos lá em cima, antes de abrir o banco — QA 24.)
   if (config.emailModo === 'smtp' && !emailInjetado && (!config.emailUsuario || !config.emailSenhaApp)) {
     console.warn('AVISO: EMAIL_MODO=smtp sem EMAIL_USUARIO/EMAIL_SENHA_APP — nenhum e-mail vai sair.');
   }
   if (ctx.modoTeste) console.warn('AVISO: ASAAS_API_KEY não definida — pagamentos em MODO TESTE (rota de simular pagamento ligada).');
   else if (ctx.asaas.modoTeste) console.warn('AVISO: produção sem ASAAS_API_KEY — as cobranças geradas são falsas e só o admin consegue liberar contas.');
   if (!config.asaasWebhookToken) console.warn('AVISO: ASAAS_WEBHOOK_TOKEN não definido — webhook do Asaas recusará tudo.');
+  else if (config.asaasApiKey && config.asaasWebhookToken.length < 32) console.warn('AVISO: ASAAS_WEBHOOK_TOKEN tem menos de 32 caracteres e o Asaas não aceita um token assim: use o botão "Gerar token" do webhook no painel do Asaas e cole o MESMO token aqui.');
+  if (config.naRender) {
+    let mountinfo = null;
+    try { mountinfo = require('node:fs').readFileSync('/proc/self/mountinfo', 'utf8'); } catch { /* fora do Linux */ }
+    if (pastaEmDiscoSeparado(config.dataDir, mountinfo) === false) {
+      console.warn(`AVISO IMPORTANTE: DATA_DIR=${config.dataDir} não está num disco persistente. Na Render, o "Mount Path" do disco (aba Disks) tem de ser EXATAMENTE igual ao DATA_DIR; senão os clientes, os pagamentos e a chave da licença SOMEM no próximo deploy.`);
+    }
+  }
 
   const limites = {
     entrar: criarLimitador({ maximo: config.limiteEntrar, janelaMs: 15 * 60_000 }),
@@ -217,7 +259,7 @@ function criarNuvem(sobrescrever = {}) {
       const itens = (Array.isArray(v) ? v.join(',') : String(v || '')).split(',').map((s) => s.trim()).filter(Boolean);
       const unico = itens.length ? itens[itens.length - 1] : '';
       if (unico) return unico.slice(0, 64);
-      if (!avisouSemCabecalho) { avisouSemCabecalho = true; console.warn(`AVISO: o cabeçalho ${config.cabecalhoIp} (CABECALHO_IP) não veio no pedido; usando o X-Forwarded-For.`); }
+      if (!avisouSemCabecalho) { avisouSemCabecalho = true; console.warn(`AVISO: o cabeçalho ${config.cabecalhoIp} (CABECALHO_IP) não veio no pedido; usando o X-Forwarded-For. Se isto aparecer depois de um pedido de cliente, os limites de tentativas por IP podem estar valendo para TODOS os clientes juntos: pergunte ao suporte da hospedagem qual cabeçalho traz o IP do cliente e corrija CABECALHO_IP (COLOCAR-NO-AR.md).`); }
     }
     if (config.confiarProxy) {
       // O proxy acrescenta o IP de quem conectou nele no FIM da lista; o começo pode ser forjado.
@@ -304,6 +346,10 @@ function criarNuvem(sobrescrever = {}) {
     ['POST', /^\/v1\/renovar$/, async (req) => { limites.renovar('n:' + ip(req)); return auth.renovar(ctx, await corpo(req)); }],
     ['POST', /^\/v1\/sair$/, async (req) => auth.sair(ctx, req, await corpo(req))],
     ['GET', /^\/v1\/eu$/, async (req) => contas.eu(ctx, logado(req))],
+    // Chave PÚBLICA da licença (QA 24): `npm run copiar-chave https://<nuvem>` a baixa para dentro do instalador e a
+    // conferência do instalador confere que é a mesma desta nuvem (instalador com a chave errada = licença de todos os
+    // clientes recusada). Não é segredo. O programa instalado NUNCA a baixa (usa só a que veio no instalador).
+    ['GET', /^\/v1\/licenca\/chave-publica$/, async () => ({ chave_publica: ctx.chaves.chavePublicaPem })],
     // Mexer nos dados da conta também é "usar": o 4º computador (sem vaga entre os 3) não altera nome nem perfis.
     ['PUT', /^\/v1\/conta$/, async (req) => { const c = await corpo(req); const eu = logado(req); auth.reservarUso(ctx, eu); return contas.mudarConta(ctx, eu, c); }],
     ['POST', /^\/v1\/conta\/senha$/, async (req) => {
@@ -482,4 +528,4 @@ function criarNuvem(sobrescrever = {}) {
   };
 }
 
-module.exports = { criarNuvem, lerConfig };
+module.exports = { criarNuvem, lerConfig, pastaEmDiscoSeparado };

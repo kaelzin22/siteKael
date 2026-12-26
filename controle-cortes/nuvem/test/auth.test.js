@@ -11,7 +11,7 @@ test('autenticação, sessões e limites', async (t) => {
   await t.test('registrar cria conta pendente, sem perfis, com licença já expirada (formato da Sessão v3)', async () => {
     const s = await n.registrar({ nome: 'Lavanderia Boa Esperança' });
     assert.deepEqual(Object.keys(s).sort(), ['access_expira_em', 'access_token', 'aparelho', 'conta', 'licenca', 'perfis', 'refresh_token']);
-    assert.deepEqual(Object.keys(s.conta).sort(), ['dias_restantes', 'em_teste', 'email_mascarado', 'email_verificado', 'id', 'licenca_ativa', 'nome', 'pago_ate', 'status', 'super_admin', 'teste_acabou', 'teste_ate', 'usuario']);
+    assert.deepEqual(Object.keys(s.conta).sort(), ['dias_restantes', 'em_teste', 'email_mascarado', 'email_verificado', 'estornado', 'id', 'licenca_ativa', 'nome', 'pago_ate', 'status', 'super_admin', 'teste_acabou', 'teste_ate', 'usuario']);
     assert.equal(s.aparelho.principal, true); // o computador do cadastro é o principal
     assert.equal(s.conta.nome, 'Lavanderia Boa Esperança');
     assert.equal(s.conta.status, 'pendente');

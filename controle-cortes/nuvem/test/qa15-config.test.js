@@ -55,6 +55,8 @@ test('admin criado antes com a senha padrão: com ASAAS_API_KEY a nuvem se recus
     const teste = silencioso(() => criarNuvem({ dataDir }));
     teste.ctx.db.close();
     // Depois: variáveis definidas e chave do Asaas, mas o admin antigo continua com a senha pública.
-    assert.throws(() => silencioso(() => criarNuvem({ dataDir, adminUsuario: 'dono', adminSenha: 'senha-forte-123', adminPadrao: false, asaasApiKey: '$aact_x' })), /senha padrão/);
+    assert.throws(() => silencioso(() => criarNuvem({ dataDir, adminUsuario: 'dono', adminSenha: 'senha-forte-123', adminPadrao: false, asaasApiKey: '$aact_x',
+      // (QA 24: o resto da configuração de produção completo — senão a lista de variáveis faltando vem antes)
+      asaasWebhookToken: 't', urlPublica: 'https://nuvem.x', emailUsuario: 'a@b.com', emailSenhaApp: 'x' })), /senha padrão/);
   });
 });
