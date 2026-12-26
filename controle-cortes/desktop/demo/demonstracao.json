@@ -1,0 +1,4 @@
+{
+  "demonstracao": true,
+  "aviso": "BN ESTOQUE Demonstração: contas de exemplo (renderer/mock-cc.js), tudo em memória. Não fala com a nuvem, não salva nada e não se atualiza. Nunca vai no instalador de verdade (scripts/conferir-instalador.js recusa)."
+}

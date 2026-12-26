@@ -1,0 +1,76 @@
+{
+  "name": "controle-cortes-desktop",
+  "productName": "BN ESTOQUE",
+  "version": "2.0.0",
+  "description": "BN ESTOQUE — controle de estoque para computador (offline + nuvem).",
+  "main": "main.js",
+  "private": true,
+  "author": "BN ESTOQUE",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --no-warnings --test test/*.test.js",
+    "copiar-chave": "node scripts/copiar-chave-publica.js",
+    "definir-nuvem": "node scripts/definir-nuvem.js",
+    "conferir-instalador": "node scripts/conferir-instalador.js",
+    "dist:win": "electron-builder --win nsis",
+    "dist:dir": "electron-builder --dir",
+    "demo": "electron demo/main-demo.js",
+    "dist:demo": "electron-builder --config electron-builder-demo.json --win nsis",
+    "dist:demo:dir": "electron-builder --config electron-builder-demo.json --dir"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "br.com.bnestoque.app",
+    "productName": "BN ESTOQUE",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "lib/**",
+      "renderer/**",
+      "package.json",
+      "!renderer/mock-cc.js"
+    ],
+    "beforePack": "scripts/conferir-instalador.js",
+    "afterPack": "scripts/conferir-instalador.js",
+    "electronFuses": {
+      "runAsNode": false,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "enableEmbeddedAsarIntegrityValidation": true,
+      "onlyLoadAppFromAsar": true
+    },
+    "win": {
+      "target": "nsis",
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "BN ESTOQUE",
+      "artifactName": "BN-ESTOQUE-Setup-${version}.${ext}",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico"
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "kaelzin22",
+        "repo": "siteKael",
+        "private": false,
+        "releaseType": "release",
+        "tagNamePrefix": "bn-estoque-v"
+      }
+    ]
+  },
+  "dependencies": {
+    "electron-updater": "6.8.11"
+  }
+}

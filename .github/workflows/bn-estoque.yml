@@ -1,0 +1,159 @@
+# BN ESTOQUE (pasta controle-cortes/): testes no Windows e no Linux a cada envio, e o instalador do Windows quando
+# uma tag bn-estoque-v<versão> é criada (ex.: bn-estoque-v2.0.1).
+#
+# - Testes: a cada envio para um branch claude/** ou pull request que mexa em controle-cortes/.
+# - Instalador: só na tag. Confere a versão (tag = "version" do desktop/package.json), lê o endereço da nuvem de
+#   desktop/nuvem-producao.txt, baixa a chave PÚBLICA da licença dessa nuvem, gera o instalador NSIS e publica num
+#   Release do GitHub (instalador + latest.yml + blockmap). Os programas instalados leem esse Release para se atualizar.
+# Nenhum segredo além do GITHUB_TOKEN automático do próprio GitHub (só no job do instalador, para criar o Release).
+name: BN ESTOQUE
+
+on:
+  push:
+    branches: ['claude/**']
+    tags: ['bn-estoque-v*']
+    paths:
+      - 'controle-cortes/**'
+      - '.github/workflows/bn-estoque.yml'
+  pull_request:
+    paths:
+      - 'controle-cortes/**'
+      - '.github/workflows/bn-estoque.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  testes:
+    name: Testes (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    env:
+      # Os testes de unidade não abrem o Electron: não precisa baixar o programa (~100 MB).
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - name: Arquivos com fim de linha LF também no Windows
+        shell: bash
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          package-manager-cache: false
+
+      - name: Versão do Node (precisa ser 22.13 ou mais nova)
+        shell: bash
+        run: node -e "const [a,b]=process.versions.node.split('.').map(Number); if (a<22||(a===22&&b<13)) { console.error('Node '+process.versions.node+' é antigo demais'); process.exit(1) } console.log('Node', process.versions.node)"
+
+      - name: Nuvem — instalar
+        working-directory: controle-cortes/nuvem
+        run: npm install --no-audit --no-fund
+
+      - name: Nuvem — testes
+        working-directory: controle-cortes/nuvem
+        run: npm test
+
+      - name: Programa (desktop) — instalar
+        working-directory: controle-cortes/desktop
+        run: npm ci --no-audit --no-fund
+
+      - name: Programa (desktop) — testes
+        working-directory: controle-cortes/desktop
+        run: npm test
+
+  instalador:
+    name: Instalador do Windows (Release)
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/bn-estoque-v')
+    needs: testes
+    runs-on: windows-latest
+    timeout-minutes: 40
+    permissions:
+      contents: write # criar o Release e enviar o instalador
+    concurrency:
+      group: bn-estoque-instalador-${{ github.ref }}
+      cancel-in-progress: false
+    defaults:
+      run:
+        shell: bash
+        working-directory: controle-cortes/desktop
+    steps:
+      - name: Arquivos com fim de linha LF
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+        working-directory: .
+
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          package-manager-cache: false
+
+      - name: Conferir a versão (tag = "version" do package.json)
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          VERSAO_TAG="${TAG#bn-estoque-v}"
+          VERSAO_PKG="$(node -p "require('./package.json').version")"
+          if ! [[ "$VERSAO_TAG" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::A tag '$TAG' não está no formato bn-estoque-v2.0.1."
+            exit 1
+          fi
+          if [ "$VERSAO_TAG" != "$VERSAO_PKG" ]; then
+            echo "::error::A tag é '$TAG' (versão $VERSAO_TAG), mas o desktop/package.json diz version \"$VERSAO_PKG\". Aumente o version no package.json, faça o commit e crie a tag bn-estoque-v$VERSAO_PKG."
+            exit 1
+          fi
+          echo "Versão $VERSAO_PKG"
+
+      - name: Endereço da nuvem de produção (desktop/nuvem-producao.txt)
+        id: nuvem
+        run: |
+          if ! URL="$(node scripts/nuvem-producao.js)"; then
+            echo "::error::Falta o endereço da nuvem em controle-cortes/desktop/nuvem-producao.txt (uma linha com https://...). Sem ele o instalador não é gerado."
+            exit 1
+          fi
+          echo "Nuvem: $URL"
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
+
+      - name: Instalar dependências
+        run: npm ci --no-audit --no-fund
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+
+      - name: Chave pública da licença e endereço da nuvem (dentro do instalador)
+        env:
+          NUVEM: ${{ steps.nuvem.outputs.url }}
+        run: |
+          npm run copiar-chave -- "$NUVEM"
+          npm run definir-nuvem -- "$NUVEM"
+          npm run conferir-instalador
+
+      - name: Gerar o instalador e publicar no Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npx --no-install electron-builder --win nsis --publish always
+
+      - name: Guardar o instalador nesta execução (Artifacts)
+        uses: actions/upload-artifact@v6
+        with:
+          name: BN-ESTOQUE-instalador-${{ github.ref_name }}
+          path: |
+            controle-cortes/desktop/dist/*.exe
+            controle-cortes/desktop/dist/*.blockmap
+            controle-cortes/desktop/dist/latest.yml
+          if-no-files-found: error
+          retention-days: 30
