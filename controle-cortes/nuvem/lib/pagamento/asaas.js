@@ -72,9 +72,15 @@ function criarAsaas({ apiKey, baseUrl = BASE_PADRAO, fetch = globalThis.fetch } 
       boleto_url: pagamento.bankSlipUrl || pagamento.invoiceUrl || null, modo_teste: false,
     };
     if (forma === 'PIX') {
-      const pix = await chamar('GET', `/payments/${encodeURIComponent(pagamento.id)}/pixQrCode`);
-      r.pix_copia_cola = pix.payload || null;
-      r.pix_qrcode_base64 = pix.encodedImage || null;
+      // QA 29: a cobrança já existe no Asaas. Sem o código Pix, o erro leva a cobrança junto (`cobrancaSemPix`): quem
+      // chamou a guarda, e o próximo clique em "Gerar" reaproveita ESTA cobrança e só busca o código de novo (antes ela
+      // ficava perdida no Asaas e cada nova tentativa criava outra).
+      try {
+        Object.assign(r, await buscarPix(pagamento.id));
+      } catch (e) {
+        e.cobrancaSemPix = r;
+        throw e;
+      }
     } else {
       const linha = await chamar('GET', `/payments/${encodeURIComponent(pagamento.id)}/identificationField`).catch(() => ({}));
       r.linha_digitavel = linha.identificationField || null;
@@ -82,11 +88,20 @@ function criarAsaas({ apiKey, baseUrl = BASE_PADRAO, fetch = globalThis.fetch } 
     return r;
   }
 
+  /** Código Pix (copia e cola + imagem do QR) de uma cobrança que já existe. Sem o código: erro (ERRO_PAGAMENTO). */
+  async function buscarPix(cobrancaId) {
+    const pix = await chamar('GET', `/payments/${encodeURIComponent(cobrancaId)}/pixQrCode`);
+    if (typeof pix.payload !== 'string' || !pix.payload) {
+      throw new ErroHttp(502, 'O sistema de pagamento não enviou o código Pix. Tente de novo em instantes.', 'ERRO_PAGAMENTO');
+    }
+    return { pix_copia_cola: pix.payload, pix_qrcode_base64: typeof pix.encodedImage === 'string' && pix.encodedImage ? pix.encodedImage : null };
+  }
+
   // Onde os clientes/cobranças existem (QA 24): modo teste, Sandbox ou conta real são mundos separados. Um cliente ou
   // cobrança criado num deles não existe no outro — ao trocar a chave (teste → Sandbox → produção) não dá para reaproveitar.
   const ambiente = modoTeste ? 'teste' : String(baseUrl).trim().replace(/\/+$/, '').toLowerCase();
 
-  return { modoTeste, ambiente, garantirCliente, criarCobranca };
+  return { modoTeste, ambiente, garantirCliente, criarCobranca, buscarPix };
 }
 
 function cobrancaFalsa({ forma, valorCentavos, vencimento }) {

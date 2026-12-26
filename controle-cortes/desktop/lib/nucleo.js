@@ -889,17 +889,20 @@ function criarNucleo({
     const { senha: s } = dados || {};
     const usuario = validarUsuario((dados || {}).usuario);
     const conta = abrirLocal(usuario);
-    if (!conta) throw new ErroApp('Conta não encontrada neste computador.', 'NAO_ENCONTRADO');
+    // QA 29: conta com o arquivo danificado também aparece na tela inicial (e em "Gerenciar contas"): remover tem de
+    // funcionar sem conseguir abrir o arquivo.
+    const danificada = !conta && store.listarContas().some((c) => c.danificado && mesmoUsuario(c.usuario, usuario));
+    if (!conta && !danificada) throw new ErroApp('Conta não encontrada neste computador.', 'NAO_ENCONTRADO');
     if (typeof s !== 'string' || !s) throw new ErroApp('Senha incorreta.', 'SENHA_INCORRETA');
-    if (ativo && ativo.conta === conta) await ativo.sync.agora().catch(() => {}); // tenta não perder alterações pendentes
+    if (conta && ativo && ativo.conta === conta) await ativo.sync.agora().catch(() => {}); // tenta não perder alterações pendentes
     try {
       await api.chamar('POST', '/v1/aparelhos/remover-este', { corpo: { usuario, senha: s, device_id: deviceId } });
     } catch (e) {
       if (e.codigo === 'SENHA_INCORRETA') throw new ErroApp('Senha incorreta.', 'SENHA_INCORRETA');
       throw semInternet(e, 'Sem internet. Para remover a conta deste computador é preciso estar conectado (a senha é conferida no servidor).');
     }
-    store.remover(conta.usuario); // a cópia aberta não grava mais; a vaga e as sessões já saíram na nuvem
-    if (ativo && ativo.conta === conta) desativar();
+    store.remover(conta ? conta.usuario : usuario); // a cópia aberta não grava mais; a vaga e as sessões já saíram na nuvem
+    if (conta && ativo && ativo.conta === conta) desativar();
     return { ok: true };
   }
 

@@ -533,7 +533,7 @@ quem os ignora) e decisões que não estavam escritas. Onde o resto do documento
   (cobrança) no Asaas; `cobranca_atual` = última cobrança não paga e não vencida. Cobrança: Pix vence amanhã,
   boleto em 3 dias. CPF/CNPJ validados. Super admin → `400 NAO_PRECISA_PAGAR` (gerar e simular).
 - **Webhook e simulação usam a mesma função** (`processarEventoPagamento`): idempotente por id do evento e por
-  id do pagamento; credita 30 dias a partir de max(hoje, `pago_ate`), status `ativa`, grava em `pagamentos`. QA 27: `POST /v1/pagamento` devolve a MESMA cobrança em aberto da conta (mesma forma, mesmo CPF/CNPJ, mesmo Asaas, não vencida, não apagada/estornada/paga) em vez de criar outra; cliques simultâneos da mesma conta esperam um pelo outro (uma cobrança só). O limite de cobranças por hora continua. QA 28: "mesmo CPF/CNPJ" é o da própria cobrança (`cobrancas.cpf_cnpj`), não o último da conta; cobranças antigas (sem ele) não são reaproveitadas.
+  id do pagamento; credita 30 dias a partir de max(hoje, `pago_ate`), status `ativa`, grava em `pagamentos`. QA 27: `POST /v1/pagamento` devolve a MESMA cobrança em aberto da conta (mesma forma, mesmo CPF/CNPJ, mesmo Asaas, não vencida, não apagada/estornada/paga) em vez de criar outra; cliques simultâneos da mesma conta esperam um pelo outro (uma cobrança só). O limite de cobranças por hora continua. QA 28: "mesmo CPF/CNPJ" é o da própria cobrança (`cobrancas.cpf_cnpj`), não o último da conta; cobranças antigas (sem ele) não são reaproveitadas. QA 29: o Asaas criou a cobrança Pix mas o código (`pixQrCode`) falhou ou veio vazio: a cobrança é guardada mesmo assim (`asaas.criarCobranca` devolve o erro com `cobrancaSemPix`) e o próximo `POST /v1/pagamento` com a mesma forma e o mesmo CPF/CNPJ reaproveita ESSA cobrança e só busca o código (`asaas.buscarPix`) — antes ela ficava perdida no Asaas e cada tentativa criava outra. Enquanto não tem o código, `GET /v1/pagamento` não a mostra como `cobranca_atual` (a tela mostra o formulário).
   `POST /v1/pagamento/simular` marca como paga a `cobranca_atual`; se não houver, cria uma cobrança Pix de teste
   antes. Só é registrada quando `ctx.modoTeste` (sem `ASAAS_API_KEY` **e** `NODE_ENV` ≠ production); fora disso
   responde `404 NAO_ENCONTRADO` como rota inexistente. `modo_teste` em `GET /v1/pagamento` segue a mesma regra.
@@ -626,7 +626,10 @@ quem os ignora) e decisões que não estavam escritas. Onde o resto do documento
   mostra o aviso "Dados deste computador recuperados"; os dados voltam da nuvem. "Versão mais nova" (`VERSAO_NOVA`) e
   arquivo em uso não contam como estragado (nada é mexido). A tela inicial só olha: não mexe no arquivo. QA 28: a cópia
   que acabou de ser guardada nunca é a apagada (relógio do computador que voltou); se a leitura de `criar` funciona (defeito
-  no disco passageiro), o arquivo bom é usado — nunca uma conta vazia por cima dele.
+  no disco passageiro), o arquivo bom é usado — nunca uma conta vazia por cima dele. QA 29: a conta com o arquivo
+  danificado (ou só com a cópia `dados.json.corrompido-*`, sem `dados.json`) **continua na tela inicial**:
+  `store.listarContas` devolve `{usuario (da pasta), nome: usuario, manterConectado: false, pendentes: 0, danificado: true}`;
+  o círculo mostra "Entre para recuperar" e a caixa da senha explica; "Remover deste computador" funciona sem abrir o arquivo.
 - **Datas (decisão do produto)**: a **baixa é sempre no dia do clique** — `cortes.darBaixa(id)` ignora qualquer data
   recebida e usa hoje (ou a data de entrada, se ela vier "do futuro" de outro computador); a tela não tem campo de data
   na baixa. `cortes.editar` **não altera `data_saida`** (o campo é ignorado). A **data de entrada** vai de **12 meses

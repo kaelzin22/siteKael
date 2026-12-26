@@ -8,6 +8,39 @@ const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
 const { _electron } = require('playwright');
 
+/**
+ * QA 29: todo roteiro e2e que mostrou alguma linha "BUG" (começando por "BUG", com ou sem espaços antes) termina com
+ * código 1 — antes uns 30 roteiros terminavam com 0 mesmo tendo achado BUG, e o código de saída não provava nada.
+ * Liga sozinho para quem carrega esta biblioteca (a qa21-lib e a qa-fluxo-lib também a carregam); os roteiros que não a
+ * usam chamam `require('./qa2-lib').vigiarBugs()`. Não muda o que os roteiros testam nem o que eles mostram.
+ */
+function vigiarBugs() {
+  if (process.__vigiaBugsQa) return process.__vigiaBugsQa;
+  const estado = { bugs: 0 };
+  process.__vigiaBugsQa = estado;
+  const RE_BUG = /^ *BUG/;
+  const restos = [];
+  for (const fluxo of [process.stdout, process.stderr]) {
+    const escrever = fluxo.write.bind(fluxo);
+    const r = { texto: '' };
+    restos.push(r);
+    fluxo.write = function (pedaco, ...resto) {
+      try {
+        const linhas = (r.texto + (typeof pedaco === 'string' ? pedaco : Buffer.from(pedaco).toString('utf8'))).split('\n');
+        r.texto = linhas.pop().slice(-200);
+        for (const l of linhas) if (RE_BUG.test(l)) estado.bugs++;
+      } catch { /* só conta; nunca atrapalha a escrita */ }
+      return escrever(pedaco, ...resto);
+    };
+  }
+  process.on('exit', (codigo) => {
+    for (const r of restos) if (RE_BUG.test(r.texto)) estado.bugs++;
+    if (estado.bugs && !codigo) process.exitCode = 1;
+  });
+  return estado;
+}
+vigiarBugs();
+
 const RAIZ = path.join(__dirname, '..', '..', '..');
 const DESKTOP = process.env.QA_DESKTOP || path.join(RAIZ, 'desktop'); // QA_DESKTOP: outra cópia do app (ex.: versão antiga, para comparar)
 const NUVEM = path.join(RAIZ, 'nuvem');
@@ -424,5 +457,5 @@ function relatorio() {
 module.exports = {
   emailDe, emails, ultimoCodigo, ultimoLink, clicarLink, apiCru, aprovarSePedir, marcarManter, vigiarToasts, lerToasts, irConfig, erroNaTela, tornarPrincipal, tornarPrincipalApi, aparelhosDaConta,
   criarAmbiente, iniciarNuvem, pararNuvem, api, entrarApi, semearCortes, admin, abrir, deviceIdDe, fase, esperarFase, foto,
-  entrarUI, registrarUI, escolherPerfil, fecharJanela, matar, encerrarTudo, esperar, diaAntes, relatorio, DESKTOP,
+  entrarUI, registrarUI, escolherPerfil, fecharJanela, matar, encerrarTudo, esperar, diaAntes, relatorio, DESKTOP, vigiarBugs,
 };

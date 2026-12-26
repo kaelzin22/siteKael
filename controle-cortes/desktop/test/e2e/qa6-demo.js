@@ -8,6 +8,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require('playwright');
+require('./qa2-lib').vigiarBugs(); // QA 29: terminou com BUG → código de saída 1
 
 const RENDERER = path.join(__dirname, '..', '..', 'renderer');
 const R = { n: 0, ok: (t) => console.log('OK   ' + t), bug: (t) => { R.n++; console.log('BUG  ' + t); }, info: (t) => console.log('INFO ' + t) };

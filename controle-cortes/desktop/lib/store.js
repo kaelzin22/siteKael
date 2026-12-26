@@ -581,6 +581,15 @@ function guardarCorrompido(arquivo, agora) {
   return nome;
 }
 
+const RE_USUARIO_PASTA = /^[A-Za-z0-9._-]{3,40}$/;
+/** A pasta da conta tem a cópia de um arquivo danificado e nenhum dados.json (QA 29). */
+function temCopiaDanificada(pasta) {
+  try {
+    if (fs.existsSync(path.join(pasta, 'dados.json'))) return false;
+    return fs.readdirSync(pasta).some((n) => n.startsWith(PREFIXO_CORROMPIDO));
+  } catch { return false; }
+}
+
 function criarStore({ pastaBase, cofre = null, relogio = () => new Date() }) {
   const pastaContas = path.join(pastaBase, 'contas');
   const arquivoDe = (usuario) => path.join(pastaContas, nomePasta(usuario), 'dados.json');
@@ -641,16 +650,28 @@ function criarStore({ pastaBase, cofre = null, relogio = () => new Date() }) {
       let nomes = [];
       try { nomes = fs.readdirSync(pastaContas); } catch { return []; }
       const lista = [];
+      // Pasta codificada (usuário "con", "ana." — ver nomeSeguro): o círculo precisa do usuário de verdade,
+      // senão entrar/remover recusam "~636f6e" como "Usuário inválido".
+      const usuarioDaPasta = (n) => {
+        const cod = /^~((?:[0-9a-f]{2})+)$/.exec(n);
+        return cod ? Buffer.from(cod[1], 'hex').toString('utf8') : n;
+      };
       for (const n of nomes) {
         let d;
-        try { d = ler(path.join(pastaContas, n, 'dados.json'), true); } catch {
+        const info = {};
+        try { d = ler(path.join(pastaContas, n, 'dados.json'), true, info); } catch {
           // Arquivo existe mas está travado (antivírus/OneDrive): a conta continua aparecendo — sumir da tela
           // inicial faria a pessoa achar que perdeu tudo. Ao entrar, aparece o aviso de arquivo em uso.
-          // Pasta codificada (usuário "con", "ana." — ver nomeSeguro): o círculo precisa do usuário de verdade,
-          // senão entrar/remover recusam "~636f6e" como "Usuário inválido".
-          const cod = /^~((?:[0-9a-f]{2})+)$/.exec(n);
-          const u = cod ? Buffer.from(cod[1], 'hex').toString('utf8') : n;
+          const u = usuarioDaPasta(n);
           lista.push({ usuario: u, nome: u, manterConectado: false, pendentes: 0 });
+          continue;
+        }
+        // QA 29: arquivo danificado (defeito no disco, cortado, lixo) — ou só a cópia dele guardada (o programa fechou
+        // antes de gravar o novo): a conta continuava sumindo da tela inicial até alguém digitar o usuário em "Outra
+        // conta". Agora o círculo aparece com o aviso; entrar com a senha guarda a cópia e traz os dados da nuvem.
+        if (!d && (info.danificado || temCopiaDanificada(path.join(pastaContas, n)))) {
+          const u = usuarioDaPasta(n);
+          if (RE_USUARIO_PASTA.test(u)) lista.push({ usuario: u, nome: u, manterConectado: false, pendentes: 0, danificado: true });
           continue;
         }
         // pendentes (QA 26): alterações feitas aqui que ainda não subiram (sem internet, sessão encerrada pela nuvem,

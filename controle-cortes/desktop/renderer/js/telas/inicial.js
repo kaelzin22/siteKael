@@ -7,6 +7,7 @@
   const { h, icone, limpar, botao, ocupado, campo, campoSenha, caixaErro, mostrarErro, avatar, toast, abrirModal, pedirSenha, carregando, estadoVazio } = UI;
   const cc = () => window.cc;
   const RE_USUARIO = /^[A-Za-z0-9._-]{3,40}$/;
+  const MSG_DANIFICADA = 'Os dados desta conta neste computador estão danificados. Entre com a senha: eles voltam da nuvem.';
 
   let raiz = null;
   let contas = [];
@@ -544,11 +545,16 @@
     const n = novaTela();
     const algumConectado = contas.some((c) => c.manterConectado);
     const circulos = contas.map((c) => {
-      const b = h('button', { class: 'perfil-circulo', type: 'button', title: c.manterConectado ? `Abrir ${c.nome} (conectado neste computador: abre sem a senha)` : 'Abrir ' + c.nome, data: { usuario: c.usuario } },
+      // QA 29: arquivo da conta danificado neste computador — o círculo continua aqui, com o aviso; entrar com a senha
+      // guarda uma cópia do arquivo e traz os dados da nuvem.
+      const titulo = c.danificado ? `Abrir ${c.nome}. ${MSG_DANIFICADA}`
+        : c.manterConectado ? `Abrir ${c.nome} (conectado neste computador: abre sem a senha)` : 'Abrir ' + c.nome;
+      const b = h('button', { class: 'perfil-circulo', type: 'button', title: titulo, data: { usuario: c.usuario } },
         h('span', { class: 'perfil-bola' }, h('span', { text: UI.iniciais(c.nome) })),
         h('span', { class: 'perfil-nome', text: c.nome }),
         h('span', { class: 'perfil-usuario', text: '@' + c.usuario }),
-        c.manterConectado ? h('span', { class: 'perfil-conectado' }, icone('cadeadoAberto', 13), h('span', { text: 'Conectado' })) : null);
+        c.danificado ? h('span', { class: 'perfil-danificado' }, icone('alerta', 13), h('span', { text: 'Entre para recuperar' }))
+          : c.manterConectado ? h('span', { class: 'perfil-conectado' }, icone('cadeadoAberto', 13), h('span', { text: 'Conectado' })) : null);
       b.addEventListener('click', (e) => { if (!UI.cliqueRepetido(e)) abrirCirculo(c, b, n); });
       return b;
     });
@@ -576,6 +582,7 @@
   // Clique no círculo: com "Manter conectado" abre sozinho (passando pela nuvem); senão pede a senha.
   async function abrirCirculo(c, b, n) {
     if (!telaViva(n)) return;
+    if (c.danificado) { caixaSenha(c, { aviso: MSG_DANIFICADA }); return; }
     if (!c.manterConectado) { caixaSenha(c); return; }
     const travar = (sim) => raiz.querySelectorAll('.perfil-circulo, .perfis-topo button').forEach((x) => { x.disabled = sim; });
     travar(true); b.classList.add('entrando');

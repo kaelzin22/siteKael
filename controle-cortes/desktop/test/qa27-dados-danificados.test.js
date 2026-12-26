@@ -28,7 +28,8 @@ test('arquivo estragado (lixo, cortado, vazio, formato errado): a cópia é guar
     const { store, arquivo, pastaConta } = lugar(t);
     fs.writeFileSync(arquivo, ruim);
     assert.equal(store.abrir('loja.qa27'), null, JSON.stringify(ruim));
-    assert.deepEqual(store.listarContas(), []);
+    // QA 29: a conta continua na tela inicial, com o aviso (antes sumia até alguém digitar o usuário)
+    assert.deepEqual(store.listarContas(), [{ usuario: 'loja.qa27', nome: 'loja.qa27', manterConectado: false, pendentes: 0, danificado: true }]);
     assert.deepEqual(copias(pastaConta), [], 'só olhar (tela inicial) não mexe no arquivo');
     const conta = store.criar('loja.qa27');
     const [copia] = copias(pastaConta);
@@ -158,7 +159,7 @@ test('programa: entrar com o arquivo estragado guarda a cópia, avisa a tela uma
   fs.writeFileSync(arquivo, ruim);
 
   const B = computador();
-  assert.deepEqual(await B.nucleo.contasSalvas(), []);
+  assert.deepEqual(await B.nucleo.contasSalvas(), [{ usuario, nome: usuario, manterConectado: false, pendentes: 0, danificado: true }]); // QA 29
   assert.deepEqual(copias(pastaConta), [], 'a tela inicial não mexe no arquivo');
   const est = await B.nucleo.entrar({ usuario, senha });
   assert.equal(est.dadosRecuperados, true, 'a tela recebe o aviso');

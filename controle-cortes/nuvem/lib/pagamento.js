@@ -55,6 +55,9 @@ const cobrancaAtual = (ctx, contaId, forma = null, cpfCnpj = null) => ctx.db.pre
                                                         AND NOT EXISTS (SELECT 1 FROM pagamentos p WHERE p.pagamento_id = c.id AND (p.recebido = 1 OR p.estornado_em IS NOT NULL))
                                                         ORDER BY criado_em DESC, rowid DESC LIMIT 1`).get(contaId, hojeBrasil(ctx.agora()), ctx.asaas.ambiente, forma, forma, cpfCnpj, cpfCnpj);
 
+/** Cobrança Pix (real) guardada sem o código: o Asaas criou, mas o código não veio (QA 29). */
+const semCodigoPix = (dados) => dados.forma === 'PIX' && !dados.modo_teste && !dados.pix_copia_cola;
+
 /** GET /v1/pagamento. */
 function estado(ctx, euAuth) {
   const conta = ctx.db.prepare('SELECT * FROM contas WHERE id = ?').get(euAuth.conta.id);
@@ -70,7 +73,8 @@ function estado(ctx, euAuth) {
     teste_acabou: pub.teste_acabou,
     estornado: pub.estornado,
     valor_centavos: ctx.config.mensalidadeCentavos,
-    cobranca_atual: atual ? JSON.parse(atual.dados) : null,
+    // Sem o código Pix (QA 29): a tela mostra o formulário; "Gerar" reaproveita esta cobrança e busca o código.
+    cobranca_atual: atual && !semCodigoPix(JSON.parse(atual.dados)) ? JSON.parse(atual.dados) : null,
     modo_teste: ctx.modoTeste,
     historico: historico(ctx, conta.id),
   };
@@ -107,7 +111,14 @@ async function gerarUma(ctx, contaId, forma, cpfCnpj, nome) {
   // QA 28: a cobrança tem de ser do MESMO CPF/CNPJ digitado agora (antes valia o último CPF da conta: Pix do CPF A,
   // boleto do CPF B e Pix do CPF B devolvia o Pix do CPF A, com o nome de outro pagador).
   const aberta = cobrancaAtual(ctx, conta.id, forma, cpfCnpj);
-  if (aberta && aberta.valor_centavos === ctx.config.mensalidadeCentavos) return JSON.parse(aberta.dados);
+  if (aberta && aberta.valor_centavos === ctx.config.mensalidadeCentavos) {
+    const dados = JSON.parse(aberta.dados);
+    if (!semCodigoPix(dados)) return dados;
+    // QA 29: o Asaas criou esta cobrança mas o código Pix não veio: busca só o código (a mesma cobrança, nada novo).
+    const completa = { ...dados, ...(await ctx.asaas.buscarPix(dados.cobranca_id)) };
+    ctx.db.prepare('UPDATE cobrancas SET dados = ? WHERE id = ?').run(JSON.stringify(completa), aberta.id);
+    return completa;
+  }
   const hoje = hojeBrasil(ctx.agora());
   const vencimento = somarDias(hoje, forma === 'PIX' ? 1 : 3);
   const valor = ctx.config.mensalidadeCentavos;
@@ -118,13 +129,21 @@ async function gerarUma(ctx, contaId, forma, cpfCnpj, nome) {
   const clienteId = await ctx.asaas.garantirCliente({
     clienteId: mesmoDoc ? conta.asaas_cliente_id : null, nome, cpfCnpj, contaId: conta.id,
   });
-  const cobranca = await ctx.asaas.criarCobranca({
-    clienteId, forma, valorCentavos: valor, vencimento, contaId: conta.id, descricao: 'Mensalidade BN ESTOQUE',
-  });
-  transacao(ctx.db, () => {
+  const guardar = (cobranca) => transacao(ctx.db, () => {
     ctx.db.prepare('UPDATE contas SET asaas_cliente_id = ?, asaas_cpf_cnpj = ?, asaas_ambiente = ? WHERE id = ?').run(clienteId, cpfCnpj, ctx.asaas.ambiente, conta.id);
     guardarCobranca(ctx, conta.id, forma, valor, vencimento, cobranca, cpfCnpj);
   });
+  let cobranca;
+  try {
+    cobranca = await ctx.asaas.criarCobranca({
+      clienteId, forma, valorCentavos: valor, vencimento, contaId: conta.id, descricao: 'Mensalidade BN ESTOQUE',
+    });
+  } catch (e) {
+    // QA 29: criada no Asaas, mas sem o código Pix — guarda a cobrança (o próximo clique reaproveita e busca o código).
+    if (e && e.cobrancaSemPix) guardar(e.cobrancaSemPix);
+    throw e;
+  }
+  guardar(cobranca);
   return cobranca;
 }
 

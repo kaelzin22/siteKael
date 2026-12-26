@@ -333,6 +333,9 @@
   const MIN = 60e3;
   // Opções do painel Demonstração.
   const DEMO = { computadorNovo: false, semInternetAbrir: false, contaSemEmail: false, dadosDanificados: false };
+  // QA 29 (como o store.listarContas): conta com o arquivo danificado neste computador continua na tela inicial, sem o
+  // nome (o arquivo não abre), sem "Manter conectado" e com o aviso "Entre para recuperar".
+  const danificadas = {};
   const caixaEntrada = []; // e-mails que a "nuvem" mandou (mais novo primeiro): {id, para, assunto, texto, quando, botoes}
   let aoMudarCaixa = () => {};
   const mascarar = (email) => { const [u, d] = String(email || '').split('@'); return u && d ? u[0] + '***@' + d : null; };
@@ -380,7 +383,7 @@
     const a = c.aparelhos.find((x) => ehEste(c, x)); if (a) { a.ultimo_acesso = agoraIso(); a.em_uso = true; }
     aoAbrirConta();
     // QA 27 (como o núcleo): o arquivo da conta neste computador estava estragado — cópia guardada, dados da nuvem.
-    if (DEMO.dadosDanificados) { DEMO.dadosDanificados = false; return { ...estadoLogin(), dadosRecuperados: true }; }
+    if (DEMO.dadosDanificados || danificadas[usuario]) { DEMO.dadosDanificados = false; delete danificadas[usuario]; return { ...estadoLogin(), dadosRecuperados: true }; }
     return estadoLogin();
   }
   // Computador novo: e-mail com Permitir/Bloquear (30 min, uso único; reenviar mata o link anterior).
@@ -437,7 +440,12 @@
   const cc = {
     _mock: true,
     // ---------- Antes de abrir a conta ----------
-    async contasSalvas() { await latencia(); return salvas.filter((u) => contas[u]).map((u) => ({ usuario: u, nome: contas[u].nome, manterConectado: !!manter[u], pendentes: pendentesGuardados[u] || 0 })); },
+    async contasSalvas() {
+      await latencia();
+      return salvas.filter((u) => contas[u]).map((u) => (danificadas[u]
+        ? { usuario: u, nome: u, manterConectado: false, pendentes: 0, danificado: true }
+        : { usuario: u, nome: contas[u].nome, manterConectado: !!manter[u], pendentes: pendentesGuardados[u] || 0 }));
+    },
     // Criar conta: os dados ficam esperando o código que vai para o e-mail (a conta só nasce depois do código).
     async registrar({ nome, usuario, senha, email, manterConectado } = {}) {
       await espera(450);
@@ -572,7 +580,7 @@
       exigirInternet('Sem internet. Conecte-se para remover a conta deste computador.');
       const c = contas[usuario];
       if (!c || c.senha !== senha) throw falha('Senha incorreta.', 'SENHA_INCORRETA');
-      salvas = salvas.filter((u) => u !== usuario); manter[usuario] = false; delete pendentesGuardados[usuario];
+      salvas = salvas.filter((u) => u !== usuario); manter[usuario] = false; delete pendentesGuardados[usuario]; delete danificadas[usuario];
       c.aparelhos = c.aparelhos.filter((a) => !ehEste(c, a));
       if (sessao && sessao.usuario === usuario) sessao = null;
       return { ok: true };
@@ -1087,7 +1095,11 @@
       }),
       alternar('Sem internet ao abrir', 'semInternetAbrir', (l) => avisoDemo(l ? 'Tente abrir uma conta (com ou sem "Manter conectado").' : '')),
       item('Próximo login: conta antiga sem e-mail', () => { DEMO.contaSemEmail = true; avisoDemo('Saia da conta e entre de novo: o programa vai pedir o e-mail da empresa.'); }),
-      item('Próximo login: dados deste computador danificados', () => { DEMO.dadosDanificados = true; avisoDemo('Saia da conta e entre de novo: aparece o aviso de dados recuperados.'); }),
+      item('Próximo login: dados deste computador danificados', () => {
+        DEMO.dadosDanificados = true;
+        if (sessao) { danificadas[sessao.usuario] = true; manter[sessao.usuario] = false; }
+        avisoDemo('Saia da conta: na tela inicial ela aparece com "Entre para recuperar". Entre com a senha: aparece o aviso de dados recuperados.');
+      }),
       item('Outro computador bloqueou este', () => {
         if (!sessao) { avisoDemo('Abra uma conta primeiro.'); return; }
         const c = contas[sessao.usuario]; const este = c.aparelhos.find((a) => ehEste(c, a));

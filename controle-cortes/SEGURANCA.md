@@ -118,6 +118,10 @@ Riscos que continuam (conhecidos e aceitos por enquanto):
   CPF da conta e o Pix/boleto de outro pagador podia voltar). "Estorno em processamento" que chega **depois** do reembolso
   parcial do mesmo pagamento (fila fora de ordem) é ignorado — antes travava e nada mais destravava; estorno total
   (`PAYMENT_REFUNDED`) e contestação depois do parcial continuam travando na hora.
+  QA 29: cobrança Pix criada no Asaas cujo código não veio é guardada e reaproveitada (mesma forma e CPF/CNPJ) no próximo
+  clique, que só busca o código de novo — nada de cobranças perdidas em aberto no Asaas. Conhecido e aceito: depois de um
+  reembolso parcial, um "estorno em processamento" de um SEGUNDO reembolso do mesmo pagamento também é ignorado; o
+  acesso cai quando chega o `PAYMENT_REFUNDED` (estorno total).
 - **Computador compartilhado (mesmo usuário do Windows)**: quem mexe nos arquivos da conta pode trocar o
   `senha_hash` do `dados.json` por um de senha que ele conhece, abrir a conta sem internet e, ao reconectar, a
   sincronização usa o refresh token guardado (o `safeStorage`/DPAPI protege contra **outro** usuário do Windows, não

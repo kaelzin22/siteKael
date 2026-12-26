@@ -7,6 +7,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require('playwright');
+require('./qa2-lib').vigiarBugs(); // QA 29: terminou com BUG → código de saída 1
 
 const RENDERER = path.join(__dirname, '..', '..', 'renderer');
 const SAIDA = path.join(process.env.QA2_DIR || '/tmp/claude-0/s/645939933485/scratchpad/qa-e2e', 'qa4-demo');

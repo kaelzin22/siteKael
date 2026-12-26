@@ -10,6 +10,7 @@
 // Rodar: cd desktop && node test/e2e/qa11-datas.js
 const path = require('node:path');
 const { chromium } = require('playwright');
+require('./qa2-lib').vigiarBugs(); // QA 29: terminou com BUG → código de saída 1
 
 const RENDERER = path.join(__dirname, '..', '..', 'renderer');
 const URL_DEMO = 'file://' + path.join(RENDERER, 'index.html');
