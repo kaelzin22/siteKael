@@ -18,3 +18,7 @@ credentials*
 *.sqlite
 *.sqlite-*
 *.db
+
+# Versão de demonstração (QA 31): saída do electron-builder e o arquivo entregue ao dono (binários nunca vão para o git).
+dist-demo/
+entregas/

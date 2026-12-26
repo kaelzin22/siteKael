@@ -6,6 +6,47 @@ deve atualizar este arquivo.
 > **ATENÇÃO — versão 4 (QA 17).** A seção "v4" logo abaixo é o modelo atual; depois vem a "v3". Cada uma **substitui**
 > o que conflitar com ela no resto do documento (o resto continua valendo onde não conflita).
 
+## Atualização automática do programa (QA 31)
+
+Pedido do dono: saiu uma versão nova → aparece uma caixa e a pessoa **atualiza antes de entrar** (ou de continuar).
+Modelo de confiança em `SEGURANCA.md` §10. Passo a passo do dono em `COLOCAR-NO-AR.md` ("Como sai uma atualização").
+
+- **Onde**: `desktop/lib/atualizacao.js` (sem Electron; atualizador injetado, testado com um falso em
+  `test/qa31-atualizacao*.test.js` e `test/e2e/qa31-atualizacao.js`), ligado no `main.js`; caixa em
+  `renderer/js/atualizacao.js` (+ estilos `.atualizacao-*` no `style.css`); demonstração no `mock-cc.js`.
+- **Quem atualiza**: `electron-updater` (dependência de produção, versão exata), provedor GitHub do repositório
+  **público** `kaelzin22/siteKael` (`ORIGEM`, fixa no código; `private: false`, sem token). Só no programa **instalado no
+  Windows** e com o nome "BN ESTOQUE" (a demonstração tem outro nome). Pelo código-fonte: desligado, a não ser
+  `CC_TESTE_ATUALIZADOR=<arquivo em desktop/test/>` + `CC_TESTE_ATUALIZACAO='{"versao":"9.9.9",...}'` (só testes;
+  ignoradas no instalado).
+- **Releases**: tag `bn-estoque-v<version do desktop/package.json>` → GitHub Actions gera o NSIS e publica num Release
+  (não rascunho) o `BN-ESTOQUE-Setup-<versão>.exe`, o `.blockmap` e o `latest.yml` (versão + sha512). O programa lê o
+  Release "latest" (`/releases/latest` → `latest.yml`), compara com a versão instalada (semver; só versão maior) e baixa
+  conferindo o sha512. O `build.publish` do `package.json` = a `ORIGEM` (conferido pelo `conferir-instalador`).
+- **Quando procura**: ao abrir (já no `whenReady`, antes da janela) e depois a cada 30 min; também quando a janela volta
+  a ter o foco e faz 30 min ou mais da última procura (computador que dormiu). Erro ao procurar (sem internet, GitHub
+  fora, limite) → `erro_verificacao`, **não bloqueia**, tenta de novo em 5 min. Procura que não responde em 60 s = erro.
+  Achou versão nova → para de procurar.
+- **Estados** (`atualizacao.estado()` e evento `atualizacao`): `{ativo, estado, versaoAtual, versaoNova, progresso,
+  mensagem, bloqueia, primeiraVerificacao}`. `estado`: `desligado` | `parado` | `verificando` | `atualizado` |
+  `erro_verificacao` | `disponivel` | `baixando` | `erro_download` | `instalando` | `erro_instalacao`. `bloqueia` = um dos
+  cinco últimos.
+- **Tela**: ao carregar pergunta o estado; se `primeiraVerificacao`, cobre a tela inicial com "Procurando
+  atualizações..." (no máximo 10 s; depois libera e a caixa aparece quando a procura terminar). `bloqueia` → caixa por
+  cima de tudo, sem fechar: o resto da página fica `inert` (inclusive modais que abrirem depois), Tab/Esc/atalhos não
+  agem por trás. Com a conta aberta e um formulário (modal) aberto, a caixa espera ele fechar (no máximo 3 min).
+  Textos: "Atualização disponível (versão X)" + "Para entrar no sistema, atualize agora" (tela inicial) ou "Para
+  continuar usando, clique em Atualizar agora. Tudo o que você já registrou está salvo" (em uso) + **Atualizar agora**;
+  `baixando` → barra de progresso; `erro_download`/`erro_instalacao` → mensagem + **Tentar de novo**; `instalando` →
+  "o programa vai fechar e abrir de novo sozinho".
+- **Instalar** (`atualizacao.instalar()`, só a partir de `disponivel`/`erro_*`; senão `SEM_ATUALIZACAO`; clique repetido
+  não faz nada): `downloadUpdate()` (3 min sem progresso = erro) → `antesDeInstalar` (main: `nucleo.sync.agora()` até
+  15 s e `nucleo.encerrar()` até 4 s — grava o backup e libera a vaga; no máximo 20 s no total) → `quitAndInstall(true,
+  true)` (NSIS silencioso, abre o programa de novo no fim). Nunca instala sem o clique (`autoDownload` e
+  `autoInstallOnAppQuit` desligados). Sem "Manter conectado" a senha é pedida depois (como ao fechar o programa).
+- **Versão**: `desktop/package.json` → `version` (x.y.z). Cada atualização = versão maior + tag igual. Correção: 2.0.1,
+  2.0.2...; novidade: 2.1.0. Nunca mudar o `appId`.
+
 ## v4 — QA 17: e-mail da empresa, aprovação de computadores, PIN, sem abrir sem internet
 
 > Substitui a v3 onde conflitar. Modelo de ameaça em `SEGURANCA.md` §9.
@@ -113,6 +154,8 @@ Conta aberta:
 - `cc.conta.mudarEmail({senha, email})` → `{email_mascarado, expira_em}`; `cc.conta.confirmarEmail({codigo})` → `EstadoLogin`.
 - `cc.aparelhos.listar()`, `.remover(id)` (remover a si mesmo → `{ok, saiu: true}` e a conta fecha), `.bloquear(id)`,
   `.bloqueados()`, `.desbloquear(id)`, `.pedirPrincipal({senha})`; `cc.admin.aparelhos(contaId)`.
+- Atualização (QA 31, em qualquer tela): `cc.atualizacao.estado()`, `cc.atualizacao.instalar()` e
+  `cc.on('atualizacao', fn)` (ver "Atualização automática do programa" acima).
 - Eventos: `cc.on('sync', fn)` (agora com `perfis` e `aparelho`; `sessaoEncerrada: true` + `erro`
   `SESSAO_EXPIRADA`/`APARELHO_BLOQUEADO`/`APARELHO_REMOVIDO` → voltar à tela inicial) e
   `cc.on('aprovacao', fn)` → `{situacao:'aprovado', estado}` | `{situacao:'bloqueado'|'expirado'|'concluido'|'invalido'}`.
@@ -644,4 +687,5 @@ quem os ignora) e decisões que não estavam escritas. Onde o resto do documento
   do programa — instalaram um instalador antigo por cima: o arquivo não é sobrescrito).
   Chave pública: `npm run copiar-chave` copia `nuvem/dados/licenca-publica.pem` para `desktop/lib/licenca-publica.pem`.
 - Rodar: `cd desktop && npm install && npm start`. Testes: `npm test`. Instalador Windows: `npm run copiar-chave <pem>`,
-  `npm run definir-nuvem https://...` e `npm run dist:win` (no Windows; no Linux o NSIS precisa do `wine`).
+  `npm run definir-nuvem https://...` e `npm run dist:win` (no Windows; no Linux o NSIS precisa do `wine`) — ou, o normal
+  desde a QA 31, pelo GitHub Actions com a tag `bn-estoque-v<versão>` (ver "Atualização automática do programa").

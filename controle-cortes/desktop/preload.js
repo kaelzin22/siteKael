@@ -27,9 +27,11 @@ const FUNCOES = [
   'pagamento.estado', 'pagamento.gerar', 'pagamento.simular',
   'aparelhos.listar', 'aparelhos.remover', 'aparelhos.bloquear', 'aparelhos.bloqueados', 'aparelhos.desbloquear', 'aparelhos.pedirPrincipal',
   'admin.clientes', 'admin.acao', 'admin.aparelhos',
+  // atualização obrigatória do programa (QA 31): situação e "Atualizar agora"
+  'atualizacao.estado', 'atualizacao.instalar',
 ];
 // Eventos que o main manda para a tela (cc.on).
-const EVENTOS = ['sync', 'aprovacao'];
+const EVENTOS = ['sync', 'aprovacao', 'atualizacao'];
 
 contextBridge.exposeInMainWorld('__ccPonte', {
   chamar: (nome, args) => ipcRenderer.invoke('cc', String(nome), Array.isArray(args) ? args : []),
@@ -60,7 +62,7 @@ contextBridge.executeInMainWorld({
       const alvo = partes.length === 2 ? (cc[partes[0]] ||= {}) : cc;
       alvo[partes[partes.length - 1]] = (...args) => chamar(nome, args);
     }
-    /** cc.on('sync' | 'aprovacao', fn) → devolve função para cancelar. */
+    /** cc.on('sync' | 'aprovacao' | 'atualizacao', fn) → devolve função para cancelar. */
     cc.on = (evento, fn) => {
       if (!eventos.includes(evento) || typeof fn !== 'function') throw new Error('Evento desconhecido: ' + evento);
       return ponte.ouvir(evento, fn);

@@ -9,7 +9,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
-const { subirNuvem } = require('./ajuda');
+const { subirNuvem, apagarNoFim } = require('./ajuda');
 const { MSG_ESTORNADO } = require('../lib/auth');
 
 const CPF = '52998224725';
@@ -213,7 +213,7 @@ test('histórico que não bate (banco antigo): o estorno desfeito devolve só os
 
 test('banco de antes da QA 27 (sem contas.estornado_por): a coluna é criada e a mensagem de estorno sai pelo horário do estorno', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-qa27-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  apagarNoFim(dir); // depois de fechar o banco (Windows)
   const c1 = await cenario({ after: () => {} }, { dataDir: dir });
   const s = await c1.registrar();
   const pid = await c1.pagar(s); // 01/03 → 31/03

@@ -333,6 +333,13 @@
   const MIN = 60e3;
   // Opções do painel Demonstração.
   const DEMO = { computadorNovo: false, semInternetAbrir: false, contaSemEmail: false, dadosDanificados: false };
+  // Atualização do programa (QA 31): só pelo painel Demonstração.
+  const atualDemo = { estado: 'atualizado', versaoNova: null, progresso: 0, mensagem: null, falhar: false, timer: null };
+  const BLOQUEIA_ATUALIZACAO = ['disponivel', 'baixando', 'erro_download', 'instalando', 'erro_instalacao'];
+  const estadoAtualizacao = () => ({
+    ativo: true, estado: atualDemo.estado, versaoAtual: '2.0.0', versaoNova: atualDemo.versaoNova, progresso: atualDemo.progresso,
+    mensagem: atualDemo.mensagem, bloqueia: BLOQUEIA_ATUALIZACAO.includes(atualDemo.estado), primeiraVerificacao: false,
+  });
   // QA 29 (como o store.listarContas): conta com o arquivo danificado neste computador continua na tela inicial, sem o
   // nome (o arquivo não abre), sem "Manter conectado" e com o aviso "Entre para recuperar".
   const danificadas = {};
@@ -805,6 +812,19 @@
         sync.pendentes = 0; sync.ultimaSync = agoraIso(); emitirSync(); return estadoSync();
       },
     },
+    // Atualização obrigatória (QA 31): na demonstração nunca há versão nova, a não ser pelo painel Demonstração
+    // ("Simular atualização disponível"). O "download" é de mentira e no fim o programa "reiniciaria".
+    atualizacao: {
+      async estado() { await espera(20); return estadoAtualizacao(); },
+      async instalar() {
+        await latencia();
+        const a = atualDemo;
+        if (a.estado === 'baixando' || a.estado === 'instalando') return estadoAtualizacao();
+        if (!['disponivel', 'erro_download', 'erro_instalacao'].includes(a.estado)) throw falha('Nenhuma atualização para instalar agora.', 'SEM_ATUALIZACAO');
+        baixarDemo();
+        return estadoAtualizacao();
+      },
+    },
     on(evento, fn) {
       (ouvintes[evento] = ouvintes[evento] || []).push(fn);
       return () => { ouvintes[evento] = (ouvintes[evento] || []).filter((f) => f !== fn); };
@@ -1018,6 +1038,32 @@
   }
   let timerDemo = null;
   function avisoDemo(t) { estadoDemo.textContent = t; }
+  // Atualização de mentira (o estado tem o mesmo formato do programa: lib/atualizacao.js).
+  function mudarAtualizacao(parcial) { Object.assign(atualDemo, parcial); emitir('atualizacao', estadoAtualizacao()); }
+  function simularAtualizacao(falhar) {
+    if (['baixando', 'instalando'].includes(atualDemo.estado)) { avisoDemo('A atualização de mentira já está em andamento.'); return; }
+    clearTimeout(atualDemo.timer);
+    atualDemo.falhar = !!falhar;
+    mudarAtualizacao({ estado: 'disponivel', versaoNova: '2.0.1', progresso: 0, mensagem: null });
+    avisoDemo(falhar ? 'Clique em "Atualizar agora": o download para no meio; depois clique em "Tentar de novo".' : 'Veja a caixa "Atualização disponível" e clique em "Atualizar agora".');
+  }
+  function baixarDemo() {
+    mudarAtualizacao({ estado: 'baixando', progresso: 0, mensagem: null });
+    const passo = () => {
+      if (atualDemo.estado !== 'baixando') return;
+      const p = Math.min(100, atualDemo.progresso + 10);
+      if (atualDemo.falhar && p >= 50) {
+        atualDemo.falhar = false;
+        mudarAtualizacao({ estado: 'erro_download', mensagem: 'Não foi possível baixar a atualização (a internet caiu ou está lenta). Confira a internet e clique em "Tentar de novo".' });
+        return;
+      }
+      if (p < 100) { mudarAtualizacao({ progresso: p }); atualDemo.timer = setTimeout(passo, 250); return; }
+      mudarAtualizacao({ estado: 'instalando', progresso: 100, mensagem: `Demonstração: o programa reiniciaria aqui. No programa de verdade ele salva tudo, fecha, instala a versão ${atualDemo.versaoNova} e abre de novo sozinho.` });
+      avisoDemo('O programa reiniciaria aqui (na demonstração a caixa some em alguns segundos).');
+      atualDemo.timer = setTimeout(() => mudarAtualizacao({ estado: 'atualizado', versaoNova: null, progresso: 0, mensagem: null }), 6000);
+    };
+    atualDemo.timer = setTimeout(passo, 250);
+  }
   const estadoDemo = document.createElement('div');
   function montarPainel() {
     const css = (el, o) => { Object.assign(el.style, o); return el; };
@@ -1158,6 +1204,10 @@
         sync.recebidos = 1; emitirSync(); sync.recebidos = 0;
         avisoDemo('Veja o alerta vermelho no canto de baixo, à esquerda.');
       }),
+      subtitulo('Atualização do programa'),
+      // O menu fecha: a caixa da atualização fica por cima de tudo (e o painel fica sem clique enquanto ela aparece).
+      item('Simular atualização disponível', () => { menu.style.display = 'none'; simularAtualizacao(false); }),
+      item('Simular atualização com erro no download', () => { menu.style.display = 'none'; simularAtualizacao(true); }),
       item('Recomeçar a demonstração', () => location.reload()),
       estadoDemo);
     botao.addEventListener('click', () => { menu.style.display = menu.style.display === 'none' ? 'block' : 'none'; });

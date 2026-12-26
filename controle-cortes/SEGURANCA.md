@@ -30,6 +30,10 @@
 - **"Esqueci minha senha"**: código de 6 números no e-mail da empresa; a senha nova derruba a conta em TODOS os
   computadores. A resposta é a mesma exista ou não o usuário (ninguém descobre quais contas existem).
 - **O backup no computador não tem senha nem token** de acesso, só os cortes.
+- **Atualização do programa (QA 31)**: o programa instalado só aceita versões novas publicadas no GitHub do projeto
+  (`kaelzin22/siteKael`, fixo dentro do programa) e confere a "impressão digital" (sha512) do arquivo baixado. **Quem
+  consegue publicar no GitHub do projeto consegue mandar um programa para todos os clientes**: a conta do GitHub tem de
+  ter **verificação em duas etapas** ligada e senha forte (ver seção 10).
 - **Antes de colocar no ar**: usar HTTPS, trocar a senha do admin `mickael2254`, definir as variáveis
   secretas e fazer backup do servidor (checklist no fim).
 
@@ -219,6 +223,11 @@ Riscos que continuam (conhecidos e aceitos por enquanto):
   dariam acesso ao mesmo `window.cc` da tela (a lista fechada acima). O `renderer/mock-cc.js` (contas de exemplo, painel
   Demonstração) **não vai no instalador** (QA 22): se o preload falhasse, a tela mostraria "Erro ao iniciar" em vez de um
   programa falso que não grava nada.
+- **Versão de demonstração (QA 31)**: `npm run dist:demo` (`electron-builder-demo.json`) gera outro programa ("BN ESTOQUE
+  Demonstração", appId `br.com.bnestoque.demo`, outra pasta de dados) com o mock e `demo/main-demo.js`: sem preload/IPC,
+  sem núcleo, sem licença, sem atualização, rede recusada no processo principal (e o corretor ortográfico não baixa
+  dicionário), DevTools desligadas, mesma CSP/sandbox/fuses. O instalador de verdade recusa gerar com o mock, a pasta
+  `demo/` ou a configuração da demonstração (`conferir-instalador.js`: beforePack olha a configuração, afterPack o `app.asar`).
 - **App instalado x ambiente (QA 22)**: o endereço da nuvem vem só de `desktop/lib/nuvem.json` (dentro do instalador);
   `CC_NUVEM_URL` é ignorada. `NODE_TLS_REJECT_UNAUTHORIZED` é apagada ao iniciar (com `=0` posto no Windows para outro
   programa, o app aceitava qualquer certificado). Fuses do Electron: `RunAsNode`, `NODE_OPTIONS` e `--inspect` desligados,
@@ -284,6 +293,41 @@ Senhas de app, revogue a antiga e coloque a nova só como variável de ambiente 
 Nunca no código, no Git, no app instalado ou em documentos.
 
 ---
+
+### 10. Atualização do programa (QA 31) — modelo de confiança
+
+**Como funciona.** O programa instalado no Windows procura versão nova ao abrir e a cada 30 minutos
+(`desktop/lib/atualizacao.js`, com o `electron-updater`). A origem é **fixa no código** que vai dentro do `app.asar`
+(`ORIGEM = github kaelzin22/siteKael`): nenhuma variável de ambiente, opção de linha de comando ou arquivo de fora muda
+para onde ele olha (o `app.asar` é protegido pelo fuse de integridade). O repositório é **público**: o programa não
+carrega token nem senha nenhuma (`private: false`; o `GH_TOKEN` nunca é lido). Pelo código-fonte e nos testes o
+atualizador fica desligado; só pelo código-fonte um teste pode injetar um atualizador falso (`CC_TESTE_ATUALIZADOR`, um
+arquivo dentro de `desktop/test/`) — no instalado a variável é ignorada. A versão de demonstração nunca se atualiza.
+
+**O que é conferido.** O `latest.yml` do Release (versão, nome do arquivo e sha512) é baixado por HTTPS do GitHub; o
+instalador baixado só é usado se o sha512 bater. Só versão **maior** que a instalada (sem "voltar versão"). Nada é
+baixado nem instalado sem o clique em "Atualizar agora". Antes de instalar o programa sincroniza o que falta, grava o
+backup e libera a vaga do computador; depois roda o instalador em modo silencioso, que fecha o programa e o abre de
+novo. Erro ao procurar (sem internet, GitHub fora do ar) não bloqueia nada.
+
+**Instalador sem assinatura de código (por enquanto).** Sem certificado, o `electron-updater` não confere assinatura do
+Windows (`publisherName` não existe no `app-update.yml`): a proteção é o HTTPS do GitHub + o sha512 do `latest.yml`. Os
+dois vêm do mesmo lugar — quem consegue publicar um Release no repositório consegue publicar um instalador falso com o
+sha512 dele. Por isso:
+- **Quem pode criar tag ou Release no GitHub `kaelzin22/siteKael` pode mandar código para TODOS os clientes.** A conta do
+  GitHub tem de ter **verificação em duas etapas (2FA)** e senha forte; não dar acesso de escrita ao repositório a
+  ninguém sem necessidade; não instalar "GitHub Apps" desconhecidos com permissão de escrita.
+- O Release é feito pelo GitHub Actions (`.github/workflows/bn-estoque.yml`) só a partir de uma tag `bn-estoque-v<versão>`,
+  com o `GITHUB_TOKEN` automático do próprio GitHub (permissão de escrita só nesse job), ações oficiais do GitHub com
+  versão fixa e nenhum outro segredo. Os testes (Windows e Linux) precisam passar antes.
+- Com um certificado de assinatura de código no futuro: definir `win.publisherName` (o `electron-updater` passa a recusar
+  instalador assinado por outro) e o Windows para de mostrar "o Windows protegeu o computador".
+- Para conferir se um Release é legítimo: GitHub → Actions → a execução da tag tem de existir e ter terminado em verde.
+
+**O que NÃO muda.** Contexto isolado, sandbox, CSP, fuses e a lista fechada do IPC continuam iguais. A tela só ganhou
+`atualizacao.estado()`, `atualizacao.instalar()` e o evento `atualizacao` (nada de endereço, arquivo ou versão vem da
+tela). `conferir-instalador` recusa gerar o instalador se o `publish` do `package.json` não for exatamente o repositório
+fixo do código (sem token, Release publicado, tag `bn-estoque-v`).
 
 ## Checklist de produção
 
@@ -363,4 +407,7 @@ Nunca no código, no Git, no app instalado ou em documentos.
     aceitar duas chaves públicas durante a transição). Só trocar se a chave vazar.
   - `ASAAS_WEBHOOK_TOKEN`: trocar no painel do Asaas e no servidor ao mesmo tempo.
 - [ ] Assinar o instalador do app (code signing) para o Windows não alertar e para dificultar
-      versões adulteradas circulando.
+      versões adulteradas circulando (com o certificado, definir também `win.publisherName`: a atualização automática
+      passa a recusar instalador de outra pessoa).
+- [ ] **GitHub com verificação em duas etapas (2FA)** na conta dona do repositório (QA 31): quem publica um Release
+      lá atualiza o programa de todos os clientes. Ninguém mais com acesso de escrita sem necessidade.

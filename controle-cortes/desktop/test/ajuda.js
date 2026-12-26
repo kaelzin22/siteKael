@@ -46,7 +46,7 @@ async function subirNuvemProcesso() {
     async parar() {
       filho.removeAllListeners('exit');
       await new Promise((r) => { filho.once('exit', r); filho.kill('SIGTERM'); });
-      fs.rmSync(dataDir, { recursive: true, force: true });
+      fs.rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); // Windows: o processo pode levar um instante para soltar o banco
     },
   };
 }

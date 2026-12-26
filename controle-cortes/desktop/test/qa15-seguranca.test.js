@@ -54,7 +54,7 @@ test('IPC: o main aceita exatamente as funções do preload (nada escondido, nad
   const pasta = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-qa15-'));
   const nucleo = criarNucleo({ pastaDados: pasta, pastaDocumentos: pasta, api: { chamar: async () => ({}) }, chavePublicaPem: null, deviceId: crypto.randomUUID() });
   // Mesma regra do main.js.
-  const doMain = ['abrirExterno'];
+  const doMain = ['abrirExterno', 'atualizacao.estado', 'atualizacao.instalar']; // as duas da atualização (QA 31) vêm do main.js
   for (const [k, v] of Object.entries(nucleo)) {
     if (k.startsWith('_') || k === 'encerrar') continue;
     if (typeof v === 'function') doMain.push(k);
@@ -65,6 +65,8 @@ test('IPC: o main aceita exatamente as funções do preload (nada escondido, nad
   assert.deepEqual([...doMain].sort(), [...doPreload].sort());
   const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
   assert.match(main, /startsWith\('_'\) \|\| chave === 'encerrar'/);
+  assert.match(main, /FUNCOES\.set\('atualizacao\.estado'/);
+  assert.match(main, /FUNCOES\.set\('atualizacao\.instalar'/);
   assert.match(main, /contextIsolation: true/);
   assert.match(main, /sandbox: true/);
   assert.match(main, /nodeIntegration: false/);

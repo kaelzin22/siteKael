@@ -1,0 +1,53 @@
+{
+  "appId": "br.com.bnestoque.demo",
+  "productName": "BN ESTOQUE Demonstração",
+  "copyright": "BN ESTOQUE",
+  "extraMetadata": {
+    "name": "bn-estoque-demonstracao",
+    "productName": "BN ESTOQUE Demonstração",
+    "description": "BN ESTOQUE — versão de DEMONSTRAÇÃO (contas de exemplo, não salva nada, não usa a internet).",
+    "main": "demo/main-demo.js",
+    "bnEstoqueDemonstracao": true
+  },
+  "directories": {
+    "output": "dist-demo",
+    "buildResources": "build"
+  },
+  "files": [
+    "demo/main-demo.js",
+    "demo/demonstracao.json",
+    "renderer/**",
+    "package.json",
+    "!node_modules/**"
+  ],
+  "publish": null,
+  "beforePack": "scripts/conferir-demonstracao.js",
+  "afterPack": "scripts/conferir-demonstracao.js",
+  "electronFuses": {
+    "runAsNode": false,
+    "enableNodeOptionsEnvironmentVariable": false,
+    "enableNodeCliInspectArguments": false,
+    "enableEmbeddedAsarIntegrityValidation": true,
+    "onlyLoadAppFromAsar": true
+  },
+  "win": {
+    "target": "nsis",
+    "icon": "build/icon.ico"
+  },
+  "linux": {
+    "target": "dir",
+    "icon": "build/icon.png",
+    "executableName": "bn-estoque-demonstracao"
+  },
+  "nsis": {
+    "artifactName": "BN-ESTOQUE-Demonstracao-Setup-${version}.${ext}",
+    "oneClick": false,
+    "allowToChangeInstallationDirectory": true,
+    "createDesktopShortcut": true,
+    "createStartMenuShortcut": true,
+    "shortcutName": "BN ESTOQUE Demonstração",
+    "uninstallDisplayName": "BN ESTOQUE Demonstração",
+    "installerIcon": "build/icon.ico",
+    "uninstallerIcon": "build/icon.ico"
+  }
+}

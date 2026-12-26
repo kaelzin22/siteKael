@@ -175,4 +175,15 @@ function novoCorte(extra = {}) {
   };
 }
 
-module.exports = { subirNuvem, novoCorte };
+/**
+ * Pasta temporária apagada no FIM do arquivo de testes (depois de todos os t.after). No Windows um arquivo aberto (o
+ * banco nuvem.db) não pode ser apagado, e os t.after rodam na ordem em que foram registrados: um `t.after(rmSync)`
+ * registrado antes do `t.after(fechar)` falhava lá (no Linux passava).
+ */
+const pastasNoFim = [];
+require('node:test').after(() => {
+  for (const d of pastasNoFim.splice(0)) fs.rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+});
+function apagarNoFim(dir) { pastasNoFim.push(dir); return dir; }
+
+module.exports = { subirNuvem, novoCorte, apagarNoFim };

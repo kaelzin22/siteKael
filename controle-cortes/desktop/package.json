@@ -13,7 +13,10 @@
     "definir-nuvem": "node scripts/definir-nuvem.js",
     "conferir-instalador": "node scripts/conferir-instalador.js",
     "dist:win": "electron-builder --win nsis",
-    "dist:dir": "electron-builder --dir"
+    "dist:dir": "electron-builder --dir",
+    "demo": "electron demo/main-demo.js",
+    "dist:demo": "electron-builder --config electron-builder-demo.json --win nsis",
+    "dist:demo:dir": "electron-builder --config electron-builder-demo.json --dir"
   },
   "devDependencies": {
     "electron": "45.8.2",
@@ -35,6 +38,7 @@
       "!renderer/mock-cc.js"
     ],
     "beforePack": "scripts/conferir-instalador.js",
+    "afterPack": "scripts/conferir-instalador.js",
     "electronFuses": {
       "runAsNode": false,
       "enableNodeOptionsEnvironmentVariable": false,
@@ -51,8 +55,22 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "shortcutName": "BN ESTOQUE",
+      "artifactName": "BN-ESTOQUE-Setup-${version}.${ext}",
       "installerIcon": "build/icon.ico",
       "uninstallerIcon": "build/icon.ico"
-    }
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "kaelzin22",
+        "repo": "siteKael",
+        "private": false,
+        "releaseType": "release",
+        "tagNamePrefix": "bn-estoque-v"
+      }
+    ]
+  },
+  "dependencies": {
+    "electron-updater": "6.8.11"
   }
 }

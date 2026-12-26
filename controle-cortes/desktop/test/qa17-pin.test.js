@@ -122,7 +122,7 @@ test('erro.dados: a api guarda os detalhes da nuvem; o main repassa só JSON; o 
   assert.match(main, /JSON\.parse\(JSON\.stringify\(e\.dados\)\)/);
   assert.match(main, /deviceSo:/);
   const preload = fs.readFileSync(path.join(__dirname, '..', 'preload.js'), 'utf8');
-  assert.match(preload, /const EVENTOS = \['sync', 'aprovacao'\];/);
+  assert.match(preload, /const EVENTOS = \['sync', 'aprovacao', 'atualizacao'\];/);
   assert.match(preload, /erro\.dados = Object\.freeze/);
 });
 

@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
-const { subirNuvem, novoCorte } = require('./ajuda');
+const { subirNuvem, novoCorte, apagarNoFim } = require('./ajuda');
 const { hojeBrasil, somarDias } = require('../lib/util');
 // QA 27 (decisão do dono): cada mensalidade/"+1 mês" = 30 dias exatos.
 const mensal = (data, n) => somarDias(data, 30 * n);
@@ -38,7 +38,7 @@ function asaasFalso(prefixo, chamadas) {
 
 test('trocar o Asaas (modo teste → Sandbox → conta real) com o mesmo banco: o cliente consegue pagar', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-qa24-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  apagarNoFim(dir); // depois de fechar o banco (Windows)
   const gerar = (n, s, forma = 'PIX') => n.chamar('POST', '/v1/pagamento', { token: s.access_token, corpo: { forma, cpf_cnpj: CPF, nome: 'Fulano' } });
   const estado = async (n, s) => (await n.chamar('GET', '/v1/pagamento', { token: s.access_token })).dados;
 
@@ -83,7 +83,7 @@ test('trocar o Asaas (modo teste → Sandbox → conta real) com o mesmo banco: 
 
 test('banco antigo (sem as colunas novas) ganha as colunas e não reaproveita o cliente sem origem', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-qa24-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  apagarNoFim(dir); // depois de fechar o banco (Windows)
   let n = await subirNuvem({ dataDir: dir });
   const s = await n.registrar();
   await n.fechar();

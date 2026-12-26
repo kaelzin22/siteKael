@@ -1,0 +1,3 @@
+# Endereço da nuvem de PRODUÇÃO do BN ESTOQUE (o mesmo do URL_PUBLICA na Render), numa linha sozinha, sem "/" no fim.
+# Exemplo: https://bn-estoque.onrender.com
+# Não é segredo. Enquanto não houver endereço, o GitHub não gera o instalador (avisa "está vazio").

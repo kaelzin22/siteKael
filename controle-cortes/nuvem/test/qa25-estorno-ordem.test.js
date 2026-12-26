@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
-const { subirNuvem } = require('./ajuda');
+const { subirNuvem, apagarNoFim } = require('./ajuda');
 const { criarNuvem } = require('../lib/app');
 const { hojeBrasil, somarDias } = require('../lib/util');
 // QA 27 (decisão do dono): cada mensalidade/"+1 mês" = 30 dias exatos.
@@ -120,7 +120,7 @@ test('admin define o vencimento ou dá teste grátis depois de um estorno: a men
 
 test('banco antigo ganha a coluna estorno_motivos; estorno anotado antes dela ainda pode ser desfeito', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-qa25-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  apagarNoFim(dir); // depois de fechar o banco (Windows)
   let n = await subirNuvem({ dataDir: dir });
   let seq = 0;
   const webhook = (nv, event, id) => nv.chamar('POST', '/v1/webhooks/asaas', { corpo: { id: `v${++seq}`, event, payment: { id, value: 89.9 } }, headers: { 'asaas-access-token': 'token-webhook-teste' } });

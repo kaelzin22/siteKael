@@ -16,11 +16,11 @@ test('pasta com [ ] ~ { } ^ | e acentos: o endereço do Chromium é a tela do ap
     ['/opt/hash #h/renderer/index.html', 'file:///opt/hash%20%23h/renderer/index.html'],
   ];
   // A causa: o texto do Node é outro (a comparação antiga recusava).
-  assert.notEqual(pathToFileURL(casos[0][0]).href, casos[0][1]);
+  assert.notEqual(pathToFileURL(casos[0][0], { windows: false }).href, casos[0][1]);
   for (const [arquivo, urlChromium] of casos) {
     assert.equal(ehArquivoDaTela(urlChromium, arquivo, false), true, urlChromium);
     assert.equal(ehArquivoDaTela(urlChromium + '#/estoque', arquivo, false), true);
-    assert.equal(ehArquivoDaTela(pathToFileURL(arquivo).href, arquivo, false), true);
+    assert.equal(ehArquivoDaTela(pathToFileURL(arquivo, { windows: false }).href, arquivo, false), true);
   }
 });
 
@@ -36,7 +36,11 @@ test('outros endereços continuam recusados', () => {
     'about:blank', '', null, undefined, 42,
   ]) assert.equal(ehArquivoDaTela(url, arquivo, false), false, String(url));
   // Windows não diferencia maiúsculas (letra do disco).
-  assert.equal(ehArquivoDaTela('file:///opt/inst%20[bn]/renderer/index.html', arquivo, true), true);
+  const arquivoWin = 'C:\\Programas [BN]\\renderer\\index.html';
+  assert.equal(ehArquivoDaTela('file:///c:/Programas%20[bn]/renderer/index.html', arquivoWin, true), true);
+  assert.equal(ehArquivoDaTela('file:///C:/Programas%20[BN]/renderer/index.html#/estoque', arquivoWin, true), true);
+  assert.equal(ehArquivoDaTela('file:///C:/Programas%20[BN]/renderer/outra.html', arquivoWin, true), false);
+  assert.equal(ehArquivoDaTela('file:///D:/Programas%20[BN]/renderer/index.html', arquivoWin, true), false);
 });
 
 // ---- identificador do computador (aparelho.json) ----

@@ -17,7 +17,10 @@ código, no GitHub, no WhatsApp, em e-mail ou nesta conversa. Se colar uma por e
       mudanças no `main` antes. Todo envio novo ao `main` vai para o ar sozinho (a nuvem fica ~1 min fora a cada vez).
 - [ ] **Gmail do sistema** criado e com **verificação em duas etapas ligada** (sem ela o Google não mostra "Senhas de app").
 - [ ] **Asaas**: conta real aprovada e uma conta **Sandbox** (de teste, separada: sandbox.asaas.com).
-- [ ] **Computador Windows** com Node.js 22 LTS (nodejs.org) e a pasta do projeto baixada do GitHub (para o instalador).
+- [ ] **GitHub com verificação em duas etapas ligada** (github.com → Settings → Password and authentication → Two-factor
+      authentication; confirmar no site). É no GitHub que o instalador é gerado e de onde os programas dos clientes se
+      atualizam: quem entrar na sua conta do GitHub conseguiria mandar um programa falso para todos os clientes.
+- [ ] **Computador Windows** para testar o programa (Node.js só é preciso se for gerar o instalador à mão, no passo 5).
 - [ ] Cartão para a Render: precisa do plano **pago** (Starter, ~US$ 7/mês + disco ~US$ 0,25/GB por mês; conferir o
       preço no site). No plano grátis **não funciona**: não tem disco (os dados somem) e a Render bloqueia o envio de
       e-mail (portas 465/587).
@@ -105,7 +108,10 @@ O webhook é o aviso que o Asaas manda para a nuvem quando o cliente paga; é el
 3. **Não** criar clientes nem cobranças à mão no Asaas: a nuvem faz isso quando o cliente clica em "Pagar agora".
 4. Não ligar a "lista de IPs autorizados" da chave de API no Asaas (a Render não tem IP fixo).
 
-## Passo 5 — Gerar o instalador (no computador Windows, 15 min)
+## Passo 5 — Gerar o instalador (15 min)
+
+**O jeito normal agora é pelo GitHub** (seção "Gerar o instalador pelo GitHub", logo abaixo): você só coloca o endereço da
+nuvem num arquivo e o programador cria a "tag". O jeito à mão, num computador Windows, continua valendo:
 
 No Prompt de Comando, dentro da pasta `controle-cortes\desktop` do projeto, um comando por vez:
 ```
@@ -120,10 +126,48 @@ npm run dist:win
 - `conferir-instalador` tem de terminar com `OK: chave pública igual à da nuvem...`. Ele (e o `dist:win`) **se recusa**
   se a chave não for a da nuvem, se não conseguir falar com a nuvem, sem o endereço `https://` ou se achar algo
   parecido com senha nos arquivos do programa.
-- O instalador sai em `desktop\dist\` (`BN ESTOQUE Setup <versão>.exe`).
+- O instalador sai em `desktop\dist\` (`BN-ESTOQUE-Setup-<versão>.exe`).
 - A cada versão nova: aumentar `version` em `desktop/package.json` e **nunca** mudar o `appId`.
 - Se um dia a nuvem perder o disco (chave nova), **todos** os instaladores param de aceitar licenças: por isso o passo 3.2
   e o backup do disco.
+
+## Gerar o instalador pelo GitHub (QA 31)
+
+O GitHub monta o instalador sozinho num computador Windows dele e deixa para baixar na página do projeto.
+1. Depois do passo 3 (nuvem no ar e o teste do disco certo): abrir no GitHub o arquivo
+   `controle-cortes/desktop/nuvem-producao.txt` → lápis (Edit) → apagar tudo e escrever **só** o endereço da nuvem,
+   ex.: `https://bn-estoque.onrender.com` (o mesmo do `URL_PUBLICA`, sem `/` no fim) → **Commit changes**. Ou mandar o
+   endereço para o programador colocar. Não é segredo.
+2. O programador (Claude) confere a versão no `desktop/package.json` e cria a tag `bn-estoque-v<versão>` (ex.:
+   `bn-estoque-v2.0.0`). Isso dispara o GitHub Actions.
+3. Acompanhar em GitHub → aba **Actions** → "BN ESTOQUE" (≈ 15–25 min). Primeiro rodam todos os testes no Windows e no
+   Linux; depois "Instalador do Windows". Verde = deu certo. Vermelho: clicar no passo vermelho e mandar a mensagem para o
+   programador (ex.: "Falta o endereço da nuvem em ... nuvem-producao.txt" ou "A tag é ... mas o package.json diz ...").
+4. Baixar: GitHub → página do projeto → **Releases** (lado direito) → a versão → **Assets** →
+   `BN-ESTOQUE-Setup-<versão>.exe`. Esse é o instalador para mandar aos clientes (ou o link da página do Release).
+   Os outros arquivos (`latest.yml`, `.blockmap`) ficam lá: é com eles que os programas instalados se atualizam —
+   **não apagar** o Release nem esses arquivos.
+5. Ao abrir o instalador, o Windows avisa **"O Windows protegeu o computador"** (SmartScreen), porque o instalador ainda
+   não tem assinatura de código: clicar em **Mais informações** → **Executar assim mesmo**. Avisar os clientes disso.
+   O antivírus pode avisar também nas primeiras vezes. Sumir com esse aviso exige comprar um certificado de assinatura
+   de código (ver "Depois do lançamento").
+
+## Como sai uma atualização (QA 31)
+
+1. Alguém acha um problema → o programador (Claude) corrige, aumenta a `version` em `desktop/package.json` (ex.: de
+   `2.0.0` para `2.0.1`), com todos os testes passando, e cria a tag `bn-estoque-v2.0.1`.
+2. O GitHub gera o instalador novo e publica em **Releases** (como acima, ≈ 20 min). Nada a fazer na Render: a nuvem
+   não muda com isso (e a nuvem se atualiza sozinha a cada envio ao `main`, como antes).
+3. Os clientes veem a caixa **"Atualização disponível (versão 2.0.1)"** na próxima vez que abrirem o programa, ou em até
+   30 minutos com o programa aberto. A caixa não deixa entrar (nem continuar) sem clicar em **Atualizar agora**; aí o
+   programa baixa, manda para a nuvem o que faltava, fecha, instala e abre de novo sozinho (≈ 1 minuto). Sem
+   "Manter conectado", pede a senha de novo. Nunca reinicia sozinho sem o clique.
+4. Sem internet na hora de procurar, o programa não trava: procura de novo depois (mas abrir a conta já precisa de
+   internet). Se o download cair no meio, aparece "Tentar de novo".
+5. Se o programa foi instalado "para todos os usuários do computador" (em Arquivos de Programas), o Windows pode pedir
+   permissão de administrador para atualizar. Instalando "Somente para mim" (opção do instalador), não pede.
+6. Não dá para "voltar versão" pela atualização: se uma versão sair com defeito, o programador corrige e solta outra
+   maior (ex.: 2.0.2).
 
 ## Passo 6 — Primeiro acesso do admin (5 min)
 
@@ -201,9 +245,8 @@ npm run dist:win
 
 ## Depois do lançamento
 
-- **Atualizações do programa**: hoje o programa não se atualiza sozinho. Decidir: atualização automática (o programa
-  baixa a versão nova de um endereço nosso) ou instalador novo enviado aos clientes. A nuvem se atualiza sozinha pela
-  Render a cada envio ao GitHub.
+- **Atualizações do programa**: automáticas desde a QA 31 (seção "Como sai uma atualização"). A nuvem se atualiza
+  sozinha pela Render a cada envio ao GitHub.
 - Assinatura de código do instalador (o Windows para de avisar "o Windows protegeu o computador").
 - Futuro opcional: domínio próprio (ex.: `bnestoque.com.br`, ~R$ 40/ano) para enviar e-mail de `nao-responda@...`
   (o Gmail grátis manda até ~500 e-mails por dia).
@@ -213,7 +256,7 @@ npm run dist:win
 O programa nunca rodou num Windows de verdade. Fazer este teste (≈ 1 hora) num computador com Windows 10 ou 11,
 de preferência um que **não** seja de programador, com o instalador final (`npm run dist:win`). Anotar o que falhar.
 
-1. **Instalar**: abrir o `BN ESTOQUE Setup ....exe`. O Windows vai avisar "o Windows protegeu o computador" (falta a
+1. **Instalar**: abrir o `BN-ESTOQUE-Setup-....exe`. O Windows vai avisar "o Windows protegeu o computador" (falta a
    assinatura de código): clicar em "Mais informações" → "Executar assim mesmo". Instalar com as opções padrão.
 2. **Abre?** O programa abre pelo atalho da área de trabalho e mostra a tela inicial (e não "Erro ao iniciar").
    Se não abrir de jeito nenhum, avisar o programador (a primeira suspeita é a "integridade do asar").
@@ -239,11 +282,44 @@ de preferência um que **não** seja de programador, com o instalador final (`np
     não pode aparecer "Não foi possível gravar neste computador". Se o Defender bloquear o programa, anotar a mensagem.
 13. **Backup**: Configurações → "Baixar backup" e "Carregar backup" com o arquivo baixado. Testar também com o backup
     na pasta Documentos do OneDrive, se o computador usar OneDrive.
-14. **Atualizar por cima**: com produtos registrados, gerar uma versão nova (aumentar `version` no `package.json`), instalar
+14. **Atualização automática**: com a versão X instalada e uma conta aberta, o programador solta a versão X+1 pelo
+    GitHub. Em até 30 minutos (ou ao fechar e abrir) aparece a caixa "Atualização disponível"; clicar em "Atualizar
+    agora": a barra de progresso anda, o programa fecha e abre de novo sozinho e a caixa não aparece mais (já está na
+    versão nova). Os produtos continuam lá. Testar também sem internet: o programa
+    abre normalmente (sem a caixa).
+15. **Atualizar por cima**: com produtos registrados, gerar uma versão nova (aumentar `version` no `package.json`), instalar
     por cima **sem desinstalar**: os produtos, as contas e o "Manter conectado" continuam lá.
-15. **Voltar versão**: instalar a versão anterior por cima da nova não pode apagar nada (se aparecer "versão mais nova
+16. **Voltar versão**: instalar a versão anterior por cima da nova não pode apagar nada (se aparecer "versão mais nova
     do BN ESTOQUE", é o esperado: instalar a nova de novo).
-16. **Desinstalar** pelo "Adicionar ou remover programas": o programa some; a pasta `Documentos\BN Estoque` (backup) fica.
-17. **Rede de empresa (se algum cliente tiver)**: se o cliente usa proxy obrigatório ou firewall que "abre" o HTTPS, o
+17. **Desinstalar** pelo "Adicionar ou remover programas": o programa some; a pasta `Documentos\BN Estoque` (backup) fica.
+18. **Rede de empresa (se algum cliente tiver)**: se o cliente usa proxy obrigatório ou firewall que "abre" o HTTPS, o
     programa pode dizer "Sem internet" ou "conexão segura" mesmo com o navegador funcionando — hoje ele não usa o proxy
     do Windows. Anotar e avisar o programador.
+
+## Versão de demonstração para Windows
+
+Para ver e testar o programa no Windows **antes** de a nuvem existir. É um programa separado, "BN ESTOQUE
+Demonstração" (outro nome, outro atalho, outra pasta), com as mesmas telas e **contas de exemplo**: não salva nada
+(fechou, volta ao começo), não usa a internet e não se atualiza. Título da janela: "BN ESTOQUE — DEMONSTRAÇÃO".
+**Não mandar para os clientes.**
+
+1. **Instalar**: abrir `BN-ESTOQUE-Demonstracao-Setup-<versão>.exe`. No aviso azul "o Windows protegeu o computador":
+   "Mais informações" → "Executar assim mesmo". Instalar com as opções padrão; aparece o atalho
+   "BN ESTOQUE Demonstração" na Área de Trabalho e no menu Iniciar.
+2. **Entrar** (contas que só existem na demonstração): `boaesperanca` / `123456` (perfil Kátia com PIN `135790`),
+   `silva` / `123456` e o admin `mickael2254` / `mickael2254` (pelo círculo "+ Outra conta" → "Entrar em outra conta";
+   na nuvem de verdade a senha do admin é outra).
+3. **O que olhar**: a instalação, o ícone (atalho, menu Iniciar, barra de tarefas), o tamanho da janela, as letras e
+   acentos, todas as telas (Home, Pesquisa, Estoque, Configurações e, no admin, Clientes), o botão **Demonstração**
+   (embaixo, à esquerda: vencimento, teste grátis, validade, computador novo, sem internet...) e a **Caixa de entrada
+   de teste** dentro dele (os "e-mails" com códigos e "Permitir"/"Bloquear" chegam ali).
+4. **Desinstalar**: Configurações do Windows → Aplicativos → "BN ESTOQUE Demonstração" → Desinstalar.
+
+O passo a passo para o dono vai junto do arquivo, em `entregas/LEIA-ME-DEMONSTRACAO.txt`.
+
+**Para o programador**: `npm run dist:demo` na pasta `desktop` (usa `electron-builder-demo.json`; no Linux precisa do
+wine). Não precisa de `lib/nuvem.json` nem da chave da licença. Entra o `renderer/mock-cc.js` e o
+`demo/main-demo.js` (sem núcleo, sem IPC, sem atualização, rede recusada, DevTools desligadas, mesmos fuses). O
+instalador de verdade (`npm run dist:win`) **recusa** gerar se encontrar o mock, a pasta `demo/` ou a configuração da
+demonstração (`scripts/conferir-instalador.js`, antes e depois de empacotar). O arquivo gerado vai para
+`controle-cortes/entregas/` (ignorado pelo git: binário nunca vai para o GitHub).

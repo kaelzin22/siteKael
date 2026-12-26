@@ -113,7 +113,9 @@ function lerChavePublica({ empacotado = EMPACOTADO } = {}) {
 function ehArquivoDaTela(url, arquivo, windows = process.platform === 'win32') {
   if (typeof url !== 'string' || !/^file:/i.test(url)) return false;
   let caminho;
-  try { caminho = fileURLToPath(url.split('#')[0].split('?')[0]); } catch { return false; }
+  // { windows }: o endereço é lido como no Windows (C:\...) ou não, conforme o parâmetro — e não conforme o computador que
+  // roda os testes (QA 31: os testes rodam também no Windows, pelo GitHub).
+  try { caminho = fileURLToPath(url.split('#')[0].split('?')[0], { windows }); } catch { return false; }
   return windows ? caminho.toLowerCase() === arquivo.toLowerCase() : caminho === arquivo;
 }
 

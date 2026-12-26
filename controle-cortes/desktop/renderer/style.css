@@ -861,3 +861,20 @@ button.tabela-linha:hover .mov-seta { color: var(--noite); transform: translateX
 .limite-uso-lista li.limite-uso-vazio { color: var(--texto-2); font-size: 13.5px; }
 .limite-uso-acoes { display: flex; justify-content: flex-end; margin-top: 20px; }
 .aparelho-usando { display: inline-flex; align-items: center; margin-left: 8px; height: 20px; padding: 0 8px; border-radius: 10px; background: var(--verde-bg); color: var(--verde); font-size: 11.5px; font-weight: 650; vertical-align: 2px; }
+
+/* ---------- Atualização obrigatória (QA 31): caixa por cima de tudo, sem fechar ---------- */
+.atualizacao-fundo { position: fixed; inset: 0; z-index: 90; display: flex; align-items: center; justify-content: center; padding: 24px; background: rgba(11, 19, 32, .72); }
+.atualizacao-caixa { width: 100%; max-width: 480px; max-height: calc(100vh - 48px); overflow-y: auto; background: #fff; color: var(--texto); border-radius: 18px; box-shadow: var(--sombra-forte); padding: 28px 28px 24px; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 12px; }
+.atualizacao-caixa:focus { outline: none; }
+.atualizacao-caixa h2 { margin: 0; font-size: 20px; line-height: 1.3; }
+.atualizacao-ic { width: 54px; height: 54px; border-radius: 16px; background: var(--noite); color: #fff; display: grid; place-items: center; }
+.atualizacao-gira .ic { animation: girar 1.1s linear infinite; }
+.atualizacao-corpo { display: flex; flex-direction: column; align-items: stretch; gap: 12px; width: 100%; font-size: 14.5px; color: var(--texto-2); line-height: 1.5; }
+.atualizacao-corpo p { margin: 0; }
+.atualizacao-corpo .msg-erro { text-align: left; }
+.atualizacao-botao { align-self: center; margin-top: 4px; }
+.atualizacao-progresso { width: 100%; height: 12px; appearance: none; border: 0; border-radius: 6px; background: var(--borda-2); overflow: hidden; }
+.atualizacao-progresso::-webkit-progress-bar { background: var(--borda-2); border-radius: 6px; }
+.atualizacao-progresso::-webkit-progress-value { background: var(--verde); border-radius: 6px; transition: width .2s; }
+.atualizacao-pct { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--texto); }
+@media (prefers-reduced-motion: reduce) { .atualizacao-gira .ic { animation: none; } }

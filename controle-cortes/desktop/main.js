@@ -7,6 +7,7 @@ const path = require('node:path');
 const config = require('./lib/config');
 const { criarApi } = require('./lib/api');
 const { criarNucleo } = require('./lib/nucleo');
+const { criarAtualizacao, escolherAtualizador } = require('./lib/atualizacao');
 
 const ARQUIVO_TELA = path.join(__dirname, 'renderer', 'index.html');
 /** A tela pode usar #âncoras; compara só o arquivo (ver config.ehArquivoDaTela). */
@@ -17,6 +18,9 @@ if (!app.requestSingleInstanceLock()) {
 } else {
   let janela = null;
   let nucleo = null;
+  let atualizacao = null;
+  // Ao fechar: avisa a nuvem antes de sair (ver 'before-quit'). A atualização já faz isso antes de instalar.
+  let saindo = false;
 
   app.on('second-instance', () => {
     if (janela) { if (janela.isMinimized()) janela.restore(); janela.focus(); }
@@ -117,6 +121,27 @@ if (!app.requestSingleInstanceLock()) {
       return true;
     });
 
+    // Atualização obrigatória (QA 31, lib/atualizacao.js): só no programa instalado no Windows (origem fixa no código).
+    const espera = (ms) => new Promise((ok) => { const t = setTimeout(ok, ms); t.unref?.(); });
+    const atualizador = escolherAtualizador({
+      empacotado: config.EMPACOTADO, nomeApp: app.getName(), env: process.env, pastaTestes: path.join(__dirname, 'test'),
+    });
+    atualizacao = criarAtualizacao({
+      updater: atualizador,
+      versaoAtual: app.getVersion(),
+      emitir: (estado) => { if (janela && !janela.isDestroyed()) janela.webContents.send('atualizacao', estado); },
+      // Antes de instalar: manda para a nuvem o que falta, grava o backup e libera a vaga deste computador. O instalador
+      // fecha o programa logo depois (não dá tempo de fazer isso no 'before-quit').
+      antesDeInstalar: async () => {
+        saindo = true;
+        await Promise.race([Promise.resolve().then(() => nucleo.sync.agora()).catch(() => {}), espera(15_000)]);
+        await Promise.race([Promise.resolve().then(() => nucleo.encerrar()).catch(() => {}), espera(4_000)]);
+      },
+    });
+    if (atualizador && atualizador.__falso && !config.EMPACOTADO) globalThis.__ccAtualizacao = atualizacao; // só testes
+    FUNCOES.set('atualizacao.estado', async () => atualizacao.estado());
+    FUNCOES.set('atualizacao.instalar', async () => atualizacao.instalar());
+
     ipcMain.handle('cc', async (evento, nome, args) => {
       // Só a tela do próprio app pode chamar.
       if (!evento.senderFrame || !ehTelaDoApp(evento.senderFrame.url)) {
@@ -142,6 +167,8 @@ if (!app.requestSingleInstanceLock()) {
       }
     });
 
+    atualizacao.iniciar(); // procura já, enquanto a janela abre
+    app.on('browser-window-focus', () => atualizacao.aoFocar());
     criarJanela();
     app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) criarJanela(); });
   }).catch((e) => {
@@ -157,8 +184,8 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   // Ao fechar: avisa a nuvem que este computador parou de usar a conta (libera a vaga dos 3) e só então sai.
-  let saindo = false;
   app.on('before-quit', (ev) => {
+    if (atualizacao) atualizacao.parar();
     if (saindo || !nucleo) return;
     saindo = true;
     ev.preventDefault();
