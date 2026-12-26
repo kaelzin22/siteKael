@@ -1,13 +1,13 @@
-// CONFIGURAÇÕES (v3): Conta, Perfis, Backup, Computadores conectados, Assinatura.
+// CONFIGURAÇÕES (v4): Conta (nome, e-mail, manter conectado, senha), Perfis (com PIN), Backup, Computadores (principal), Assinatura.
 'use strict';
 (function () {
   const UI = window.UI;
-  const { h, icone, limpar, botao, ocupado, campo, campoSenha, caixaErro, mostrarErro, toast, confirmar, fmtData, fmtDataHora, tempoAtras, selo, estadoVazio, carregando, avatar, fmtReal } = UI;
+  const { h, icone, limpar, botao, ocupado, campo, campoSenha, caixaErro, mostrarErro, toast, confirmar, abrirModal, fmtData, fmtDataHora, tempoAtras, selo, estadoVazio, carregando, avatar, fmtReal } = UI;
   const cc = () => window.cc;
   const memoria = { secao: 'conta' };
 
   const SECOES = [
-    ['conta', 'predio', 'Conta', 'Nome da conta e senha'],
+    ['conta', 'predio', 'Conta', 'Nome, e-mail e senha'],
     ['perfis', 'pessoas', 'Perfis', 'Quem usa a conta (até 3)'],
     ['backup', 'salvar', 'Backup', 'Cópia de segurança'],
     ['computadores', 'notebook', 'Computadores', 'Onde a conta está aberta'],
@@ -40,9 +40,9 @@
     // Assinatura aberta sem internet: carrega de novo quando a sincronização voltar a funcionar (antes ficava com o
     // histórico vazio, "Nenhum pagamento ainda", até sair e voltar). Na 2ª tentativa sem sucesso não repete o aviso.
     let assinaturaFalhou = false, repetindo = false;
-    const ctx2 = { ...ctx, desenharCab, assinaturaFalhou: () => { assinaturaFalhou = true; }, avisarErro: () => !repetindo };
+    const ctx2 = { ...ctx, desenharCab, reabrir: () => { if (alvo.isConnected) abrir(); }, assinaturaFalhou: () => { assinaturaFalhou = true; }, avisarErro: () => !repetindo };
     let secao = null; // o que a seção aberta devolveu (ex.: conta → {contaMudou})
-    function abrir() { assinaturaFalhou = false; limpar(conteudo); secao = ({ conta, perfis, backup, computadores, assinatura })[memoria.secao](conteudo, ctx2); }
+    function abrir() { assinaturaFalhou = false; if (secao && typeof secao.desmontar === 'function') secao.desmontar(); limpar(conteudo); secao = ({ conta, perfis, backup, computadores, assinatura })[memoria.secao](conteudo, ctx2); }
     abrir();
     // A conta mudou em outro lugar (chegou pela sincronização: admin deu +1 mês, pagamento caiu, nome trocado em outro
     // computador): o cabeçalho e a seção aberta não podem ficar com o valor antigo — "Salvar nome" com o nome antigo
@@ -62,7 +62,14 @@
       if (alvo.isConnected && memoria.secao === 'assinatura' && assinaturaFalhou) { repetindo = true; abrir(); repetindo = false; return; }
       if (alvo.isConnected && secao && typeof secao.sincronizou === 'function') secao.sincronizou();
     }
-    return { contaMudou, perfisMudaram, sincronizou };
+    // Este computador virou (ou deixou de ser) o principal: Computadores muda de visão; Conta mostra/esconde "Trocar e-mail".
+    function aparelhoMudou() {
+      if (!alvo.isConnected) return;
+      const ap = UI.app.estado.login && UI.app.estado.login.aparelho;
+      if (memoria.secao === 'computadores') { if (ap && ap.principal) toast('Este computador agora é o principal da conta.'); abrir(); }
+      else if (secao && typeof secao.aparelhoMudou === 'function') secao.aparelhoMudou();
+    }
+    return { contaMudou, perfisMudaram, sincronizou, aparelhoMudou };
   }
 
   const cartao = (titulo, desc, ...filhos) => h('section', { class: 'cartao config-cartao' },
@@ -71,6 +78,7 @@
   // ---------- Conta ----------
   function conta(alvo, ctx) {
     const c = ctx.login.conta;
+    const login = ctx.login;
     let nomeMostrado = c.nome; // o que está no campo sem a pessoa ter mexido
     const eNome = caixaErro();
     const bNome = botao({ texto: 'Salvar nome', icone: 'salvar', classe: 'btn-pri', tipo: 'submit' });
@@ -92,6 +100,48 @@
       } catch (err) { if (!UI.app.tratarErro(err, true)) mostrarErro(eNome, err.message); }
       finally { ocupado(bNome, false); }
     });
+
+    // E-mail da empresa: recebe os códigos (senha ou PIN esquecido) e os pedidos de autorização de computador novo.
+    const blocoEmail = h('div', { class: 'form-config' });
+    function desenharEmail() {
+      const principal = !!(login.aparelho && login.aparelho.principal);
+      const focado = blocoEmail.contains(document.activeElement);
+      const bTrocar = principal ? botao({ texto: 'Trocar e-mail', icone: 'lapis', classe: 'btn-sec', attrs: { 'data-chave': 'trocar-email' } }) : null;
+      if (bTrocar) bTrocar.addEventListener('click', () => trocarEmail(login).then((ok) => { if (ok) desenharEmail(); }));
+      UI.anexar(limpar(blocoEmail), [
+        h('div', { class: 'email-linha' },
+          h('div', { class: 'email-txt' },
+            h('strong', { text: c.email_mascarado || 'Sem e-mail confirmado' }),
+            h('span', { text: c.email_mascarado ? 'O endereço aparece escondido por segurança.' : 'Confirme um e-mail da empresa ao abrir a conta.' })),
+          bTrocar),
+        principal ? null : h('p', { class: 'dica', text: 'Só o computador principal pode trocar o e-mail.' })]);
+      if (focado && bTrocar) bTrocar.focus();
+    }
+    desenharEmail();
+
+    // "Manter conectado": este computador abre a conta sem pedir a senha.
+    const blocoManter = h('div', { class: 'manter-linha' });
+    function desenharManter() {
+      const ligado = !!login.manterConectado;
+      const bDesligar = ligado ? botao({ texto: 'Desligar', icone: 'cadeado', classe: 'btn-sec' }) : null;
+      UI.anexar(limpar(blocoManter), [
+        ligado ? selo('Ligado', 'estoque') : selo('Desligado', 'saiu'),
+        h('span', { text: ligado ? 'Este computador abre a conta sem pedir a senha. Desligue se outras pessoas usam este computador.'
+          : 'A senha é pedida sempre que a conta é aberta neste computador. Para ligar, marque "Manter conectado" ao entrar.' }),
+        bDesligar]);
+      if (bDesligar) bDesligar.addEventListener('click', async () => {
+        if (bDesligar.disabled) return;
+        ocupado(bDesligar, true);
+        try {
+          await cc().desligarManterConectado({ usuario: c.usuario });
+          login.manterConectado = false;
+          toast('"Manter conectado" desligado. A senha será pedida na próxima vez.');
+          desenharManter();
+          fSenha.atual.focus(); // o botão sumiu: o foco segue para o próximo cartão
+        } catch (err) { ocupado(bDesligar, false); if (!UI.app.tratarErro(err, true)) toast(err.message, 'erro'); }
+      });
+    }
+    desenharManter();
 
     const eSenha = caixaErro();
     const bSenha = botao({ texto: 'Mudar senha', icone: 'chave', classe: 'btn-pri', tipo: 'submit' });
@@ -116,15 +166,104 @@
 
     alvo.append(
       cartao('Dados da conta', 'O nome da conta aparece no círculo da tela inicial e no topo do sistema.', fNome),
-      cartao('Senha da conta', 'É pedida sempre que a conta é aberta, em qualquer computador. Ao mudar, os outros computadores pedirão a nova senha.', fSenha));
+      cartao('E-mail da empresa', 'Recebe os códigos (senha ou PIN esquecido) e os pedidos para autorizar um computador novo.', blocoEmail),
+      cartao('Manter conectado neste computador', null, blocoManter),
+      cartao('Senha da conta', 'É pedida ao abrir a conta (menos neste computador, se "Manter conectado" estiver ligado). Ao mudar, os outros computadores saem da conta e pedem a nova senha.', fSenha));
+    let emailMostrado = c.email_mascarado;
     return {
       // Nome trocado em outro computador: o campo acompanha, a menos que a pessoa esteja editando.
       contaMudou() {
+        if (c.email_mascarado !== emailMostrado) { emailMostrado = c.email_mascarado; desenharEmail(); }
         if (c.nome === nomeMostrado) return;
         if (fNome.nome.value === nomeMostrado) { fNome.nome.value = c.nome; mostrarErro(eNome, ''); }
         nomeMostrado = c.nome;
       },
+      // Este computador virou (ou deixou de ser) o principal: o "Trocar e-mail" aparece ou some.
+      aparelhoMudou() { desenharEmail(); },
     };
+  }
+
+  // Trocar o e-mail da empresa (só no principal): senha + e-mail novo → código no e-mail NOVO. → Promise<boolean>
+  function trocarEmail(login) {
+    return new Promise((resolve) => {
+      let mudou = false, etapa = 1, enviado = null, cont = null, cancelarEspera = () => {};
+      const erro = caixaErro();
+      const ok = h('p', { class: 'msg-ok', attrs: { role: 'status' }, hidden: true });
+      const corpo = h('div', { class: 'form-pin' });
+      const form = h('form', { class: 'form-modal', attrs: { novalidate: true } }, corpo, erro, ok);
+      form.id = 'f-email-' + Date.now();
+      const bOk = botao({ texto: 'Enviar código', icone: 'direita', classe: 'btn-pri', tipo: 'submit', attrs: { form: form.id } });
+      const bNao = botao({ texto: 'Cancelar' });
+      const m = abrirModal({ titulo: 'Trocar o e-mail da empresa', icone: 'lapis', largura: 'p', corpo: form, rodape: [bNao, bOk],
+        aoFechar: () => { if (cont) cont.parar(); cancelarEspera(); resolve(mudou); } });
+      bNao.addEventListener('click', () => m.fechar());
+      const cEmail = campo({ rotulo: 'E-mail novo', nome: 'email', tipo: 'email', placeholder: 'nome@empresa.com.br', attrs: { maxlength: 120, autocomplete: 'off' } });
+      const cSenha = campoSenha({ rotulo: 'Senha da conta', nome: 'senha', placeholder: 'Senha da conta' });
+      corpo.append(h('p', { class: 'texto-modal', text: 'Vamos mandar um código para o e-mail novo. O e-mail antigo recebe um aviso da troca.' }), cEmail, cSenha);
+      form.email.focus();
+      let inCodigo = null, para = null;
+      function etapaCodigo(r) {
+        etapa = 2;
+        para = h('strong', { text: r.email_mascarado || 'o e-mail novo' });
+        const prazo = h('span', { class: 'contagem-prazo' });
+        cont = UI.contagem(prazo, r.expira_em, { prefixo: 'O código vale por mais', fim: 'O código venceu. Peça um código novo.' });
+        const cCodigo = UI.campoCodigo({ rotulo: 'Código do e-mail', aoCompletar: () => { if (!bOk.disabled) form.requestSubmit(); } });
+        inCodigo = cCodigo.querySelector('input');
+        const bReenviar = h('button', { class: 'link link-peq', type: 'button' }, h('span', { text: 'Reenviar código' }));
+        cancelarEspera = UI.esperaReenvio(bReenviar, 30);
+        bReenviar.addEventListener('click', async () => {
+          if (bReenviar.disabled) return;
+          bReenviar.disabled = true;
+          try {
+            const r2 = await cc().conta.mudarEmail(enviado);
+            if (r2 && r2.email_mascarado) para.textContent = r2.email_mascarado;
+            if (r2 && r2.expira_em) cont.definir(r2.expira_em);
+            mostrarErro(erro, ''); ok.textContent = 'Enviamos um código novo. Use o código do e-mail mais novo.'; ok.hidden = false;
+            inCodigo.limpar(); inCodigo.focus();
+            cancelarEspera = UI.esperaReenvio(bReenviar, 30);
+          } catch (err) { bReenviar.disabled = false; if (!UI.app.tratarErro(err, true)) mostrarErro(erro, UI.textoErroCodigo(err)); }
+        });
+        limpar(corpo).append(
+          h('p', { class: 'codigo-para' }, icone('documento', 18), h('span', null, h('span', { text: 'Enviamos um código de 6 números para ' }), para, h('span', { text: '.' }))),
+          cCodigo, h('div', { class: 'codigo-rodape' }, prazo, bReenviar));
+        bOk.querySelector('span:last-child').textContent = 'Confirmar e-mail';
+        inCodigo.focus();
+      }
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (bOk.disabled) return;
+        mostrarErro(erro, ''); ok.hidden = true;
+        if (etapa === 1) {
+          const email = form.email.value.trim(), senha = form.senha.value;
+          if (!UI.emailValido(email)) { mostrarErro(erro, 'Digite um e-mail válido. Ex.: nome@empresa.com.br'); return form.email.focus(); }
+          if (!senha) { mostrarErro(erro, 'Digite a senha da conta.'); return form.senha.focus(); }
+          ocupado(bOk, true);
+          try { const r = await cc().conta.mudarEmail({ senha, email }); enviado = { senha, email }; ocupado(bOk, false); etapaCodigo(r || {}); }
+          catch (err) {
+            ocupado(bOk, false);
+            if (UI.app.tratarErro(err, true)) { m.fechar(); return; }
+            if (err.codigo === 'SO_PRINCIPAL') { login.aparelho = login.aparelho ? { ...login.aparelho, principal: false } : login.aparelho; m.fechar(); toast('Só o computador principal pode trocar o e-mail.', 'erro'); return; }
+            mostrarErro(erro, err.codigo === 'SENHA_INCORRETA' ? 'A senha da conta está incorreta.' : err.message);
+            if (err.codigo === 'SENHA_INCORRETA') form.senha.select(); else form.email.focus();
+          }
+          return;
+        }
+        if (!/^\d{6}$/.test(inCodigo.value)) { mostrarErro(erro, 'Digite os 6 números do código que chegou no e-mail novo.'); return inCodigo.focus(); }
+        ocupado(bOk, true);
+        try {
+          const r = await cc().conta.confirmarEmail({ codigo: inCodigo.value });
+          const novoEmail = r && r.conta && r.conta.email_mascarado;
+          if (login.conta) { if (novoEmail) login.conta.email_mascarado = novoEmail; login.conta.email_verificado = true; }
+          mudou = true; enviado = null;
+          toast('E-mail da empresa trocado.');
+          m.fechar();
+        } catch (err) {
+          ocupado(bOk, false);
+          if (UI.app.tratarErro(err, true)) { m.fechar(); return; }
+          mostrarErro(erro, UI.textoErroCodigo(err)); inCodigo.limpar(); inCodigo.focus();
+        }
+      });
+    });
   }
 
   // ---------- Perfis ----------
@@ -133,7 +272,7 @@
     const lista = h('div', { class: 'perfis-conta' }, carregando());
     const cont = h('span', { class: 'contador' });
     const area = h('div', { class: 'perfis-acoes' });
-    alvo.append(cartao('Perfis da conta', `Cada pessoa que usa a conta tem um perfil (até ${LIM}). Perfis não têm senha: a senha é só da conta.`,
+    alvo.append(cartao('Perfis da conta', `Cada pessoa que usa a conta tem um perfil (até ${LIM}). O PIN é opcional: com ele, só quem sabe os 6 números entra no perfil.`,
       cont, lista, area,
       h('div', { class: 'aviso-info' }, icone('info', 18), h('span', { text: 'Excluir um perfil não apaga nenhum registro: os lançamentos e baixas continuam mostrando o nome de quem fez.' }))));
 
@@ -141,8 +280,9 @@
       let l;
       try { l = await cc().perfis.listar(); }
       catch (err) { if (!UI.app.tratarErro(err, true)) limpar(lista).appendChild(estadoVazio({ icone: 'alerta', titulo: 'Não foi possível carregar', texto: err.message })); return; }
+      if (!lista.isConnected || !UI.app.estado.login) return;
       const atualId = ctx.login.perfilAtual && ctx.login.perfilAtual.id;
-      UI.app.estado.login.perfis = l.map((p) => ({ id: p.id, nome: p.nome }));
+      UI.app.estado.login.perfis = l.map((p) => ({ id: p.id, nome: p.nome, tem_pin: !!p.tem_pin }));
       cont.textContent = `${l.length} de ${LIM} perfis`;
       cont.classList.toggle('cheio', l.length >= LIM);
       const devolverFoco = UI.guardarFocoLinha(lista); // renomeou: o foco volta para o "Renomear" do mesmo perfil
@@ -156,10 +296,19 @@
         const bRen = botao({ texto: 'Renomear', icone: 'lapis', classe: 'btn-sec btn-peq', attrs: { 'data-chave': p.id + ':ren' } });
         const bExc = botao({ texto: 'Excluir', icone: 'lixo', classe: 'btn-perigo-sec btn-peq', titulo: eu ? 'Para excluir este perfil, entre com outro perfil.' : 'Excluir perfil' });
         if (eu) bExc.disabled = true;
+        // PIN: criar (sem PIN) ou trocar/remover (com PIN). Depois de mudar, o foco volta para um botão de PIN da linha.
+        const pinBotoes = p.tem_pin
+          ? [botao({ texto: 'Trocar PIN', icone: 'cadeado', classe: 'btn-sec btn-peq', attrs: { 'data-chave': p.id + ':pin' } }),
+            botao({ texto: 'Remover PIN', icone: 'cadeadoAberto', classe: 'btn-sec btn-peq', attrs: { 'data-chave': p.id + ':pinrem' } })]
+          : [botao({ texto: 'Criar PIN', icone: 'cadeado', classe: 'btn-sec btn-peq', attrs: { 'data-chave': p.id + ':pin' } })];
+        const modos = p.tem_pin ? ['trocar', 'remover'] : ['criar'];
+        pinBotoes.forEach((b, i) => b.addEventListener('click', () => UI.telas.perfis.modalPin(p, modos[i]).then((ok) => { if (ok) carregar(); })));
         lista.appendChild(h('div', { class: ['perfil-linha', eu && 'perfil-eu'] }, avatar(p.nome),
-          h('div', { class: 'perfil-linha-txt' }, h('strong', { text: p.nome }), h('span', { text: p.criado_em ? 'Criado em ' + fmtData(p.criado_em) : 'Perfil da conta' })),
+          h('div', { class: 'perfil-linha-txt' },
+            h('strong', null, p.nome, p.tem_pin ? h('span', { class: 'selo-pin', title: 'Este perfil pede PIN' }, icone('cadeado', 12), 'PIN') : null),
+            h('span', { text: p.criado_em ? 'Criado em ' + fmtData(p.criado_em) : 'Perfil da conta' })),
           eu ? selo('Você está usando', 'escuro') : null,
-          h('div', { class: 'perfil-linha-acoes' }, bRen, bExc)));
+          h('div', { class: 'perfil-linha-acoes' }, ...pinBotoes, bRen, bExc)));
         bRen.addEventListener('click', () => UI.telas.perfis.pedirNomePerfil({
           titulo: 'Renomear perfil', subtitulo: 'Nome atual: ' + p.nome, valor: p.nome, textoOk: 'Salvar', icone: 'lapis',
           acao: async (nome) => {
@@ -184,8 +333,8 @@
         area.appendChild(botao({
           texto: 'Criar perfil', icone: 'usuarioMais', classe: 'btn-pri',
           aoClicar: () => UI.telas.perfis.pedirNomePerfil({
-            subtitulo: `${l.length + 1}º de até ${LIM} perfis`,
-            acao: async (nome) => { await cc().perfis.criar(nome); toast(`Perfil "${nome}" criado.`); },
+            subtitulo: `${l.length + 1}º de até ${LIM} perfis`, comPin: true,
+            acao: async (nome, pin) => { await cc().perfis.criar(nome, pin || undefined); toast(pin ? `Perfil "${nome}" criado com PIN.` : `Perfil "${nome}" criado.`); },
           }).then((ok) => { if (ok) carregar(); }),
         }));
       } else {
@@ -249,48 +398,160 @@
   }
 
   // ---------- Computadores ----------
-  function computadores(alvo) {
+  // O PRINCIPAL vê todos, remove/bloqueia os outros e desbloqueia. Os outros veem só a si mesmos e podem sair da conta
+  // ou pedir para virar o principal (senha + "Confirmar" no e-mail).
+  function computadores(alvo, ctx) {
+    const login = ctx.login;
+    const principal = !!(login.aparelho && login.aparelho.principal);
     const lista = h('div', { class: 'aparelhos' }, carregando());
     const cont = h('span', { class: 'contador' });
-    alvo.append(cartao('Computadores conectados', 'A conta pode estar em até 5 computadores, e até 3 podem usar ao mesmo tempo. Remova um computador que você não usa mais para liberar a vaga.', cont, lista));
-    let seq = 0;
+    const listaBloq = h('div', { class: 'aparelhos' });
+    const acoesProprio = h('div', { class: 'config-acoes-pc' });
+    const avisoPedido = h('div', { class: 'aviso-info aviso-espera', hidden: true });
+    if (principal) {
+      alvo.append(
+        cartao('Computadores da conta', 'A conta pode estar em até 5 computadores, e até 3 podem usar ao mesmo tempo. Este é o computador principal: só ele vê, remove e bloqueia os outros.', cont, lista),
+        cartao('Computadores bloqueados', 'Um computador bloqueado não entra na conta, nem com a senha certa. Desbloqueado, ele pode pedir para entrar de novo (com a senha e a autorização pelo e-mail).', listaBloq));
+    } else {
+      alvo.append(cartao('Este computador', 'A conta pode estar em até 5 computadores, e até 3 podem usar ao mesmo tempo.',
+        lista,
+        h('div', { class: 'aviso-info' }, icone('info', 18), h('span', { text: 'Só o computador principal pode ver e bloquear os outros computadores.' })),
+        avisoPedido, acoesProprio));
+    }
+    let seq = 0, vivo = true;
+    const nomeSO = (so) => (so ? String(so) : '');
     async function carregar() {
       const meu = ++seq;
-      let l;
-      try { l = await cc().aparelhos.listar(); }
-      catch (err) { if (!UI.app.tratarErro(err, true) && meu === seq) limpar(lista).appendChild(estadoVazio({ icone: 'alerta', titulo: 'Não foi possível carregar', texto: err.message })); return; }
-      if (meu !== seq) return; // pedidos seguidos (sincronização + remover): vale o último
+      let l, bl = null;
+      try {
+        l = await cc().aparelhos.listar();
+        if (principal) { try { bl = await cc().aparelhos.bloqueados(); } catch (err) { if (err && err.codigo !== 'SO_PRINCIPAL') throw err; bl = []; } }
+      } catch (err) { if (!UI.app.tratarErro(err, true) && meu === seq && lista.isConnected) limpar(lista).appendChild(estadoVazio({ icone: 'alerta', titulo: 'Não foi possível carregar', texto: err.message })); return; }
+      if (meu !== seq || !lista.isConnected) return; // pedidos seguidos (sincronização + remover): vale o último
+      if (!Array.isArray(l)) l = [];
       const usando = l.filter((a) => a.em_uso).length;
-      const admin = !!(UI.app.estado.login && UI.app.estado.login.conta && UI.app.estado.login.conta.super_admin);
+      const admin = !!(login.conta && login.conta.super_admin);
       cont.textContent = admin ? `${l.length} computador${l.length === 1 ? '' : 'es'} · sem limite (administrador)` : `${l.length} de 5 computadores · ${usando} de 3 usando agora`;
       cont.classList.toggle('cheio', !admin && l.length >= 5);
-      const focoNaLista = lista.contains(document.activeElement); // removeu (teclado): o botão some com a linha
-      const devolverFoco = UI.guardarFocoLinha(lista); // redesenho pela sincronização: o foco fica no mesmo "Remover"
+      const focoNaLista = lista.contains(document.activeElement) || listaBloq.contains(document.activeElement); // removeu (teclado): o botão some com a linha
+      const devolverFoco = UI.guardarFocoLinha(lista); // redesenho pela sincronização: o foco fica no mesmo botão
+      const devolverFocoBl = UI.guardarFocoLinha(listaBloq);
       limpar(lista);
-      if (!l.length) { lista.appendChild(estadoVazio({ icone: 'notebook', titulo: 'Nenhum computador' })); return; }
+      if (!l.length) lista.appendChild(estadoVazio({ icone: 'notebook', titulo: 'Nenhum computador' }));
       l.forEach((a) => {
         const este = !!(a.este || a.atual);
-        const bRem = este ? null : botao({ texto: 'Remover', icone: 'lixo', classe: 'btn-perigo-sec btn-peq', attrs: { 'data-chave': 'remover:' + a.id } });
+        const acoes = [];
+        if (principal && !este) {
+          const bBloq = botao({ texto: 'Bloquear', icone: 'bloquear', classe: 'btn-perigo-sec btn-peq', attrs: { 'data-chave': 'bloquear:' + a.id } });
+          const bRem = botao({ texto: 'Remover', icone: 'lixo', classe: 'btn-perigo-sec btn-peq', attrs: { 'data-chave': 'remover:' + a.id } });
+          bBloq.addEventListener('click', () => bloquear(a));
+          bRem.addEventListener('click', () => remover(a));
+          acoes.push(bBloq, bRem);
+        }
+        const sub = [nomeSO(a.so), 'Último acesso: ' + (a.ultimo_acesso ? fmtDataHora(a.ultimo_acesso) : '—')].filter(Boolean);
         lista.appendChild(h('div', { class: ['aparelho', este && 'atual'] },
           h('span', { class: 'aparelho-ic' }, icone('notebook', 22)),
           h('div', { class: 'aparelho-txt' },
-            h('strong', null, a.nome || 'Computador', a.em_uso ? h('span', { class: 'aparelho-usando', text: 'Usando agora' }) : null),
-            h('span', { text: 'Último acesso: ' + (a.ultimo_acesso ? `${fmtDataHora(a.ultimo_acesso)}` : '—') })),
-          este ? selo('Este computador', 'escuro') : bRem));
-        if (bRem) bRem.addEventListener('click', async () => {
-          const ok = await confirmar({ titulo: 'Desconectar computador?', mensagem: `"${a.nome}" vai sair da conta e precisará do usuário e da senha da conta para entrar de novo.`, textoOk: 'Desconectar', perigo: true });
-          if (!ok) return;
-          try { await cc().aparelhos.remover(a.id); toast('Computador desconectado.'); carregar(); }
-          catch (err) {
-            // Sessão encerrada / sem vaga / venceu: a tela muda com UM aviso (antes vinha um 2º toast por cima).
-            UI.app.tratarErro(err);
-            if (err && err.codigo === 'NAO_ENCONTRADO') carregar(); // já removido em outro computador: a lista se corrige
-          }
-        });
+            h('strong', null, a.nome || 'Computador',
+              a.principal ? h('span', { class: 'selo-principal' }, icone('coroa', 12), 'Principal') : null,
+              a.em_uso ? h('span', { class: 'aparelho-usando', text: 'Usando agora' }) : null),
+            h('span', { class: 'aparelho-sub' }, sub.map((t) => h('span', { text: t })))),
+          este ? selo('Este computador', 'escuro') : null,
+          acoes.length ? h('div', { class: 'aparelho-acoes' }, acoes) : null));
       });
-      devolverFoco();
-      if (focoNaLista && document.activeElement === document.body) { const b = lista.querySelector('button'); if (b) b.focus(); }
+      if (principal) {
+        limpar(listaBloq);
+        const bls = Array.isArray(bl) ? bl : [];
+        if (!bls.length) listaBloq.appendChild(h('p', { class: 'dica', text: 'Nenhum computador bloqueado.' }));
+        bls.forEach((b) => {
+          const bDes = botao({ texto: 'Desbloquear', icone: 'cadeadoAberto', classe: 'btn-sec btn-peq', attrs: { 'data-chave': 'desbloquear:' + b.id } });
+          bDes.addEventListener('click', () => desbloquear(b));
+          listaBloq.appendChild(h('div', { class: 'aparelho bloqueado' },
+            h('span', { class: 'aparelho-ic' }, icone('bloquear', 22)),
+            h('div', { class: 'aparelho-txt' }, h('strong', { text: b.nome || 'Computador' }),
+              h('span', { class: 'aparelho-sub' }, [nomeSO(b.so), b.bloqueado_em ? 'Bloqueado em ' + fmtDataHora(b.bloqueado_em) : 'Bloqueado'].filter(Boolean).map((t) => h('span', { text: t })))),
+            h('div', { class: 'aparelho-acoes' }, bDes)));
+        });
+      } else desenharAcoesProprio(l.find((a) => a.este || a.atual));
+      devolverFoco(); devolverFocoBl();
+      if (focoNaLista && document.activeElement === document.body) { const b = lista.querySelector('button') || listaBloq.querySelector('button') || alvo.querySelector('.config-cartao button'); if (b) b.focus(); }
     }
+
+    // Erro de "só o principal" (o principal mudou em outro computador): esta tela se refaz na visão certa.
+    function soPrincipal(err) {
+      if (!err || err.codigo !== 'SO_PRINCIPAL') return false;
+      if (login.aparelho) login.aparelho = { ...login.aparelho, principal: false };
+      toast('Este computador não é mais o principal da conta.', 'erro');
+      if (ctx.reabrir) ctx.reabrir();
+      return true;
+    }
+
+    async function remover(a) {
+      const ok = await confirmar({ titulo: `Remover "${a.nome || 'Computador'}"?`, perigo: true, textoOk: 'Remover',
+        mensagem: 'O computador sai da conta agora e libera uma das 5 vagas. Para voltar, vai precisar da senha da conta e da autorização pelo e-mail.' });
+      if (!ok || !vivo) return;
+      try { await cc().aparelhos.remover(a.id); toast('Computador removido.'); carregar(); }
+      catch (err) {
+        if (soPrincipal(err)) return;
+        // Sessão encerrada / sem vaga / venceu: a tela muda com UM aviso (antes vinha um 2º toast por cima).
+        UI.app.tratarErro(err);
+        if (err && err.codigo === 'NAO_ENCONTRADO') carregar(); // já removido em outro computador: a lista se corrige
+      }
+    }
+    async function bloquear(a) {
+      const ok = await confirmar({ titulo: `Bloquear "${a.nome || 'Computador'}"?`, perigo: true, textoOk: 'Bloquear', icone: 'bloquear',
+        mensagem: 'O computador sai da conta na hora e não entra mais, nem com a senha certa. Use se ele foi perdido, roubado ou não é da empresa. Dá para desbloquear depois, em "Computadores bloqueados".' });
+      if (!ok || !vivo) return;
+      try { await cc().aparelhos.bloquear(a.id); toast('Computador bloqueado.'); carregar(); }
+      catch (err) { if (soPrincipal(err)) return; UI.app.tratarErro(err); if (err && err.codigo === 'NAO_ENCONTRADO') carregar(); }
+    }
+    async function desbloquear(b) {
+      const ok = await confirmar({ titulo: `Desbloquear "${b.nome || 'Computador'}"?`, textoOk: 'Desbloquear', icone: 'cadeadoAberto',
+        mensagem: 'O computador poderá pedir para entrar de novo. Para isso vai precisar da senha da conta e da autorização pelo e-mail.' });
+      if (!ok || !vivo) return;
+      try { await cc().aparelhos.desbloquear(b.id); toast('Computador desbloqueado.'); carregar(); }
+      catch (err) { if (soPrincipal(err)) return; UI.app.tratarErro(err); if (err && err.codigo === 'NAO_ENCONTRADO') carregar(); }
+    }
+
+    function desenharAcoesProprio(eu) {
+      const focoAqui = acoesProprio.contains(document.activeElement) ? document.activeElement.dataset.chave : null;
+      const bPrincipal = botao({ texto: 'Tornar este computador o principal', icone: 'coroa', classe: 'btn-sec', attrs: { 'data-chave': 'principal' } });
+      const bSair = botao({ texto: 'Remover este computador', icone: 'sair', classe: 'btn-perigo-sec', attrs: { 'data-chave': 'sair' } });
+      limpar(acoesProprio).append(bPrincipal, bSair);
+      if (focoAqui) { const b = acoesProprio.querySelector(`[data-chave="${focoAqui}"]`); if (b) b.focus(); }
+      bPrincipal.addEventListener('click', async () => {
+        let r = null;
+        const ok = await UI.pedirSenha({
+          titulo: 'Tornar este computador o principal', textoOk: 'Enviar e-mail',
+          mensagem: 'O computador principal vê, remove e bloqueia os outros e pode trocar o e-mail da empresa. Digite a senha da conta: depois, abra o e-mail da empresa e clique em "Confirmar".',
+          acao: async (senha) => {
+            try { r = await cc().aparelhos.pedirPrincipal({ senha }); }
+            catch (err) {
+              if (err && err.codigo === 'JA_PRINCIPAL') { r = { ja: true }; return; }
+              if (err && err.codigo === 'SENHA_INCORRETA') throw new Error('A senha da conta está incorreta.');
+              if (err && err.codigo === 'SEM_INTERNET') throw new Error('Sem internet. Para pedir é preciso estar conectado.');
+              throw err;
+            }
+          },
+        });
+        if (!ok || !r || !vivo) return;
+        if (r.ja) { if (login.aparelho) login.aparelho = { ...login.aparelho, principal: true }; toast('Este computador já é o principal.'); if (ctx.reabrir) ctx.reabrir(); return; }
+        const ate = r.expira_em ? UI.horaCurta(r.expira_em) : null;
+        limpar(avisoPedido).append(icone('relogio', 18), h('span', { text: `Enviamos um e-mail para ${r.email_mascarado || 'o e-mail da empresa'}. Abra o e-mail e clique em "Confirmar"${ate ? ` até ${ate}` : ''}. Esta tela muda sozinha quando for confirmado.` }));
+        avisoPedido.hidden = false;
+        toast('E-mail enviado. Abra o e-mail da empresa e clique em "Confirmar".');
+      });
+      bSair.addEventListener('click', async () => {
+        const ok = await confirmar({ titulo: 'Remover este computador da conta?', perigo: true, textoOk: 'Remover este computador',
+          mensagem: 'A conta fecha neste computador agora e a vaga é liberada. Para voltar, vai precisar da senha da conta e da autorização pelo e-mail. Nenhum registro é apagado.' });
+        if (!ok || !vivo) return;
+        try {
+          if (!eu) throw Object.assign(new Error('Não foi possível achar este computador na lista. Tente de novo.'), { codigo: 'NAO_ENCONTRADO' });
+          await cc().aparelhos.remover(eu.id); // a conta fecha aqui: a tela inicial aparece pelo evento de sincronização
+        } catch (err) { if (!UI.app.tratarErro(err, true)) toast(err.message, 'erro'); }
+      });
+    }
+
     carregar();
     // Computador removido/adicionado em outro computador, "Usando agora" que mudou: a lista acompanha a sincronização
     // (no máximo a cada 3 s; antes ficava como estava até sair e voltar).
@@ -300,6 +561,7 @@
         if (!lista.isConnected || Date.now() - ultimaAuto < 3000) return;
         ultimaAuto = Date.now(); carregar();
       },
+      desmontar() { vivo = false; },
     };
   }
 

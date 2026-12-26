@@ -62,7 +62,9 @@ function proxy(portaDestino) {
     await L.esperarFase(P4, 'limite', 20000);
     const tit = await P4.w.textContent('.limite-uso-cartao h1');
     const usando = await P4.w.$$eval('.limite-uso-lista li', (l) => l.length);
-    if (/3 computadores já estão usando/.test(tit) && usando === 3) R.ok('PC4: tela de espera com 3 computadores na lista'); else R.bug(`PC4 espera: "${tit}" lista ${usando}`);
+    // QA 17: P4 não é o principal → a nuvem não mostra os outros computadores; a tela explica.
+    const txtLista = await P4.w.textContent('.limite-uso-lista');
+    if (/3 computadores já estão usando/.test(tit) && usando === 1 && /Só o computador principal/.test(txtLista)) R.ok('PC4: tela de espera ("Só o computador principal da conta vê quais computadores estão usando agora.")'); else R.bug(`PC4 espera: "${tit}" lista ${usando}: ${txtLista}`);
     await P4.w.click('button:has-text("Tentar agora")');
     await P4.w.waitForSelector('.toast:has-text("Ainda não há vaga")');
     R.ok('PC4: "Tentar agora" sem vaga avisa');
@@ -114,9 +116,9 @@ function proxy(portaDestino) {
     // remove um que não está usando (PC2 ou PC5)
     const btnRem = w1.locator('.aparelho:not(:has(.aparelho-usando)) button:has-text("Remover")').first();
     await btnRem.click();
-    await w1.waitForSelector('.modal:has-text("Desconectar computador?")');
-    await w1.click('.modal button:has-text("Desconectar")');
-    await w1.waitForSelector('.toast:has-text("Computador desconectado")');
+    await w1.waitForSelector('.modal:has-text("Remover")');
+    await w1.click('.modal button:has-text("Remover")');
+    await w1.waitForSelector('.toast:has-text("Computador removido")');
     await L.esperar(500);
     const contTxt2 = limpo(await w1.textContent('.config-conteudo .contador'));
     if (/^4 de 5 computadores/.test(contTxt2)) R.ok('Depois de remover: ' + contTxt2); else R.bug('Depois de remover: ' + contTxt2);
@@ -249,7 +251,7 @@ function proxy(portaDestino) {
     const nCortes = await w1.evaluate(() => window.cc.cortes.pesquisar({ limite: 5000 }).then((l) => l.length));
     const aps = await w1.evaluate(() => window.cc.aparelhos.listar());
     const nUsandoReal = aps.filter((a) => a.em_uso).length;
-    const espUso = `${nCortes} cortes · ${aps.length} de 5 PCs · ${nUsandoReal} usando`;
+    const espUso = `${nCortes} produtos · ${aps.length} de 5 PCs · ${nUsandoReal} usando`;
     if (linha.includes(espUso)) R.ok('Admin Clientes: ' + espUso); else R.bug(`Admin linha: "${linha}" esperado "${espUso}"`);
     if (/Moacir, Mikael Souza, Kátia \(3 de 3\)/.test(linha) || /Mikael Souza/.test(linha)) R.ok('Admin: perfis atualizados'); else R.bug('Admin perfis: ' + linha);
     const hojeBr = hoje().split('-').reverse().join('/');

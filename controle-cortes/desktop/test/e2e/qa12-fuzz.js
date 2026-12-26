@@ -104,6 +104,7 @@ const todos = (w) => w.evaluate(() => window.cc.cortes.pesquisar({ cliente: '', 
     ];
     for (const [i, [d, re]] of casosReg.entries()) {
       for (const k of ['nome', 'usuario', 'senha', 'senha2']) await w.fill(`form.form-auth [name=${k}]`, d[k]);
+      await w.fill('form.form-auth [name=email]', L.emailDe(U)); // QA 17: e-mail da empresa obrigatório
       if (i % 2) await w.click('form.form-auth button[type=submit]'); else await w.press('form.form-auth [name=senha2]', 'Enter');
       await L.esperar(250);
       const e = await erroVisivel(w);
@@ -121,7 +122,10 @@ const todos = (w) => w.evaluate(() => window.cc.cortes.pesquisar({ cliente: '', 
     await w.fill('form.form-auth [name=usuario]', '  ' + U + '  ');
     await w.fill('form.form-auth [name=senha]', SENHA);
     await w.fill('form.form-auth [name=senha2]', SENHA);
+    await w.fill('form.form-auth [name=email]', L.emailDe(U));
     await w.press('form.form-auth [name=senha2]', 'Enter');
+    await w.waitForSelector('form.form-auth [name=codigo]'); // QA 17: o código chega no e-mail
+    await w.fill('form.form-auth [name=codigo]', await L.ultimoCodigo(amb, L.emailDe(U)));
     await L.esperarFase(P, 'pagamento');
     R.ok('conta criada com nome emoji/RTL e usuário com espaços nas pontas');
     await w.waitForSelector('button:has-text("Simular pagamento (teste)")');
@@ -464,6 +468,7 @@ const todos = (w) => w.evaluate(() => window.cc.cortes.pesquisar({ cliente: '', 
     await w.fill('form.form-auth [name=usuario]', ADM);
     await w.fill('form.form-auth [name=senha]', ADM);
     await w.press('form.form-auth [name=senha]', 'Enter');
+    await L.aprovarSePedir(P, ADM); // QA 17: computador novo → "Permitir" no e-mail
     await L.escolherPerfil(P, 'Admin');
     await w.click('.aba[data-aba=clientes]');
     await w.waitForSelector('.tab-clientes .tabela-linha');

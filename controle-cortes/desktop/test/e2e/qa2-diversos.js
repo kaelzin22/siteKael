@@ -80,23 +80,23 @@ let SENHA = 'senha123';
     const fe = await L.fecharJanela(E);
     if (fe.r === 'saiu' && fe.ms < 4000) R.ok(`fechar na tela de espera: saiu em ${fe.ms} ms`); else R.bug(`fechar na tela de espera: ${fe.r} ${fe.ms} ms`);
     amb.apps = amb.apps.filter((p) => p !== E);
-    // nuvem para; E abre sem internet com a senha
+    // nuvem para; E abre sem internet com a senha → QA 17: abrir a conta precisa de internet (não abre, nem a espera)
     await L.pararNuvem(amb);
     const E2 = pcs.E2 = await L.abrir(amb, 'E');
-    await L.entrarUI(E2, USU, SENHA);
-    await L.esperar(3000);
-    const fE2 = await L.fase(E2);
-    if (fE2 === 'limite') R.ok('E abriu sem internet depois de "sem vaga": continua na espera'); else R.bug('E abriu sem internet depois de "sem vaga" e foi para ' + fE2);
+    await L.entrarUI(E2, USU, SENHA, { aprovar: false });
+    await E2.w.waitForFunction(() => /Sem internet\. Para abrir a conta é preciso estar conectado\./.test(document.body.innerText), null, { timeout: 20000 })
+      .then(() => R.ok('E sem internet depois de "sem vaga": "Sem internet. Para abrir a conta é preciso estar conectado."'), async () => R.bug('E abriu sem internet: fase ' + await L.fase(E2)));
     const podeLer = await E2.w.evaluate(() => window.cc.cortes.pesquisar({}).then(() => 'PERMITIU', (e) => e.codigo));
-    if (podeLer !== 'LIMITE_EM_USO') R.bug('E offline bloqueado: cortes.pesquisar → ' + podeLer);
-    // B fecha o app (sem internet, a vaga NÃO é liberada na nuvem) → nuvem volta; B ainda conta por 3 min.
-    // Para liberar na hora: D sai da conta depois que a nuvem volta.
+    if (podeLer === 'PERMITIU') R.bug('E sem internet (conta fechada) leu os cortes');
+    // nuvem volta → "Tentar de novo" → espera (3 usando); D sai da conta → E libera sozinho
     await L.iniciarNuvem(amb);
     await L.esperar(1500);
+    await E2.w.click('button:has-text("Tentar de novo")');
+    await L.esperarFase(E2, 'limite', 20000).then(() => R.ok('nuvem voltou + "Tentar de novo" → E na espera (3 usando)'), async () => R.bug('E depois de "Tentar de novo": fase ' + await L.fase(E2)));
     await D.w.click('.barra-perfil'); await D.w.click('.menu-item:has-text("Sair da conta")');
     await L.esperarFase(D, 'inicial');
     const t0 = Date.now();
-    await L.esperarFase(E2, 'perfis', 50000).then(() => R.ok(`nuvem voltou e D saiu → E liberou sozinho em ${Date.now() - t0} ms`), async () => R.bug('E não liberou em 50 s; fase ' + await L.fase(E2)));
+    await L.esperarFase(E2, 'perfis', 50000).then(() => R.ok(`D saiu → E liberou sozinho em ${Date.now() - t0} ms`), async () => R.bug('E não liberou em 50 s; fase ' + await L.fase(E2)));
   } catch (e) {
     R.bug('FALHA DO SCRIPT: ' + (e && e.stack || e));
     for (const pc of amb.apps) await L.foto(amb, pc, 'falha-' + pc.nome);

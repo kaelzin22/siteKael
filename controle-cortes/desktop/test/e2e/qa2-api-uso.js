@@ -39,13 +39,14 @@ const R = L.relatorio();
     r = await L.api(amb, 'GET', '/v1/sync?desde=0', null, usando[0].token);
     if (r.status === 409) R.ok('quem liberou e volta (3 já usando) → 409'); else R.bug('quem liberou e volta → ' + r.status);
     // remover um aparelho em uso libera a vaga
-    const lista = (await L.api(amb, 'GET', '/v1/aparelhos', null, usando[1].token)).corpo;
+    // (QA 17: só o computador principal — o que criou a conta, t1 — vê e remove os outros)
+    const lista = (await L.api(amb, 'GET', '/v1/aparelhos', null, t1)).corpo;
     const alvo = lista.find((a) => a.em_uso && !a.este);
-    r = await L.api(amb, 'DELETE', '/v1/aparelhos/' + alvo.id, null, usando[1].token);
+    r = await L.api(amb, 'DELETE', '/v1/aparelhos/' + alvo.id, null, t1);
     r = await L.api(amb, 'GET', '/v1/sync?desde=0', null, usando[0].token);
     if (r.status === 200) R.ok('remover um computador em uso libera a vaga'); else R.bug('após remover computador em uso: ' + r.status);
     // POST /v1/sair libera
-    const l2 = (await L.api(amb, 'GET', '/v1/aparelhos', null, usando[0].token)).corpo;
+    const l2 = (await L.api(amb, 'GET', '/v1/aparelhos', null, t1)).corpo;
     console.log('em uso:', l2.filter((a) => a.em_uso).length, 'de', l2.length);
     // o computador removido não pode mais liberar/ocupar
     // admin bloqueia → 402 em todos

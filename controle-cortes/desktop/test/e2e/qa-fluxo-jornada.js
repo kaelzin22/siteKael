@@ -26,7 +26,7 @@ const ok = (t) => { passos.push('OK  ' + t); console.log('OK  ' + t); };
     await erroReg({ nome: '', usuario: '', senha: '', senha2: '' }, 'nome da conta');
     await erroReg({ nome: 'Lavanderia QA', usuario: 'a b' }, 'Usuário inválido');
     await erroReg({ usuario: 'ab' }, 'Usuário inválido');
-    await erroReg({ usuario: USU, senha: '123' }, 'pelo menos 6');
+    await erroReg({ usuario: USU, email: L.emailDe(USU), senha: '123' }, 'pelo menos 6');
     await erroReg({ senha: SENHA, senha2: 'outra123' }, 'não são iguais');
     await erroReg({ nome: 'Duplicado', usuario: 'mickael2254', senha: SENHA, senha2: SENHA }, '');
     const msgDup = await w.textContent('.msg-erro');
@@ -36,7 +36,10 @@ const ok = (t) => { passos.push('OK  ' + t); console.log('OK  ' + t); };
 
     await w.fill('[name=nome]', 'Lavanderia Boa Esperança QA');
     await w.fill('[name=usuario]', USU);
+    await w.fill('[name=email]', L.emailDe(USU)); // QA 17: e-mail da empresa + código
     await w.click('button:has-text("Criar conta e continuar")');
+    await w.waitForSelector('form.form-auth [name=codigo]', { timeout: 15000 });
+    await w.fill('form.form-auth [name=codigo]', await L.ultimoCodigo(L.emailDe(USU)));
     await L.esperarFase(w, 'pagamento');
     await w.waitForSelector('.pag-preco');
     const preco = await w.textContent('.pag-preco');

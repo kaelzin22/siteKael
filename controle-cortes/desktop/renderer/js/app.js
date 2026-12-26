@@ -110,6 +110,23 @@
     if (abertura === estado.aberturas) mostrarInicial();
   }
 
+  // "Sair da conta" (menu, perfis, pagamento, espera): com "Manter conectado" ligado, avisa que ele é desligado (fechar o
+  // programa não desliga). Sem ele, sai direto, como antes.
+  let perguntandoSair = false;
+  async function pedirSairDaConta() {
+    if (perguntandoSair) return;
+    if (estado.login && estado.login.manterConectado) {
+      perguntandoSair = true;
+      const ok = await UI.confirmar({
+        titulo: 'Sair da conta?', icone: 'sair', textoOk: 'Sair da conta',
+        mensagem: 'Este computador vai pedir a senha na próxima vez: o "Manter conectado" é desligado. Para continuar conectado, só feche o programa (no X da janela).',
+      });
+      perguntandoSair = false;
+      if (!ok || !estado.login) return;
+    }
+    return sairDaConta();
+  }
+
   function trocarPerfil() { mostrarEscolherPerfil(); }
 
   // Erros: códigos especiais mudam de tela; outros viram toast (a menos que "silencioso").
@@ -121,13 +138,21 @@
       if (estado.fase === 'app') { toast('Escolha um perfil para continuar.', 'info'); mostrarEscolherPerfil(); }
       return true;
     }
-    if (c === 'SESSAO_EXPIRADA' || c === 'NAO_AUTENTICADO' || c === 'APARELHO_REMOVIDO' || c === 'SESSAO_REVOGADA') {
+    if (c === 'SESSAO_EXPIRADA' || c === 'NAO_AUTENTICADO' || c === 'APARELHO_REMOVIDO' || c === 'SESSAO_REVOGADA' || c === 'SESSAO_INVALIDA' || c === 'APARELHO_BLOQUEADO') {
       // sairDaConta também fecha a conta no núcleo (nada fica aberto por trás da tela inicial).
-      if (estado.fase !== 'inicial') { estado.fase = 'inicial'; toast(err.message || 'Abra a conta novamente.', 'erro'); sairDaConta(); } // fase já marcada: um aviso só
+      if (estado.fase !== 'inicial') { estado.fase = 'inicial'; toast(mensagemFim(c, err.message), 'erro'); sairDaConta(); } // fase já marcada: um aviso só
       return true;
     }
     if (!silencioso) toast((err && err.message) || 'Algo deu errado.', 'erro');
     return false;
+  }
+
+  // Conta fechada pela nuvem: a mensagem de cada motivo (senha trocada, computador bloqueado ou removido).
+  function mensagemFim(c, msg) {
+    if (c === 'APARELHO_BLOQUEADO') return UI.MSG_BLOQUEADO;
+    if (c === 'APARELHO_REMOVIDO') return msg || UI.MSG_APARELHO_REMOVIDO;
+    if (c === 'SESSAO_EXPIRADA' || c === 'SESSAO_REVOGADA' || c === 'SESSAO_INVALIDA') return UI.MSG_SESSAO_EXPIRADA;
+    return msg || 'Abra a conta novamente.';
   }
 
   // ---------- Evento de sincronização (um só ouvinte, para o app inteiro) ----------
@@ -135,15 +160,19 @@
     if (!s || !estado.login) return;
     // A nuvem encerrou a sessão (computador desconectado, senha trocada em outro computador): a conta já foi
     // fechada no núcleo; volta para a tela inicial (abrir de novo pede a senha, com internet).
-    if (s.sessaoEncerrada) { tratarErro({ codigo: 'SESSAO_EXPIRADA', message: s.mensagem }); return; }
+    if (s.sessaoEncerrada) { tratarErro({ codigo: s.erro === 'APARELHO_BLOQUEADO' || s.erro === 'APARELHO_REMOVIDO' ? s.erro : 'SESSAO_EXPIRADA', message: s.mensagem }); return; }
     const antes = estado.sync;
     estado.sync = s;
     // Perfis e conta mudados em outro computador (ou pagou / o admin mudou o vencimento): valem em qualquer tela.
-    const chavePerfis = (l) => JSON.stringify((Array.isArray(l) ? l : []).map((p) => [p.id, p.nome]));
+    const chavePerfis = (l) => JSON.stringify((Array.isArray(l) ? l : []).map((p) => [p.id, p.nome, !!p.tem_pin]));
     const mudouPerfis = Array.isArray(s.perfis) && chavePerfis(s.perfis) !== chavePerfis(estado.login.perfis);
-    if (mudouPerfis) estado.login.perfis = s.perfis.map((p) => ({ id: p.id, nome: p.nome }));
+    if (mudouPerfis) estado.login.perfis = s.perfis.map((p) => ({ id: p.id, nome: p.nome, tem_pin: !!p.tem_pin }));
+    // Este computador virou (ou deixou de ser) o principal: Configurações → Computadores/Conta acompanham.
+    const chaveAp = (a) => (a ? `${a.id}|${a.nome}|${!!a.principal}` : '');
+    const mudouAparelho = 'aparelho' in s && chaveAp(s.aparelho) !== chaveAp(estado.login.aparelho);
+    if (mudouAparelho) estado.login.aparelho = s.aparelho ? { ...s.aparelho } : null;
     const ca = estado.login.conta;
-    const mudouConta = !!(s.conta && ca && ['nome', 'status', 'pago_ate', 'dias_restantes', 'teste_ate', 'em_teste', 'teste_acabou'].some((k) => s.conta[k] !== ca[k]));
+    const mudouConta = !!(s.conta && ca && ['nome', 'status', 'pago_ate', 'dias_restantes', 'teste_ate', 'em_teste', 'teste_acabou', 'email_mascarado', 'email_verificado'].some((k) => s.conta[k] !== ca[k]));
     if (mudouConta) Object.assign(ca, s.conta);
     if (estado.fase === 'pagamento') {
       const t = estado.telaCheia;
@@ -188,6 +217,7 @@
       if (estado.tela && estado.tela.contaMudou) estado.tela.contaMudou(); // ex.: Configurações → Assinatura/Conta abertas
     }
     if (mudouPerfis && estado.tela && estado.tela.perfisMudaram) estado.tela.perfisMudaram(); // Configurações → Perfis aberta
+    if (mudouAparelho && estado.tela && estado.tela.aparelhoMudou) estado.tela.aparelhoMudou(); // Configurações → Computadores/Conta
     if (!s.sincronizando && s.online && estado.tela && estado.tela.sincronizou) estado.tela.sincronizou(); // ex.: Computadores aberta
     desenharSync();
     // Produtos que chegaram de outro computador podem entrar (ou sair) do alerta de vencimento.
@@ -264,7 +294,7 @@
       item('trocar', 'Trocar perfil', trocarPerfil),
       item('engrenagem', 'Configurações', () => irPara('configuracoes')),
       h('div', { class: 'menu-sep' }),
-      item('sair', 'Sair da conta', sairDaConta, 'menu-sair'));
+      item('sair', 'Sair da conta', pedirSairDaConta, 'menu-sair'));
   }
   function alternarMenu() { const abrir = els.menu.hidden; els.menu.hidden = !abrir; els.perfilBtn.setAttribute('aria-expanded', String(abrir)); els.perfilBtn.classList.toggle('aberto', abrir); }
   function fecharMenu() { if (!els.menu) return; els.menu.hidden = true; if (els.perfilBtn) { els.perfilBtn.setAttribute('aria-expanded', 'false'); els.perfilBtn.classList.remove('aberto'); } }
@@ -452,7 +482,7 @@
 
   UI.app = {
     aposAbrirConta, mostrarEscolherPerfil, entrarComPerfil, mostrarApp, mostrarPagamento, aposPagamento, mostrarInicial, liberouUso,
-    sairDaConta, trocarPerfil, tratarErro, atualizarBarra, atualizarLogin, irPara, venceu, estado, textoTeste, desenharFaixa, atualizarAlertaValidade,
+    sairDaConta, pedirSairDaConta, trocarPerfil, tratarErro, atualizarBarra, atualizarLogin, irPara, venceu, estado, textoTeste, desenharFaixa, atualizarAlertaValidade,
   };
 
   if (!window.cc) {
@@ -461,5 +491,5 @@
   }
   if (cc().on) cc().on('sync', aoSync);
   // Tela recarregada com uma conta ainda aberta no processo principal: fecha (abrir sempre pede a senha).
-  Promise.resolve().then(() => cc().sairDaConta()).catch(() => {}).finally(mostrarInicial);
+  Promise.resolve().then(() => (cc().fecharConta ? cc().fecharConta() : cc().sairDaConta())).catch(() => {}).finally(mostrarInicial);
 })();

@@ -30,6 +30,7 @@ const DEV = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
     const w = P.w;
     await L.entrarUI(P, U, SENHA);
     await L.escolherPerfil(P, 'Ana');
+    await L.tornarPrincipal(P, U, SENHA); // QA 17: só o computador principal vê e remove os outros
     const hoje = await w.evaluate(() => window.UI.hoje());
     await w.evaluate(async (d) => {
       for (let i = 1; i <= 4; i++) await window.cc.cortes.criar({ cliente: 'Hotel Mar', referencia: 'RP-' + i, total_pecas: i, valor_peca_centavos: 100, data_entrada: d, observacao: '' });
@@ -83,8 +84,7 @@ const DEV = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
     await w.waitForSelector('.aparelho:has-text("PC-VELHO") button:has-text("Remover")');
     await w.focus('.aparelho:has-text("PC-VELHO") button:has-text("Remover")');
     await enterSegurado();
-    const l3 = await L.api(amb, 'GET', '/v1/aparelhos', null, t);
-    const nomes = Array.isArray(l3.corpo) ? l3.corpo.map((x) => x.nome) : l3.corpo;
+    const nomes = (await L.aparelhosDaConta(amb, U)).map((x) => x.nome); // QA 17: só o principal vê todos pela conta
     R[Array.isArray(nomes) && nomes.includes('PC-VELHO') ? 'ok' : 'bug'](`Computadores → Enter segurado em "Remover" (PC-VELHO): na nuvem ${JSON.stringify(nomes)}`);
     while (await w.evaluate(() => window.UI.temModalAberto())) { await w.keyboard.press('Escape'); await L.esperar(250); }
 

@@ -23,12 +23,13 @@ const DEV = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
     let t = reg.corpo.access_token;
     await L.api(amb, 'POST', '/v1/pagamento/simular', null, t);
     await L.api(amb, 'POST', '/v1/perfis', { nome: 'Ana' }, t);
-    await L.entrarApi(amb, U, SENHA, 'PC-VELHO');
+    const velhoApi = await L.entrarApi(amb, U, SENHA, 'PC-VELHO');
     await L.entrarApi(amb, U, SENHA, 'PC-OUTRO');
     P = await L.abrir(amb, 'P', { largura: 1366, altura: 768 });
     const w = P.w;
     await L.entrarUI(P, U, SENHA);
     await L.escolherPerfil(P, 'Ana');
+    await L.tornarPrincipal(P, U, SENHA); // QA 17: só o computador principal vê e remove os outros
     // Avisos que aparecem daqui em diante (cada toast novo, com o texto).
     await w.evaluate(() => {
       window.__toasts = [];
@@ -36,17 +37,17 @@ const DEV = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
         .observe(document.body, { childList: true, subtree: true });
     });
     const toasts = () => w.evaluate(() => window.__toasts.splice(0));
-    const aparelhos = async () => (await L.api(amb, 'GET', '/v1/aparelhos', null, t)).corpo;
+    const aparelhos = () => L.aparelhosDaConta(amb, U); // QA 17: só o principal (P) vê todos pela conta
 
     // ---------- 1) Remover um computador que já foi removido ----------
     await w.click('.aba-config');
     await w.click('.config-item[data-secao=computadores]');
     await w.waitForSelector('.aparelho:has-text("PC-VELHO")');
     const velho = (await aparelhos()).find((a) => a.nome === 'PC-VELHO');
-    await L.api(amb, 'DELETE', '/v1/aparelhos/' + velho.id, null, t);
+    await L.api(amb, 'DELETE', '/v1/aparelhos/' + velho.id, null, velhoApi.token); // ele mesmo sai (removido em outro lugar)
     await toasts();
     await w.click('.aparelho:has-text("PC-VELHO") button:has-text("Remover")');
-    await w.click('.modal button:has-text("Desconectar")');
+    await w.click('.modal button:has-text("Remover")');
     await L.esperar(1000);
     const t1 = await toasts();
     const l1 = await w.$$eval('.aparelho strong', (l) => l.map((x) => x.firstChild.textContent));
@@ -59,7 +60,7 @@ const DEV = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
     R.info('senha trocada pela API: ' + tr.status);
     await toasts();
     await w.click('.aparelho:has-text("PC-OUTRO") button:has-text("Remover")');
-    await w.click('.modal button:has-text("Desconectar")');
+    await w.click('.modal button:has-text("Remover")');
     await L.esperarFase(P, 'inicial', 10000).catch(() => {});
     await L.esperar(1200);
     const t2 = await toasts();

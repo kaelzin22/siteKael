@@ -43,7 +43,10 @@ const DEV = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
     await w.waitForSelector('.limite-uso-lista li', { timeout: 8000 });
     await L.esperar(800);
     const nomes = await w.$$eval('.limite-uso-lista .limite-uso-nome', (l) => l.map((e) => e.textContent).sort().join(','));
-    if (nomes === 'API-p1,API-p2,API-p3') R.ok('espera lista "Usando agora": ' + nomes); else R.bug('lista "Usando agora": ' + nomes);
+    // QA 17: este computador não é o principal (p1 é) → a nuvem não mostra os outros; a tela explica.
+    const vazio = await w.textContent('.limite-uso-lista');
+    if (!nomes && /Só o computador principal da conta vê quais computadores estão usando agora/.test(vazio)) R.ok('espera: computador que não é o principal → "Só o computador principal da conta vê…"');
+    else R.bug('lista "Usando agora": ' + (nomes || vazio));
     await L.foto(amb, W, 'espera');
     // Tentar agora sem vaga
     await w.click('button:has-text("Tentar agora")');

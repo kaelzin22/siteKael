@@ -81,7 +81,7 @@
         h('div', { class: 'marca marca-escura' }, h('span', { class: 'marca-ic' }, UI.logo(30)), h('span', { class: 'marca-nome', text: UI.NOME_APP })),
         h('div', { class: 'pag-topo-dir' }, chip,
           !obrigatorio ? botao({ texto: 'Voltar ao sistema', icone: 'voltar', classe: 'btn-sec', aoClicar: () => UI.app.mostrarApp() }) : null,
-          botao({ texto: 'Sair da conta', icone: 'sair', classe: obrigatorio ? 'btn-sec' : 'btn-fantasma', aoClicar: () => UI.app.sairDaConta() }))),
+          botao({ texto: 'Sair da conta', icone: 'sair', classe: obrigatorio ? 'btn-sec' : 'btn-fantasma', aoClicar: () => UI.app.pedirSairDaConta() }))),
       h('main', { class: 'pag-meio' },
         h('div', { class: 'pag-titulo' },
           h('h1', { class: 'pag-h1', text: titulo }),

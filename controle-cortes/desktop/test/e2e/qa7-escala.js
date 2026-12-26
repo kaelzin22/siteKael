@@ -25,7 +25,7 @@ async function abrirEscala(amb, nome, escala) {
     env: { ...process.env, CC_NUVEM_URL: amb.url, CC_LICENCA_PUBLICA: path.join(amb.dataDir, 'licenca-publica.pem'), HOME: home },
   });
   const w = await app.firstWindow();
-  const pc = { nome, app, w, ud, erros: [], pid: app.process().pid };
+  const pc = { nome, app, w, ud, erros: [], pid: app.process().pid, amb }; // amb: o entrarUI autoriza o computador novo pelo e-mail
   w.on('pageerror', (e) => pc.erros.push(`[${nome}] pageerror: ${e.message}`));
   w.on('console', (m) => { if (m.type() === 'error') pc.erros.push(`[${nome}] console.error: ${m.text().slice(0, 300)}`); });
   await w.waitForFunction(() => window.UI && window.UI.app && window.UI.app.estado.fase === 'inicial', null, { timeout: 20000 });

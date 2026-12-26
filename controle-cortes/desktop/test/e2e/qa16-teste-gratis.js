@@ -14,6 +14,7 @@ const L = require('./qa2-lib');
 process.env.ASAAS_API_KEY = ''; // modo teste (rota de simular pagamento)
 delete process.env.NODE_ENV;
 const { criarNuvem } = require('../../../nuvem/lib/app');
+const { NUVEM_TESTE } = require('../ajuda'); // QA 17: e-mails em arquivo (códigos e links) e limites folgados
 
 const R = L.relatorio();
 const U = 'qa16t' + Date.now().toString(36).slice(-5);
@@ -75,7 +76,7 @@ async function appReal() {
   const log = console.log, aviso = console.warn;
   console.log = () => {}; console.warn = () => {};
   let nuvem;
-  try { nuvem = criarNuvem({ dataDir: amb.dataDir, agora: () => new Date(Date.now() + desloc.ms) }); }
+  try { nuvem = criarNuvem({ ...NUVEM_TESTE, dataDir: amb.dataDir, agora: () => new Date(Date.now() + desloc.ms) }); }
   finally { console.log = log; console.warn = aviso; }
   const porta = await nuvem.escutar(0);
   amb.url = `http://localhost:${porta}`;

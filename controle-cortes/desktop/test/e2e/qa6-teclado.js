@@ -71,7 +71,9 @@ function infoFoco() {
     await k('Enter'); // "Criar conta" já focado
     await w.waitForSelector('form.form-auth [name=nome]');
     await L.esperar(100);
-    await tipo('Conta Teclado'); await k('Tab'); await tipo(U); await k('Tab'); await tipo(SENHA); await k('Tab'); await tipo(SENHA); await k('Enter');
+    await tipo('Conta Teclado'); await k('Tab'); await tipo(U); await k('Tab'); await tipo(L.emailDe(U)); await k('Tab'); await tipo(SENHA); await k('Tab'); await tipo(SENHA); await k('Enter');
+    await w.waitForSelector('form.form-auth [name=codigo]'); // QA 17: código no e-mail, digitado (o 6º número envia)
+    await tipo(await L.ultimoCodigo(amb, L.emailDe(U)));
     await L.esperarFase(W, 'pagamento');
     R.ok('criar conta só com o teclado');
     await w.waitForSelector('button:has-text("Simular pagamento (teste)")');

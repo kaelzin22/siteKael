@@ -29,6 +29,7 @@ const DEV = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
     const w = P.w;
     await L.entrarUI(P, U, SENHA);
     await L.escolherPerfil(P, 'Ana');
+    await L.tornarPrincipal(P, U, SENHA); // QA 17: só o computador principal vê e remove os outros
     const sincronizar = async () => { await w.evaluate(() => window.cc.sync.agora()); await L.esperar(1000); };
     const chip = () => w.$eval('.conta-chip strong', (x) => x.textContent);
 
@@ -36,8 +37,8 @@ const DEV = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
     await w.click('.aba-config');
     await w.click('.config-item[data-secao=computadores]');
     await w.waitForSelector('.aparelho:has-text("PC-VELHO")');
-    const l = (await L.api(amb, 'GET', '/v1/aparelhos', null, t)).corpo;
-    await L.api(amb, 'DELETE', '/v1/aparelhos/' + l.find((a) => a.nome === 'PC-VELHO').id, null, t);
+    const l = await L.aparelhosDaConta(amb, U); // QA 17: só o principal (P) vê todos; PC-VELHO sai sozinho
+    await L.api(amb, 'DELETE', '/v1/aparelhos/' + l.find((a) => a.nome === 'PC-VELHO').id, null, velho.token);
     await sincronizar();
     const nomes = await w.$$eval('.aparelho strong', (x) => x.map((e) => e.firstChild.textContent));
     R[!nomes.includes('PC-VELHO') ? 'ok' : 'bug'](`Computadores aberta: removido em outro computador → lista ${JSON.stringify(nomes)}`);

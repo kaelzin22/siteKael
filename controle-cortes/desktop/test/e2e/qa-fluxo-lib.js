@@ -14,15 +14,29 @@ const URL_NUVEM = `http://localhost:${PORTA}`;
 const SHOTS = path.join(QA_DIR, 'shots');
 fs.mkdirSync(SHOTS, { recursive: true });
 
-async function api(metodo, rota, corpo, token) {
-  const r = await fetch(URL_NUVEM + rota, {
-    method: metodo,
-    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
-    body: corpo ? JSON.stringify(corpo) : undefined,
-  });
-  const txt = await r.text();
-  let j; try { j = JSON.parse(txt); } catch { j = txt; }
-  return { status: r.status, corpo: j };
+// QA 17: cadastro com código no e-mail e computador novo autorizado pelo e-mail — o api() da qa2-lib completa
+// essas etapas sozinho (a nuvem tem de rodar com e-mails em arquivo: test/e2e/nuvem-e2e.js).
+const L2 = require('./qa2-lib');
+const AMB = { url: URL_NUVEM };
+const api = (metodo, rota, corpo, token) => L2.api(AMB, metodo, rota, corpo, token);
+
+/** Computador novo na tela "Este computador precisa ser autorizado": clica "Permitir" no último e-mail (como o dono). */
+function autorizarSozinho(w) {
+  const usados = new Set();
+  const vigia = setInterval(async () => {
+    try {
+      if (!(await w.$('.aguardando'))) return;
+      const l = await L2.emails(AMB);
+      for (const e of l) {
+        if (!/^Um computador novo quer entrar na conta /.test(e.assunto || '')) continue;
+        const m = /\/link\/([A-Za-z0-9_-]{43})/.exec(e.texto || '');
+        if (m && !usados.has(m[1])) { usados.add(m[1]); await L2.clicarLink(AMB, m[1], 'permitir'); }
+        break;
+      }
+    } catch { /* janela fechando */ }
+  }, 700);
+  vigia.unref();
+  return () => clearInterval(vigia);
 }
 
 let tokenAdmin = null;
@@ -51,6 +65,8 @@ async function abrir(nome, { largura = 1366, altura = 768, env = {} } = {}) {
   w.on('pageerror', (e) => w.erros.push('pageerror: ' + e.message));
   w.on('console', (m) => { if (m.type() === 'error') w.erros.push('console: ' + m.text()); });
   app.process().stderr?.on('data', (d) => { const t = String(d); if (/Erro em|Error|TypeError/.test(t)) w.erros.push('main: ' + t.trim().slice(0, 300)); });
+  const parar = autorizarSozinho(w);
+  app.on('close', parar);
   await tamanho(app, largura, altura);
   await w.waitForSelector('#raiz > *');
   return { app, w };
@@ -102,4 +118,4 @@ async function problemasLayout(w) {
   });
 }
 
-module.exports = { api, admin, abrir, tamanho, foto, esperarToast, fase, esperarFase, problemasLayout, QA_DIR, SHOTS, URL_NUVEM };
+module.exports = { api, admin, abrir, emailDe: L2.emailDe, ultimoCodigo: (para, op) => L2.ultimoCodigo(AMB, para, op), tamanho, foto, esperarToast, fase, esperarFase, problemasLayout, QA_DIR, SHOTS, URL_NUVEM };

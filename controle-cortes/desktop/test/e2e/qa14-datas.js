@@ -71,7 +71,8 @@ async function editar(w, ref, { data, obs }) {
   await abrirDetalhe(w, ref);
   await w.click('.modal button:has-text("Editar")');
   await w.waitForSelector('#f-editar-corte');
-  const nDatas = await w.$$eval('#f-editar-corte .data-txt', (l) => l.length);
+  // (a data de validade, opcional, é outro campo: aqui só contam as datas de entrada/saída)
+  const nDatas = await w.$$eval('#f-editar-corte .data-txt', (l) => l.filter((x) => !x.closest('.validade')).length);
   if (data) { await w.fill('#f-editar-corte .data-txt', ''); await w.type('#f-editar-corte .data-txt', br(data).replace(/\//g, '')); }
   if (obs) await w.fill('#f-editar-corte [name=observacao]', obs);
   await w.click('.modal button:has-text("Salvar alterações")');

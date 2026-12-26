@@ -7,11 +7,8 @@ const R = L.relatorio();
 const USU = 'qa2ap' + Date.now().toString(36).slice(-5);
 const SENHA = 'senha123';
 
-async function aparelhos(amb, token) {
-  const r = await L.api(amb, 'GET', '/v1/aparelhos', null, token);
-  if (r.status !== 200) throw new Error('listar aparelhos ' + r.status + ' ' + JSON.stringify(r.corpo));
-  return r.corpo;
-}
+// QA 17: só o computador principal vê os outros pela conta; o teste olha a lista toda pelo administrador.
+const aparelhos = (amb) => L.aparelhosDaConta(amb, USU);
 const usando = (l) => l.filter((a) => a.em_uso).length;
 
 (async () => {
@@ -35,13 +32,14 @@ const usando = (l) => l.filter((a) => a.em_uso).length;
       await L.escolherPerfil(pc, perfil);
       if (nome === 'B') B = pc; else C = pc;
     }
+    await L.tornarPrincipal(B, USU, SENHA); // QA 17: B vê e remove os outros em Configurações → Computadores
     R.ok('B e C entraram e estão no app');
     await L.esperar(1500);
 
     // ---- E: 4º cadastro só pela API (não sincroniza = não usa) ----
     E = await L.entrarApi(amb, USU, SENHA, 'qa-api-E');
     if (E.status !== 200) throw new Error('E entrar ' + E.status + JSON.stringify(E.corpo));
-    let l = await aparelhos(amb, E.token);
+    let l = await aparelhos(amb);
     console.log('aparelhos:', l.map((a) => `${a.id.slice(0, 6)} uso=${a.em_uso} este=${a.este}`).join(' | '));
     if (l.length === 4 && usando(l) === 3) R.ok('nuvem: 4 cadastrados, 3 em uso (A,B,C)'); else R.bug(`esperado 4 cadastrados/3 em uso, veio ${l.length}/${usando(l)}`);
     const idsPorOrdem = l.map((a) => a.id); // A,B,C,E
@@ -57,7 +55,9 @@ const usando = (l) => l.filter((a) => a.em_uso).length;
     const txtD = await D.w.textContent('#raiz');
     if (/3 computadores já estão usando a conta/.test(txtD)) R.ok('D: título "3 computadores já estão usando a conta"'); else R.bug('D: título da tela de limite ausente');
     const nLista = await D.w.$$eval('.limite-uso-lista li:not(.limite-uso-vazio)', (x) => x.length);
-    if (nLista === 3) R.ok('D: lista "Usando agora" com 3 computadores'); else R.bug(`D: lista "Usando agora" com ${nLista} itens (esperado 3): ${await D.w.textContent('.limite-uso-lista')}`);
+    // QA 17: D não é o principal → a nuvem não mostra os outros; a tela explica em vez de "Nenhum outro…".
+    const txtLista = await D.w.textContent('.limite-uso-lista');
+    if (nLista === 0 && /Só o computador principal/.test(txtLista)) R.ok('D (não principal): "Só o computador principal da conta vê quais computadores estão usando agora."'); else R.bug(`D: lista "Usando agora" com ${nLista} itens: ${txtLista}`);
     const errosD = await D.w.evaluate(async () => {
       const out = {};
       for (const [k, fn] of Object.entries({
@@ -111,7 +111,7 @@ const usando = (l) => l.filter((a) => a.em_uso).length;
       await L.foto(amb, F, 'F-limite5');
       R.ok('F (6º): modal "Limite de 5 computadores" com ' + passos.length + ' passos');
     } catch { R.bug('F (6º): modal de limite de 5 não apareceu; tela: ' + (await F.w.textContent('#raiz')).slice(0, 200)); }
-    l = await aparelhos(amb, E.token);
+    l = await aparelhos(amb);
     if (l.length === 5) R.ok('nuvem continua com 5 cadastrados'); else R.bug('nuvem tem ' + l.length + ' cadastrados após o 6º');
     await F.w.click('.modal button:has-text("Entendi")').catch(() => {});
 
@@ -120,8 +120,8 @@ const usando = (l) => l.filter((a) => a.em_uso).length;
     await L.esperar(1000);
     const alvo = (await B.w.$$('.aparelho'))[3];
     await (await alvo.$('button:has-text("Remover")')).click();
-    await B.w.click('.modal button:has-text("Desconectar")');
-    await B.w.waitForSelector('.toast:has-text("Computador desconectado")', { timeout: 8000 });
+    await B.w.click('.modal button:has-text("Remover")');
+    await B.w.waitForSelector('.toast:has-text("Computador removido")', { timeout: 8000 });
     await L.esperar(1000);
     const cont2 = await B.w.textContent('.contador');
     console.log('após remover E, contador B:', cont2);
@@ -139,8 +139,7 @@ const usando = (l) => l.filter((a) => a.em_uso).length;
     // ---- fechar C pela janela → vaga liberada na hora; D "Tentar agora" ----
     const idC = idsPorOrdem[2];
     // lista pela conta aberta num computador que está no app (A; depois D)
-    let olho = A;
-    const listar = async () => olho.w.evaluate(() => window.cc.aparelhos.listar());
+    const listar = () => aparelhos(amb);
     const fc = await L.fecharJanela(C);
     l = await listar();
     const cUso = (l.find((a) => a.id === idC) || {}).em_uso;
@@ -168,7 +167,6 @@ const usando = (l) => l.filter((a) => a.em_uso).length;
 
     // ---- SIGKILL em A → vaga presa por ~3 min ----
     const idA = idsPorOrdem[0];
-    olho = D;
     L.matar(A);
     await L.esperar(3000);
     l = await listar();

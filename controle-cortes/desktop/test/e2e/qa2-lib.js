@@ -22,9 +22,11 @@ function criarAmbiente(nome) {
   return amb;
 }
 
+// QA 19: a nuvem dos testes é a de verdade (lib/app.js) com e-mails em arquivo (GET /v1/dev/emails) e os limites
+// novos da QA 17 folgados (nuvem-e2e.js). Os e-mails (códigos, "Permitir") são lidos pela rota de teste.
 async function iniciarNuvem(amb) {
-  const p = spawn(process.execPath, ['--no-warnings', 'server.js'], {
-    cwd: NUVEM, env: { ...process.env, DATA_DIR: amb.dataDir, PORT: String(amb.porta), NODE_ENV: '' }, stdio: ['ignore', 'pipe', 'pipe'],
+  const p = spawn(process.execPath, ['--no-warnings', path.join(__dirname, 'nuvem-e2e.js')], {
+    cwd: NUVEM, env: { ...process.env, DATA_DIR: amb.dataDir, PORT: String(amb.porta), NODE_ENV: '', EMAIL_MODO: 'arquivo', URL_PUBLICA: '' }, stdio: ['ignore', 'pipe', 'pipe'],
   });
   amb.nuvem = p;
   const out = fs.createWriteStream(path.join(amb.dir, 'nuvem.log'), { flags: 'a' });
@@ -53,7 +55,51 @@ function diaAntes(hoje, n) {
   return new Date(Date.UTC(a, m - 1, d - n)).toISOString().slice(0, 10);
 }
 
-async function api(amb, metodo, rota, corpo, token) {
+// ---------- e-mails da nuvem de teste ----------
+// E-mail de teste da conta (usuários com ponto no fim, como "Q11x.", viram um e-mail válido).
+const emailDe = (usuario) => (String(usuario).trim().toLowerCase().replace(/[^a-z0-9._-]/g, '').replace(/\.{2,}/g, '.').replace(/^\.+|\.+$/g, '') || 'conta') + '@empresa.teste';
+async function emails(amb, para) {
+  const r = await fetch(amb.url + '/v1/dev/emails' + (para ? '?para=' + encodeURIComponent(para) : ''));
+  if (!r.ok) throw new Error('rota de e-mails de teste respondeu ' + r.status);
+  return r.json(); // mais novo primeiro
+}
+/** Último código de 6 números mandado para `para` (espera chegar). */
+async function ultimoCodigo(amb, para, { depoisDe = 0, ms = 8000 } = {}) {
+  const t0 = Date.now();
+  for (;;) {
+    const l = await emails(amb, para);
+    for (const e of l) {
+      if (depoisDe && Date.parse(e.em || 0) < depoisDe) continue;
+      const m = /Código: (\d{6})/.exec(e.texto || '');
+      if (m) return m[1];
+    }
+    if (Date.now() - t0 > ms) throw new Error('nenhum código no e-mail de ' + para);
+    await esperar(150);
+  }
+}
+/** Token do último link da conta: tipo 'aparelho' (computador novo) ou 'principal' (trocar o principal). */
+async function ultimoLink(amb, usuario, tipo = 'aparelho', ms = 8000) {
+  const assunto = (tipo === 'principal' ? 'Trocar o computador principal da conta ' : 'Um computador novo quer entrar na conta ') + usuario;
+  const t0 = Date.now();
+  for (;;) {
+    const l = await emails(amb);
+    for (const e of l) {
+      if (String(e.assunto).toLowerCase() !== assunto.toLowerCase()) continue;
+      const m = /\/link\/([A-Za-z0-9_-]{43})/.exec(e.texto || '');
+      if (m) return m[1];
+    }
+    if (Date.now() - t0 > ms) throw new Error('nenhum link no e-mail da conta ' + usuario);
+    await esperar(150);
+  }
+}
+/** Clica num botão da página do link (POST do formulário: permitir, bloquear ou confirmar). → {status, html} */
+async function clicarLink(amb, token, acao) {
+  const r = await fetch(amb.url + '/link/' + token, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'acao=' + encodeURIComponent(acao) });
+  return { status: r.status, html: await r.text() };
+}
+
+/** Chamada crua à nuvem (sem completar as etapas de e-mail). */
+async function apiCru(amb, metodo, rota, corpo, token) {
   const r = await fetch(amb.url + rota, {
     method: metodo,
     headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
@@ -62,6 +108,29 @@ async function api(amb, metodo, rota, corpo, token) {
   const txt = await r.text();
   let j; try { j = JSON.parse(txt); } catch { j = txt; }
   return { status: r.status, corpo: j };
+}
+
+/**
+ * Para os testes de antes da QA 17: completa sozinha as etapas de e-mail —
+ * POST /v1/registrar sem e-mail → e-mail "<usuario>@empresa.teste" + código → Sessão (como antes);
+ * POST /v1/entrar num computador novo → "Permitir" no e-mail + consulta do pedido → Sessão.
+ */
+async function api(amb, metodo, rota, corpo, token) {
+  if (metodo === 'POST' && rota === '/v1/registrar' && corpo && corpo.email === undefined) {
+    const c = { ...corpo, email: emailDe(corpo.usuario) };
+    const r = await apiCru(amb, metodo, rota, c, token);
+    if (r.status !== 200 || !r.corpo || !r.corpo.cadastro_id) return r;
+    return apiCru(amb, 'POST', '/v1/registrar/confirmar', { cadastro_id: r.corpo.cadastro_id, codigo: await ultimoCodigo(amb, c.email), device_id: c.device_id });
+  }
+  const r = await apiCru(amb, metodo, rota, corpo, token);
+  if (metodo === 'POST' && rota === '/v1/entrar' && r.status === 403 && r.corpo && r.corpo.codigo === 'APARELHO_AGUARDANDO') {
+    const d = r.corpo.dados || r.corpo;
+    await clicarLink(amb, await ultimoLink(amb, corpo.usuario), 'permitir');
+    const p = await apiCru(amb, 'POST', '/v1/aparelhos/pedido', { pedido_id: d.pedido_id, pedido_segredo: d.pedido_segredo, device_id: corpo.device_id });
+    if (p.status === 200 && p.corpo && p.corpo.situacao === 'aprovado') return { status: 200, corpo: p.corpo.sessao };
+    return p;
+  }
+  return r;
 }
 
 /** Computador "de mentira" só pela API (device_id aleatório). */
@@ -98,15 +167,29 @@ async function semearCortes(amb, usuario, senha, cortes, nome = 'semente') {
 }
 
 let tokenAdmin = null;
-async function admin(amb, acao, usuario, extra = {}) {
+async function entrarAdmin(amb) {
   if (!tokenAdmin || tokenAdmin.amb !== amb) {
     const r = await entrarApi(amb, 'mickael2254', 'mickael2254', 'qa-admin');
     tokenAdmin = { amb, t: r.token };
   }
+}
+async function admin(amb, acao, usuario, extra = {}) {
+  await entrarAdmin(amb);
   const l = await api(amb, 'GET', '/v1/admin/clientes', null, tokenAdmin.t);
   const c = l.corpo.find((x) => x.usuario.toLowerCase() === usuario.toLowerCase());
   if (!c) throw new Error('cliente não encontrado: ' + usuario);
   return api(amb, 'PUT', '/v1/admin/clientes/' + c.conta_id, { acao, senha: 'mickael2254', ...extra }, tokenAdmin.t);
+}
+
+/** Todos os computadores da conta, vistos pelo administrador (QA 17: só o principal vê os outros pela conta). */
+async function aparelhosDaConta(amb, usuario) {
+  await entrarAdmin(amb);
+  const l = await api(amb, 'GET', '/v1/admin/clientes', null, tokenAdmin.t);
+  const c = l.corpo.find((x) => x.usuario.toLowerCase() === usuario.toLowerCase());
+  if (!c) throw new Error('cliente não encontrado: ' + usuario);
+  const r = await api(amb, 'GET', `/v1/admin/clientes/${c.conta_id}/aparelhos`, null, tokenAdmin.t);
+  if (r.status !== 200) throw new Error('aparelhos (admin) ' + r.status + ' ' + JSON.stringify(r.corpo));
+  return r.corpo.aparelhos;
 }
 
 /** Abre um "computador" (instância do app). */
@@ -133,6 +216,7 @@ async function abrir(amb, nome, { largura = 1300, altura = 820, env = {} } = {})
   await app.evaluate(({ BrowserWindow }, [l, a]) => { const j = BrowserWindow.getAllWindows()[0]; j.setContentSize(l, a); }, [largura, altura]).catch(() => {});
   await w.waitForSelector('#raiz > *');
   await w.waitForFunction(() => window.UI && window.UI.app && window.UI.app.estado.fase === 'inicial', null, { timeout: 15000 });
+  pc.amb = amb;
   amb.apps.push(pc);
   return pc;
 }
@@ -153,16 +237,44 @@ async function foto(amb, pc, nome) {
   return arq;
 }
 
+/**
+ * Computador novo (QA 17): se a tela "Autorize este computador" aparecer depois de Entrar, clica em "Permitir" no
+ * e-mail (como o dono) — a tela continua sozinha. `aprovar: false` deixa a tela esperando (o teste decide).
+ */
+async function aprovarSePedir(pc, usuario, { aprovar = true, ms = 15000 } = {}) {
+  if (!aprovar || !pc.amb) return;
+  const w = pc.w;
+  const t0 = Date.now();
+  while (Date.now() - t0 < ms) {
+    const r = await w.evaluate(() => ({
+      fase: window.UI && window.UI.app.estado.fase,
+      espera: !!document.querySelector('.aguardando'),
+      erro: [...document.querySelectorAll('.msg-erro')].some((e) => !e.hidden && e.textContent.trim()),
+      modal: !!document.querySelector('.modal:not(.modal-login)'),
+    })).catch(() => ({ fase: 'fechou' }));
+    if (r.fase !== 'inicial') return;
+    if (r.espera) {
+      const { status } = await clicarLink(pc.amb, await ultimoLink(pc.amb, usuario), 'permitir');
+      if (status !== 200) throw new Error('Permitir respondeu ' + status);
+      return;
+    }
+    if (r.erro || r.modal) return; // senha errada, sem vaga, sem internet...: o teste confere
+    await esperar(100);
+  }
+}
+
 /** Tela inicial → Entrar (usuário + senha) pela interface. Não espera fase (o chamador decide). */
-async function entrarUI(pc, usuario, senha) {
+async function entrarUI(pc, usuario, senha, opcoes = {}) {
   const w = pc.w;
   // tela de boas-vindas, ou de contas (círculos)
   const circ = await w.$(`.perfil-circulo[data-usuario="${usuario}"]`);
   if (circ) {
     await circ.click();
     await w.waitForSelector('.modal-login [name=senha]');
+    await marcarManter(w, '.modal-login', opcoes.manter);
     await w.fill('.modal-login [name=senha]', senha);
     await w.keyboard.press('Enter');
+    await aprovarSePedir(pc, usuario, opcoes);
     return;
   }
   if (await w.$('form.form-auth [name=usuario]')) { /* já está no formulário de entrar */ }
@@ -175,18 +287,87 @@ async function entrarUI(pc, usuario, senha) {
   await w.waitForSelector('form.form-auth [name=usuario]');
   await w.fill('[name=usuario]', usuario);
   await w.fill('[name=senha]', senha);
+  await marcarManter(w, 'form.form-auth', opcoes.manter);
   await w.click('form.form-auth button[type=submit]');
+  await aprovarSePedir(pc, usuario, opcoes);
+}
+/** Caixa "Manter conectado neste computador" (undefined = não mexe). */
+async function marcarManter(w, dentro, querMarcado) {
+  if (querMarcado === undefined) return;
+  const cb = await w.$(`${dentro} [name=manter]`);
+  if (!cb) return;
+  if ((await cb.isChecked()) !== !!querMarcado) await w.click(`${dentro} label.check`);
 }
 
-async function registrarUI(pc, nome, usuario, senha) {
+// ---------- QA 19: avisos e Configurações ----------
+/** Começa a guardar cada aviso (toast) novo da janela; `lerToasts` devolve e esvazia. */
+async function vigiarToasts(pc) {
+  await pc.w.evaluate(() => {
+    if (window.__vigiaToasts) return;
+    window.__vigiaToasts = true; window.__toasts = [];
+    new MutationObserver((ms) => ms.forEach((m) => m.addedNodes.forEach((n) => { if (n.classList && n.classList.contains('toast')) window.__toasts.push(n.textContent.trim()); })))
+      .observe(document.body, { childList: true, subtree: true });
+  });
+}
+const lerToasts = (pc) => pc.w.evaluate(() => (window.__toasts || []).splice(0));
+/** Configurações → seção ('conta', 'perfis', 'backup', 'computadores', 'assinatura'). */
+async function irConfig(pc, secao) {
+  await pc.w.click('.aba[data-aba=configuracoes]');
+  await pc.w.click(`.config-item[data-secao=${secao}]`);
+}
+/**
+ * Torna o computador `pc` (com a conta aberta) o principal: senha + "Confirmar" no e-mail; espera o app saber
+ * (sincroniza). Para os testes de antes da QA 17 em que o computador da tela não foi o que criou a conta.
+ */
+async function tornarPrincipal(pc, usuario, senha) {
+  const r = await pc.w.evaluate((s) => window.cc.aparelhos.pedirPrincipal({ senha: s }).then(() => 'ok', (e) => e.codigo || e.message), senha);
+  if (r !== 'JA_PRINCIPAL') {
+    if (r !== 'ok') throw new Error('pedirPrincipal: ' + r);
+    const { status } = await clicarLink(pc.amb, await ultimoLink(pc.amb, usuario, 'principal'), 'confirmar');
+    if (status !== 200) throw new Error('Confirmar (principal) respondeu ' + status);
+  }
+  for (let i = 0; i < 60; i++) {
+    const ok = await pc.w.evaluate(async () => {
+      await window.cc.sync.agora().catch(() => {});
+      const l = window.UI.app.estado.login;
+      return !!(l && l.aparelho && l.aparelho.principal);
+    });
+    if (ok) return;
+    await esperar(300);
+  }
+  throw new Error('o computador ' + pc.nome + ' não virou o principal');
+}
+/** Torna principal um computador "de mentira" da API (senha + "Confirmar" no e-mail). */
+async function tornarPrincipalApi(amb, usuario, senha, token) {
+  const r = await apiCru(amb, 'POST', '/v1/aparelhos/principal', { senha }, token);
+  if (r.status === 409 || (r.corpo && r.corpo.codigo === 'JA_PRINCIPAL')) return;
+  if (r.status !== 200) throw new Error('pedir principal (API): ' + r.status + ' ' + JSON.stringify(r.corpo));
+  const { status } = await clicarLink(amb, await ultimoLink(amb, usuario, 'principal'), 'confirmar');
+  if (status !== 200) throw new Error('Confirmar (principal, API) respondeu ' + status);
+}
+/** Texto visível de uma caixa de erro (vazio se não houver). */
+const erroNaTela = (pc, dentro = '') => pc.w.evaluate((d) => [...document.querySelectorAll(d + ' .msg-erro')].filter((e) => !e.hidden && e.textContent.trim()).map((e) => e.textContent.trim()).join(' | '), dentro);
+
+/** Criar conta pela interface: dados + e-mail "<usuario>@empresa.teste" + o código que chega no e-mail. */
+async function registrarUI(pc, nome, usuario, senha, { email = emailDe(usuario), codigo = true } = {}) {
   const w = pc.w;
   await w.click('.opcao:has-text("Criar conta")');
   await w.waitForSelector('form.form-auth [name=nome]');
   await w.fill('[name=nome]', nome);
   await w.fill('[name=usuario]', usuario);
+  await w.fill('[name=email]', email);
   await w.fill('[name=senha]', senha);
   await w.fill('[name=senha2]', senha);
+  const t0 = Date.now() - 2000;
   await w.click('button:has-text("Criar conta e continuar")');
+  if (!codigo || !pc.amb) return;
+  // Etapa do código (ou erro na própria tela: usuário existe, sem internet...).
+  const etapa = await Promise.race([
+    w.waitForSelector('form.form-auth [name=codigo]', { timeout: 15000 }).then(() => 'codigo'),
+    w.waitForFunction(() => [...document.querySelectorAll('.msg-erro')].some((e) => !e.hidden && e.textContent.trim()), null, { timeout: 15000 }).then(() => 'erro'),
+  ]).catch(() => 'nada');
+  if (etapa !== 'codigo') return;
+  await w.fill('form.form-auth [name=codigo]', await ultimoCodigo(pc.amb, email, { depoisDe: t0 })); // o 6º número envia sozinho
 }
 
 /** Na tela de perfis: escolhe (ou cria, se não houver) o perfil e vai ao app. */
@@ -238,6 +419,7 @@ function relatorio() {
 }
 
 module.exports = {
+  emailDe, emails, ultimoCodigo, ultimoLink, clicarLink, apiCru, aprovarSePedir, marcarManter, vigiarToasts, lerToasts, irConfig, erroNaTela, tornarPrincipal, tornarPrincipalApi, aparelhosDaConta,
   criarAmbiente, iniciarNuvem, pararNuvem, api, entrarApi, semearCortes, admin, abrir, deviceIdDe, fase, esperarFase, foto,
   entrarUI, registrarUI, escolherPerfil, fecharJanela, matar, encerrarTudo, esperar, diaAntes, relatorio, DESKTOP,
 };

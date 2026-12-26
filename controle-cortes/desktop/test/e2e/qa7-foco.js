@@ -27,6 +27,7 @@ const foco = (w) => w.evaluate(() => { const a = document.activeElement; return 
     await L.escolherPerfil(W, 'Ana');
     await w.evaluate(() => window.UI.app.trocarPerfil());
     await L.escolherPerfil(W, 'Beto');
+    await L.tornarPrincipal(W, U, SENHA); // QA 17: só o computador principal vê e remove os outros
     // 30 cortes (30 entradas → "Mostrar mais" de 8 → 24 → 40)
     const hojeF = await w.evaluate(() => window.UI.hoje());
     await w.evaluate(async (dias) => {
@@ -174,9 +175,9 @@ const foco = (w) => w.evaluate(() => { const a = document.activeElement; return 
     R.info('computadores: ' + (await w.textContent('.aparelhos')).replace(/\s+/g, ' ').slice(0, 200));
     await w.focus('.aparelho button:has-text("Remover")');
     await k('Enter');
-    await w.waitForSelector('.modal button:has-text("Desconectar")');
+    await w.waitForSelector('.modal button:has-text("Remover")');
     await k('Enter');
-    await w.waitForSelector('.toast:has-text("Computador desconectado")', { timeout: 8000 });
+    await w.waitForSelector('.toast:has-text("Computador removido")', { timeout: 8000 });
     await L.esperar(500);
     f = await foco(w);
     if (f === 'body') R.bug('remover computador (teclado): foco perdido (body)'); else R.ok('remover computador (teclado): foco em ' + f);

@@ -202,8 +202,29 @@
         titulo: x.nome, subtitulo: '@' + x.usuario, icone: 'predio', largura: 'p',
         corpo: h('div', { class: 'opcoes' },
           opc('calendario', 'Definir vencimento', x.pago_ate ? `Hoje: pago até ${fmtData(x.pago_ate)}` : 'Ainda sem data de vencimento', () => definirVencimento(x)),
-          opc('documento', 'Observação interna', x.observacao ? x.observacao : 'Anotação só para você (ex.: combinou pagar dia 10)', () => observacao(x))),
+          opc('documento', 'Observação interna', x.observacao ? x.observacao : 'Anotação só para você (ex.: combinou pagar dia 10)', () => observacao(x)),
+          opc('notebook', 'Computadores', 'Ver os computadores da conta (só ver)', () => verComputadores(x))),
       });
+    }
+    // Só ver: computadores da conta, bloqueados e pedidos esperando o "Permitir" no e-mail.
+    async function verComputadores(x) {
+      const corpo = h('div', { class: 'lista-admin-pcs' }, UI.carregando());
+      abrirModal({ titulo: 'Computadores', subtitulo: x.nome + ' · @' + x.usuario, icone: 'notebook', largura: 'm', corpo });
+      let r;
+      try { r = await cc().admin.aparelhos(idDe(x)); }
+      catch (err) { if (!UI.app.tratarErro(err, true)) limpar(corpo).appendChild(UI.estadoVazio({ icone: 'alerta', titulo: 'Não foi possível carregar', texto: err.message })); return; }
+      if (!corpo.isConnected) return;
+      const linha = (ic, nome, subs, extra) => h('div', { class: 'aparelho' }, h('span', { class: 'aparelho-ic' }, icone(ic, 20)),
+        h('div', { class: 'aparelho-txt' }, h('strong', null, nome || 'Computador', extra || null), h('span', { class: 'aparelho-sub' }, subs.filter(Boolean).map((t) => h('span', { text: t })))));
+      const ap = (r && r.aparelhos) || [], bl = (r && r.bloqueados) || [], pe = Number((r && r.pedidos_pendentes) || 0);
+      UI.anexar(limpar(corpo), [
+        h('h3', { text: `Na conta (${ap.length} de 5)` }),
+        ap.length ? ap.map((a) => linha('notebook', a.nome, [a.so, 'Último acesso: ' + (a.ultimo_acesso ? fmtDataHora(a.ultimo_acesso) : '—')],
+          [a.principal ? h('span', { class: 'selo-principal' }, icone('coroa', 12), 'Principal') : null, a.em_uso ? h('span', { class: 'aparelho-usando', text: 'Usando agora' }) : null]))
+          : h('p', { class: 'dica', text: 'Nenhum computador.' }),
+        h('h3', { text: `Bloqueados (${bl.length})` }),
+        bl.length ? bl.map((b) => linha('bloquear', b.nome, [b.so, b.bloqueado_em ? 'Bloqueado em ' + fmtDataHora(b.bloqueado_em) : ''])) : h('p', { class: 'dica', text: 'Nenhum computador bloqueado.' }),
+        pe > 0 ? h('p', { class: 'dica', text: pe === 1 ? '1 computador novo esperando o "Permitir" no e-mail da conta.' : `${pe} computadores novos esperando o "Permitir" no e-mail da conta.` }) : null]);
     }
     function definirVencimento(x) {
       const MAXIMO = '2999-12-31'; // a nuvem não aceita depois disso

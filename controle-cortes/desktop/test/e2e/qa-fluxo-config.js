@@ -175,8 +175,8 @@ async function abrirConta(w, senha = SENHA) {
     assert.strictEqual(await w.$$eval('.aparelho.atual', (l) => l.length), 1);
     if (aps.length > 1) {
       await w.click('.aparelho:not(.atual) button:has-text("Remover")');
-      await w.click('.modal button:has-text("Desconectar")');
-      await L.esperarToast(w, 'Computador desconectado');
+      await w.click('.modal button:has-text("Remover")');
+      await L.esperarToast(w, 'Computador removido');
       await w.waitForTimeout(500);
       assert.strictEqual(await w.$$eval('.aparelho', (l) => l.length), aps.length - 1);
     }

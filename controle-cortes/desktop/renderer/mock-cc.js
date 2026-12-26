@@ -1,4 +1,4 @@
-// Implementação FALSA de window.cc (contrato v3, tudo em memória) para testar a tela no navegador.
+// Implementação FALSA de window.cc (contrato v4, tudo em memória) para testar a tela no navegador.
 // No Electron o preload define window.cc antes deste arquivo, então nada aqui é executado.
 //
 // Cenários (pela URL ?cenario=... ou pelo hash #cenario-...):
@@ -8,7 +8,9 @@
 //   admin     → o super admin aparece entre as contas salvas
 //   (padrão)  → contas salvas "Lavanderia Boa Esperança" e "Confecções Silva"
 //   offline=1 (ou #offline) → simula computador sem internet
-// Senhas: boaesperanca / 123456 · silva / 123456 · admin mickael2254 / mickael2254.
+// Senhas: boaesperanca / 123456 · silva / 123456 · admin mickael2254 / mickael2254. PIN do perfil Kátia: 135790.
+// E-mails da "nuvem" (códigos, Permitir/Bloquear computador, trocar o principal): painel Demonstração → "Caixa de
+// entrada de teste". Nada sai daqui: não há e-mail, chave ou senha de verdade neste arquivo.
 // Modo teste: a cobrança gerada fica pendente até "Simular pagamento" (ou aprova sozinha após ~15 s).
 'use strict';
 (function () {
@@ -48,43 +50,52 @@
   // Como o núcleo (lib/corte.js normalizar): sem acento, minúsculas, espaços repetidos contam como um.
   const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
   const copia = (o) => (o == null ? o : JSON.parse(JSON.stringify(o)));
-  function falha(mensagem, codigo) { const e = new Error(mensagem); e.codigo = codigo; return e; }
+  // Como o preload: {message, codigo, dados} (dados congelado: tentativas_restantes, travado_ate, expira_em...).
+  function falha(mensagem, codigo, dados) { const e = new Error(mensagem); e.codigo = codigo; if (dados) e.dados = Object.freeze({ ...dados }); return e; }
 
   // ---------------- Contas de exemplo ----------------
-  function perfil(nome, dias) { return { id: uuid(), nome, criado_em: new Date(Date.now() - dias * 86400000).toISOString() }; }
+  function perfil(nome, dias, pin = null) { return { id: uuid(), nome, criado_em: new Date(Date.now() - dias * 86400000).toISOString(), pin, erros: 0, travado_ate: null }; }
+  const atras = (ms) => new Date(Date.now() - ms).toISOString();
   const contas = {
     boaesperanca: {
       id: 'c1', nome: 'Lavanderia Boa Esperança', usuario: 'boaesperanca', senha: '123456', super_admin: false,
+      email: 'contato@boaesperanca.com.br', email_verificado: true, esteId: 'ap1',
       status: 'ativa', pago_ate: cenario === 'pagar' ? diaBr(-1) : diaBr(18),
-      perfis: [perfil('Moacir', 120), perfil('Mikael', 90), perfil('Kátia', 40)],
+      perfis: [perfil('Moacir', 120), perfil('Mikael', 90), perfil('Kátia', 40, '135790')],
       historico: [
         { pago_em: isoEm(diasAtras(12), '10:14:00'), valor_centavos: MENSALIDADE, forma: 'PIX', referencia: 'Mensalidade' },
         { pago_em: isoEm(diasAtras(43), '09:02:00'), valor_centavos: MENSALIDADE, forma: 'PIX', referencia: 'Mensalidade' },
         { pago_em: isoEm(diasAtras(74), '16:40:00'), valor_centavos: MENSALIDADE, forma: 'BOLETO', referencia: 'Mensalidade' },
       ],
+      // 3 computadores (este é o principal) e 1 bloqueado.
       aparelhos: [
-        { id: 'ap1', nome: 'BALCAO-PC', ultimo_acesso: agoraIso(), este: true, em_uso: true },
-        { id: 'ap2', nome: 'NOTEBOOK-KATIA', ultimo_acesso: new Date(Date.now() - 3 * 86400000).toISOString(), este: false, em_uso: false },
+        { id: 'ap1', nome: 'BALCAO-PC', so: 'Windows 11', principal: true, criado_em: atras(120 * 86400e3), ultimo_acesso: agoraIso(), em_uso: true },
+        { id: 'ap2', nome: 'NOTEBOOK-KATIA', so: 'Windows 10', principal: false, criado_em: atras(40 * 86400e3), ultimo_acesso: atras(3 * 86400e3), em_uso: false },
+        { id: 'ap4', nome: 'CAIXA-LOJA', so: 'Windows 11', principal: false, criado_em: atras(20 * 86400e3), ultimo_acesso: atras(2 * 3600e3), em_uso: false },
       ],
+      bloqueados: [{ id: 'bl1', nome: 'PC-DESCONHECIDO', so: 'Windows 10', bloqueado_em: atras(6 * 86400e3) }],
       cortes: [], observacao: '', criado_em: isoEm(diasAtras(120), '08:00:00'), ultimo_acesso: agoraIso(),
     },
     silva: {
       id: 'c2', nome: 'Confecções Silva', usuario: 'silva', senha: '123456', super_admin: false,
+      email: 'silva@confeccoessilva.com.br', email_verificado: true, esteId: 'ap3', bloqueados: [],
       status: 'ativa', pago_ate: diaBr(4), perfis: [perfil('Ronaldo', 30)],
       historico: [{ pago_em: isoEm(diasAtras(26), '11:20:00'), valor_centavos: MENSALIDADE, forma: 'PIX', referencia: 'Mensalidade' }],
-      aparelhos: [{ id: 'ap3', nome: 'ESCRITORIO-SILVA', ultimo_acesso: agoraIso(), este: true }],
+      aparelhos: [{ id: 'ap3', nome: 'ESCRITORIO-SILVA', so: 'Windows 10', principal: true, criado_em: atras(30 * 86400e3), ultimo_acesso: agoraIso() }],
       cortes: [], observacao: '', criado_em: isoEm(diasAtras(30), '08:00:00'), ultimo_acesso: new Date(Date.now() - 5 * 3600e3).toISOString(),
     },
     mickael2254: {
       id: 'cadm', nome: 'Administração', usuario: 'mickael2254', senha: 'mickael2254', super_admin: true,
+      email: 'admin@bnestoque.com.br', email_verificado: true, esteId: 'ap9', bloqueados: [],
       status: 'ativa', pago_ate: null, perfis: [perfil('Administrador', 200)], historico: [],
-      aparelhos: [{ id: 'ap9', nome: 'MICKAEL-DESKTOP', ultimo_acesso: agoraIso(), este: true }],
+      aparelhos: [{ id: 'ap9', nome: 'MICKAEL-DESKTOP', so: 'Windows 11', principal: true, criado_em: atras(200 * 86400e3), ultimo_acesso: agoraIso() }],
       cortes: [], observacao: '', criado_em: isoEm(diasAtras(200), '08:00:00'), ultimo_acesso: agoraIso(),
     },
   };
   let salvas = [];
   if (cenario === 'padrao' || cenario === 'vencendo' || cenario === 'pagar') salvas = ['boaesperanca', 'silva'];
   if (cenario === 'admin') salvas = ['mickael2254', 'boaesperanca', 'silva'];
+  const manter = {}; // usuario → "Manter conectado" ligado neste computador
 
   // ---------------- Cortes de exemplo ----------------
   const CLIENTES = ['Hotel Mirante', 'Pousada Sol Nascente', 'Restaurante Dona Rosa', 'Academia Fit Lima', 'Clínica Bem Viver', 'Salão Primavera', 'Escola Estrela Kids'];
@@ -165,7 +176,7 @@
     const c = sessao && contas[sessao.usuario];
     const p = c ? c.perfis.find((x) => x.id === sessao.perfilId) : null;
     // Como o núcleo: a lista de perfis vai junto (perfil criado/renomeado/excluído em outro computador chega à tela).
-    return { ...sync, erro: limiteUsoDemo ? 'LIMITE_EM_USO' : sync.erro, licencaValida: c ? ativa(c) : false, precisaPagar: c ? !ativa(c) : false, limiteEmUso: limiteUsoDemo, perfilAtual: p ? { id: p.id, nome: p.nome } : null, conta: c ? contaPublica(c) : null, perfis: c ? c.perfis.map((x) => ({ id: x.id, nome: x.nome })) : [] };
+    return { ...sync, erro: limiteUsoDemo ? 'LIMITE_EM_USO' : sync.erro, licencaValida: c ? ativa(c) : false, precisaPagar: c ? !ativa(c) : false, limiteEmUso: limiteUsoDemo, perfilAtual: p ? { id: p.id, nome: p.nome } : null, conta: c ? contaPublica(c) : null, perfis: c ? c.perfis.map(perfilPublico) : [], aparelho: c ? aparelhoEste(c) : null };
   }
   function emitirSync() { if (sessao) emitir('sync', estadoSync()); }
 
@@ -174,13 +185,29 @@
   function exigirLicenca() { const c = contaAtual(); if (!ativa(c)) throw falha(testeAcabou(c) ? MSG_TESTE_ACABOU : 'Sua assinatura venceu. Faça o pagamento para continuar.', 'ASSINATURA_INATIVA'); }
   function exigirPerfil() { exigirLicenca(); const p = perfilAtual(); if (!p) throw falha('Escolha um perfil para continuar.', 'PERFIL_NAO_ESCOLHIDO'); return p; }
   function contaPublica(c) {
-    return { id: c.id, nome: c.nome, usuario: c.usuario, status: statusEfetivo(c), pago_ate: c.pago_ate, dias_restantes: diasRestantes(c), licenca_ativa: ativa(c), super_admin: c.super_admin, ...camposTeste(c) };
+    return { id: c.id, nome: c.nome, usuario: c.usuario, status: statusEfetivo(c), pago_ate: c.pago_ate, dias_restantes: diasRestantes(c), licenca_ativa: ativa(c), super_admin: c.super_admin, ...camposTeste(c),
+      email_mascarado: mascarar(c.email), email_verificado: !!c.email && c.email_verificado === true };
+  }
+  // O PIN nunca vai para a tela: só se o perfil tem PIN.
+  const perfilPublico = (x) => ({ id: x.id, nome: x.nome, criado_em: x.criado_em, tem_pin: !!x.pin });
+  const ehEste = (c, a) => !!a && a.id === c.esteId;
+  function aparelhoEste(c) { const a = c.aparelhos.find((x) => ehEste(c, x)); return a ? { id: a.id, nome: a.nome, principal: !!a.principal } : null; }
+  const ehPrincipal = (c) => { const a = aparelhoEste(c); return !!(a && a.principal); };
+  function exigirPrincipal(c) { if (!ehPrincipal(c)) throw falha('Só o computador principal da conta pode fazer isso.', 'SO_PRINCIPAL'); }
+  function exigirInternet(msg) { if (!sync.online) throw falha(msg || 'Sem internet. Conecte-se e tente de novo.', 'SEM_INTERNET'); }
+  // A nuvem fechou a sessão (computador bloqueado/removido, senha trocada): a tela volta ao início com o aviso.
+  function encerrar(erro, mensagem) {
+    if (!sessao) return;
+    const st = estadoSync();
+    sessao = null; clearTimeout(timerVencer); clearTimeout(timerTeste);
+    emitir('sync', { ...st, erro, mensagem, sessaoEncerrada: true, licencaValida: false, precisaPagar: false, perfilAtual: null });
   }
   function estadoLogin() {
     const c = contaAtual(); const p = perfilAtual();
     return {
       conta: contaPublica(c),
-      perfis: c.perfis.map((x) => ({ id: x.id, nome: x.nome })),
+      perfis: c.perfis.map(perfilPublico),
+      aparelho: aparelhoEste(c), manterConectado: !!manter[c.usuario],
       perfilAtual: p ? { id: p.id, nome: p.nome } : null,
       ultimoPerfilId: ultimoPerfil[c.usuario] || null,
       licencaValida: ativa(c), precisaPagar: !ativa(c), limiteEmUso: limiteUsoDemo, offline: !sync.online,
@@ -275,11 +302,99 @@
     return nome;
   }
 
+
+  // ---------------- v4: e-mail da empresa, autorização de computador, PIN (como a nuvem, tudo em memória) ----------------
+  const MIN = 60e3;
+  // Opções do painel Demonstração.
+  const DEMO = { computadorNovo: false, semInternetAbrir: false, contaSemEmail: false };
+  const caixaEntrada = []; // e-mails que a "nuvem" mandou (mais novo primeiro): {id, para, assunto, texto, quando, botoes}
+  let aoMudarCaixa = () => {};
+  const mascarar = (email) => { const [u, d] = String(email || '').split('@'); return u && d ? u[0] + '***@' + d : null; };
+  const RE_EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  function validarEmail(email) {
+    email = String(email || '').trim().toLowerCase();
+    if (!RE_EMAIL.test(email) || email.length > 254) throw falha('E-mail inválido. Confira e digite de novo.', 'EMAIL_INVALIDO');
+    return email;
+  }
+  // botoes: [{texto, acao: () => texto do resultado}] — como os links Permitir/Bloquear/Confirmar (uso único).
+  function mandarEmail(para, assunto, texto, botoes) {
+    caixaEntrada.unshift({ id: uuid(), para, assunto, texto, quando: agoraIso(), botoes: botoes || [], lido: false });
+    aoMudarCaixa();
+  }
+  // Código de 6 números: 15 min, 5 tentativas (como a nuvem).
+  function novoCodigo(para) {
+    const c = { codigo: String(Math.floor(Math.random() * 1e6)).padStart(6, '0'), expira: Date.now() + 15 * MIN, tentativas: 5, para };
+    mandarEmail(para, 'Seu código do BN ESTOQUE: ' + c.codigo, `Código: ${c.codigo}\nVale por 15 minutos. Se não foi você, ignore este e-mail.`);
+    return c;
+  }
+  const respCodigo = (c) => ({ email_mascarado: mascarar(c.para), expira_em: new Date(c.expira).toISOString() });
+  function conferirCodigo(c, codigo) {
+    if (!/^\d{6}$/.test(String(codigo || ''))) throw falha('Digite os 6 números do código.', 'DADOS_INVALIDOS');
+    if (!c || c.usado) throw falha('Código incorreto ou vencido. Peça um código novo.', 'CODIGO_INCORRETO');
+    if (Date.now() > c.expira) throw falha('O código venceu. Peça um código novo.', 'CODIGO_EXPIRADO');
+    if (c.tentativas <= 0) throw falha('Muitas tentativas. Peça um código novo.', 'MUITAS_TENTATIVAS');
+    if (c.codigo !== String(codigo)) { c.tentativas -= 1; throw falha('Código incorreto ou vencido.', 'CODIGO_INCORRETO', { tentativas_restantes: c.tentativas }); }
+    c.usado = true;
+  }
+  // O que está esperando antes de a conta abrir (como o núcleo): cadastro, e-mail de conta antiga ou aprovação.
+  let pendente = null;
+  function exigirPendente(tipo) { if (!pendente || pendente.tipo !== tipo) throw falha('Esse pedido acabou. Comece de novo.', 'SEM_PENDENCIA'); return pendente; }
+  const codigosSenha = {}; // usuario → código "esqueci minha senha"
+  const codigosPin = {}; // id do perfil → código "esqueci meu PIN"
+
+  function abrirSessao(usuario, manterConectado) {
+    const c = contas[usuario];
+    sessao = { usuario, perfilId: null }; lembrar(usuario);
+    manter[usuario] = !!manterConectado;
+    c.ultimo_acesso = agoraIso();
+    const a = c.aparelhos.find((x) => ehEste(c, x)); if (a) { a.ultimo_acesso = agoraIso(); a.em_uso = true; }
+    aoAbrirConta();
+    return estadoLogin();
+  }
+  // Computador novo: e-mail com Permitir/Bloquear (30 min, uso único; reenviar mata o link anterior).
+  function pedirAprovacao(c, manterConectado) {
+    const p = { tipo: 'aprovacao', usuario: c.usuario, manter: !!manterConectado, situacao: 'pendente', expira: Date.now() + 30 * MIN, token: null, timer: null };
+    pendente = p;
+    enviarLinkAprovacao(p);
+    p.timer = setInterval(() => consultarAprovacao(p), 3000); // como o núcleo: consulta a cada 3 s
+    return p;
+  }
+  function enviarLinkAprovacao(p) {
+    const c = contas[p.usuario];
+    const token = uuid(); p.token = token;
+    const vale = () => pendente === p && p.token === token && p.situacao === 'pendente' && Date.now() < p.expira;
+    mandarEmail(c.email, 'Um computador novo quer entrar na conta ' + c.usuario,
+      'Computador: ESTE-COMPUTADOR (Windows 11).\nSe foi você, clique em "Permitir". Se não foi, clique em "Bloquear" e troque a senha.',
+      [{ texto: 'Permitir', acao: () => { if (!vale()) return 'Este link não vale mais.'; p.situacao = 'aprovado'; return 'Computador permitido. Pode voltar ao programa.'; } },
+        { texto: 'Bloquear', perigo: true, acao: () => { if (!vale()) return 'Este link não vale mais.'; p.situacao = 'bloqueado'; return 'Computador bloqueado.'; } }]);
+  }
+  function consultarAprovacao(p) {
+    if (pendente !== p) { clearInterval(p.timer); return { situacao: 'nenhuma' }; }
+    const c = contas[p.usuario];
+    const fim = (r) => { clearInterval(p.timer); pendente = null; emitir('aprovacao', r); return r; };
+    if (p.situacao === 'pendente' && Date.now() >= p.expira) p.situacao = 'expirado';
+    if (p.situacao === 'aprovado') {
+      // Primeiro computador aprovado sem principal na conta vira o principal.
+      c.esteId = c.esteId && !c.aparelhos.some((x) => x.id === c.esteId) ? c.esteId : 'ap-' + uuid().slice(0, 6);
+      c.aparelhos.push({ id: c.esteId, nome: 'ESTE-COMPUTADOR', so: 'Windows 11', principal: !c.aparelhos.some((x) => x.principal), criado_em: agoraIso(), ultimo_acesso: agoraIso(), em_uso: true });
+      return fim({ situacao: 'aprovado', estado: abrirSessao(p.usuario, p.manter) });
+    }
+    if (p.situacao === 'bloqueado') {
+      c.bloqueados.unshift({ id: c.esteId || 'bl-' + uuid().slice(0, 6), nome: 'ESTE-COMPUTADOR', so: 'Windows 11', bloqueado_em: agoraIso() });
+      return fim({ situacao: 'bloqueado' });
+    }
+    if (p.situacao === 'expirado') return fim({ situacao: 'expirado' });
+    return { situacao: 'pendente', expira_em: new Date(p.expira).toISOString() };
+  }
+  const estaBloqueado = (c) => c.bloqueados.some((b) => b.id === c.esteId);
+  const aprovadoAqui = (c) => c.aparelhos.some((a) => ehEste(c, a));
+
   const cc = {
     _mock: true,
     // ---------- Antes de abrir a conta ----------
-    async contasSalvas() { await latencia(); return salvas.filter((u) => contas[u]).map((u) => ({ usuario: u, nome: contas[u].nome })); },
-    async registrar({ nome, usuario, senha } = {}) {
+    async contasSalvas() { await latencia(); return salvas.filter((u) => contas[u]).map((u) => ({ usuario: u, nome: contas[u].nome, manterConectado: !!manter[u] })); },
+    // Criar conta: os dados ficam esperando o código que vai para o e-mail (a conta só nasce depois do código).
+    async registrar({ nome, usuario, senha, email, manterConectado } = {}) {
       await espera(450);
       if (!sync.online) throw falha('Sem internet. Para criar a conta é preciso estar conectado.', 'SEM_INTERNET');
       nome = String(nome || '').trim(); usuario = String(usuario || '').trim();
@@ -287,46 +402,151 @@
       if (nome.length > 80) throw falha('O nome da conta pode ter no máximo 80 caracteres.', 'DADOS_INVALIDOS');
       if (!/^[A-Za-z0-9._-]{3,40}$/.test(usuario)) throw falha('Usuário deve ter 3 a 40 caracteres: letras, números, ponto, hífen ou _.', 'DADOS_INVALIDOS');
       if (String(senha || '').length < 6) throw falha('A senha deve ter pelo menos 6 caracteres.', 'DADOS_INVALIDOS');
+      email = validarEmail(email);
       if (Object.keys(contas).some((u) => u.toLowerCase() === usuario.toLowerCase())) throw falha('Esse usuário já existe. Escolha outro.', 'USUARIO_EXISTE');
-      contas[usuario] = {
-        id: 'c' + uuid().slice(0, 6), nome, usuario, senha, super_admin: false, status: 'pendente', pago_ate: null,
-        perfis: [], historico: [], cortes: [], observacao: '', criado_em: agoraIso(), ultimo_acesso: agoraIso(),
-        aparelhos: [{ id: uuid(), nome: 'ESTE-COMPUTADOR', ultimo_acesso: agoraIso(), este: true }],
-      };
-      sessao = { usuario, perfilId: null }; lembrar(usuario); aoAbrirConta();
-      return estadoLogin();
+      pendente = { tipo: 'cadastro', dados: { nome, usuario, senha, email }, manter: !!manterConectado, cod: novoCodigo(email) };
+      return { etapa: 'CODIGO_EMAIL', ...respCodigo(pendente.cod) };
     },
-    async entrar({ usuario, senha } = {}) {
+    async reenviarCodigoCadastro() {
+      await latencia(); const p = exigirPendente('cadastro');
+      p.cod = novoCodigo(p.dados.email); return respCodigo(p.cod);
+    },
+    async confirmarCadastro({ codigo } = {}) {
+      await espera(300); const p = exigirPendente('cadastro');
+      conferirCodigo(p.cod, codigo);
+      const { nome, usuario, senha, email } = p.dados;
+      if (contas[usuario]) { pendente = null; throw falha('Esse usuário já existe. Escolha outro.', 'USUARIO_EXISTE'); }
+      const esteId = 'ap-' + uuid().slice(0, 6);
+      contas[usuario] = {
+        id: 'c' + uuid().slice(0, 6), nome, usuario, senha, email, email_verificado: true, esteId, super_admin: false, status: 'pendente', pago_ate: null,
+        perfis: [], historico: [], cortes: [], observacao: '', criado_em: agoraIso(), ultimo_acesso: agoraIso(), bloqueados: [],
+        aparelhos: [{ id: esteId, nome: 'ESTE-COMPUTADOR', so: 'Windows 11', principal: true, criado_em: agoraIso(), ultimo_acesso: agoraIso(), em_uso: true }],
+      };
+      pendente = null;
+      return abrirSessao(usuario, p.manter);
+    },
+    async entrar({ usuario, senha, manterConectado } = {}) {
       await espera(320);
+      if (pendente && pendente.timer) clearInterval(pendente.timer);
+      pendente = null;
       usuario = String(usuario || '').trim();
       const chave = Object.keys(contas).find((u) => u.toLowerCase() === usuario.toLowerCase());
-      if (!sync.online && !salvas.includes(chave)) throw falha('Sem internet. Esta conta nunca foi aberta neste computador.', 'SEM_INTERNET');
+      // Abrir a conta sempre passa pela nuvem. (No cenário "offline" a internet cai logo DEPOIS de abrir.)
+      if (DEMO.semInternetAbrir) throw falha('Sem internet. Para abrir a conta é preciso estar conectado.', 'SEM_INTERNET');
+      if (!sync.online && !salvas.includes(chave)) throw falha('Sem internet. Para abrir a conta é preciso estar conectado.', 'SEM_INTERNET');
       const c = chave && contas[chave];
       if (!c || c.senha !== senha) throw falha('Usuário ou senha incorretos.', 'SENHA_INCORRETA');
+      if (estaBloqueado(c)) throw falha('Este computador foi bloqueado pelo computador principal da conta.', 'APARELHO_BLOQUEADO');
+      if (DEMO.contaSemEmail) { DEMO.contaSemEmail = false; c.email = null; c.email_verificado = false; }
+      if (!c.email || !c.email_verificado) {
+        pendente = { tipo: 'email', usuario: chave, manter: !!manterConectado, cod: null };
+        throw falha('Esta conta ainda não tem e-mail. Informe o e-mail da empresa para continuar.', 'EMAIL_PENDENTE', { expira_em: new Date(Date.now() + 30 * MIN).toISOString() });
+      }
       if (limite5Demo) { limite5Demo = false; throw falha('Esta conta já está em 5 computadores. Remova um deles em Configurações → Computadores, em um dos outros computadores.', 'LIMITE_APARELHOS'); }
-      sessao = { usuario: chave, perfilId: null }; lembrar(chave); c.ultimo_acesso = agoraIso(); aoAbrirConta();
-      return estadoLogin();
+      if (DEMO.computadorNovo || !aprovadoAqui(c)) {
+        // Outro computador (o anterior continua na lista da conta com o nome dele).
+        if (DEMO.computadorNovo) { DEMO.computadorNovo = false; c.esteId = 'ap-' + uuid().slice(0, 6); manter[chave] = false; }
+        const p = pedirAprovacao(c, manterConectado);
+        throw falha('Este computador precisa ser autorizado pelo e-mail da conta.', 'APARELHO_AGUARDANDO', { email_mascarado: mascarar(c.email), expira_em: new Date(p.expira).toISOString(), email_enviado: true });
+      }
+      return abrirSessao(chave, manterConectado);
+    },
+    // Círculo de conta com "Manter conectado": abre sem senha (precisa de internet).
+    async entrarAutomatico({ usuario } = {}) {
+      await espera(320);
+      if (pendente && pendente.timer) clearInterval(pendente.timer);
+      pendente = null;
+      const c = contas[usuario];
+      if (!c || !manter[usuario]) throw falha('Digite a senha da conta.', 'PRECISA_SENHA');
+      if (DEMO.semInternetAbrir) throw falha('Sem internet. Para abrir a conta é preciso estar conectado.', 'SEM_INTERNET');
+      if (estaBloqueado(c)) { manter[usuario] = false; throw falha('Este computador foi bloqueado pelo computador principal da conta.', 'APARELHO_BLOQUEADO'); }
+      if (!aprovadoAqui(c)) { manter[usuario] = false; throw falha('Entre de novo com a senha da conta.', 'PRECISA_SENHA'); }
+      return abrirSessao(usuario, true);
+    },
+    async desligarManterConectado({ usuario } = {}) {
+      await latencia();
+      if (!contas[usuario] || !salvas.includes(usuario)) throw falha('Conta não encontrada neste computador.', 'NAO_ENCONTRADO');
+      manter[usuario] = false; return { ok: true };
+    },
+    email: {
+      async informarPendente({ email } = {}) {
+        await latencia(); const p = exigirPendente('email');
+        exigirInternet('Sem internet. Conecte-se para receber o código.');
+        p.email = validarEmail(email); p.cod = novoCodigo(p.email);
+        return respCodigo(p.cod);
+      },
+      async confirmarPendente({ codigo } = {}) {
+        await espera(300); const p = exigirPendente('email');
+        if (!p.cod) throw falha('Informe o e-mail primeiro.', 'SEM_PENDENCIA');
+        conferirCodigo(p.cod, codigo);
+        const c = contas[p.usuario];
+        c.email = p.email; c.email_verificado = true; pendente = null;
+        if (!c.aparelhos.some((a) => a.principal)) { const a = c.aparelhos.find((x) => ehEste(c, x)); if (a) a.principal = true; }
+        if (!aprovadoAqui(c)) c.aparelhos.push({ id: c.esteId, nome: 'ESTE-COMPUTADOR', so: 'Windows 11', principal: !c.aparelhos.some((x) => x.principal), criado_em: agoraIso(), ultimo_acesso: agoraIso() });
+        return abrirSessao(p.usuario, p.manter);
+      },
+    },
+    aprovacao: {
+      async consultar() { await latencia(); return pendente && pendente.tipo === 'aprovacao' ? consultarAprovacao(pendente) : { situacao: 'nenhuma' }; },
+      async reenviar() {
+        await latencia(); const p = exigirPendente('aprovacao');
+        exigirInternet('Sem internet. Conecte-se para reenviar o e-mail.');
+        p.expira = Date.now() + 30 * MIN; enviarLinkAprovacao(p);
+        return { email_mascarado: mascarar(contas[p.usuario].email), expira_em: new Date(p.expira).toISOString() };
+      },
+      async cancelar() { if (pendente && pendente.tipo === 'aprovacao') { clearInterval(pendente.timer); pendente = null; } return { ok: true }; },
+    },
+    senha: {
+      // Mesma resposta se o usuário não existir (ninguém descobre quais contas existem).
+      async esqueci({ usuario } = {}) {
+        await espera(300);
+        exigirInternet('Sem internet. Conecte-se para receber o código.');
+        usuario = String(usuario || '').trim();
+        const chave = Object.keys(contas).find((u) => u.toLowerCase() === usuario.toLowerCase());
+        const c = chave && contas[chave];
+        let resp;
+        if (c && c.email && c.email_verificado) { codigosSenha[chave] = novoCodigo(c.email); resp = respCodigo(codigosSenha[chave]); }
+        else resp = { email_mascarado: mascarar((usuario || 'conta').toLowerCase() + '@gmail.com'), expira_em: new Date(Date.now() + 15 * MIN).toISOString() };
+        return { ok: true, mensagem: 'Se a conta existir, enviamos um código para o e-mail dela.', ...resp };
+      },
+      // Senha nova: TODOS os computadores saem da conta (inclusive os com "Manter conectado").
+      async redefinir({ usuario, codigo, nova } = {}) {
+        await espera(300);
+        exigirInternet('Sem internet. Conecte-se para trocar a senha.');
+        const chave = Object.keys(contas).find((u) => u.toLowerCase() === String(usuario || '').trim().toLowerCase());
+        if (String(nova || '').length < 6) throw falha('A nova senha deve ter pelo menos 6 caracteres.', 'DADOS_INVALIDOS');
+        conferirCodigo(chave ? codigosSenha[chave] : null, codigo);
+        contas[chave].senha = nova; delete codigosSenha[chave];
+        manter[chave] = false;
+        if (sessao && sessao.usuario === chave) encerrar('SESSAO_EXPIRADA', 'A senha foi trocada. Entre de novo.');
+        return { ok: true };
+      },
     },
     async removerContaDoComputador({ usuario, senha } = {}) {
       await latencia();
+      exigirInternet('Sem internet. Conecte-se para remover a conta deste computador.');
       const c = contas[usuario];
       if (!c || c.senha !== senha) throw falha('Senha incorreta.', 'SENHA_INCORRETA');
-      salvas = salvas.filter((u) => u !== usuario);
+      salvas = salvas.filter((u) => u !== usuario); manter[usuario] = false;
+      c.aparelhos = c.aparelhos.filter((a) => !ehEste(c, a));
       if (sessao && sessao.usuario === usuario) sessao = null;
       return { ok: true };
     },
 
     // ---------- Depois de abrir a conta ----------
     async estadoLogin() { await latencia(); return estadoLogin(); },
-    async sairDaConta() { await latencia(); sessao = null; clearTimeout(timerVencer); clearTimeout(timerTeste); return { ok: true }; },
+    // Fechar (tela recarregada/programa fechado): o "Manter conectado" continua. Sair da conta: desliga.
+    async fecharConta() { await latencia(); if (sessao) { const a = contaAtual().aparelhos.find((x) => ehEste(contaAtual(), x)); if (a) a.em_uso = false; } sessao = null; clearTimeout(timerVencer); clearTimeout(timerTeste); return { ok: true }; },
+    async sairDaConta() { await latencia(); if (sessao) { manter[sessao.usuario] = false; const a = contaAtual().aparelhos.find((x) => ehEste(contaAtual(), x)); if (a) a.em_uso = false; } sessao = null; clearTimeout(timerVencer); clearTimeout(timerTeste); return { ok: true }; },
     perfis: {
-      async listar() { await latencia(); return copia(contaAtual().perfis); },
-      async criar(nome) {
+      async listar() { await latencia(); return contaAtual().perfis.map(perfilPublico); },
+      async criar(nome, pin) {
         await latencia(); exigirLicenca();
         const c = contaAtual(); nome = validarNomePerfil(nome);
+        if (pin != null && !/^\d{6}$/.test(String(pin))) throw falha('O PIN precisa ter 6 números.', 'PIN_INVALIDO');
         if (c.perfis.length >= LIMITE_PERFIS) throw falha('Sua conta já tem 3 perfis, que é o limite.', 'LIMITE_PERFIS');
         if (c.perfis.some((p) => norm(p.nome) === norm(nome))) throw falha('Já existe um perfil com esse nome.', 'PERFIL_EXISTE');
-        const p = { id: uuid(), nome, criado_em: agoraIso() }; c.perfis.push(p); return { id: p.id, nome: p.nome };
+        const p = { id: uuid(), nome, criado_em: agoraIso(), pin: pin != null ? String(pin) : null, erros: 0, travado_ate: null }; c.perfis.push(p); return perfilPublico(p);
       },
       async renomear(id, nome) {
         await latencia(); exigirLicenca();
@@ -343,10 +563,64 @@
         if (sessao.perfilId === id) sessao.perfilId = null;
         return { ok: true };
       },
-      async escolher(id) {
+      // PIN conferido "na nuvem": 5 errados → travado 15 min. Sem internet só perfis sem PIN.
+      async escolher(id, pin) {
         await latencia(); exigirLicenca();
         const p = contaAtual().perfis.find((x) => x.id === id); if (!p) throw falha('Perfil não encontrado.', 'NAO_ENCONTRADO');
+        if (p.pin) {
+          if (pin == null || pin === '') throw falha('Este perfil pede o PIN.', 'PIN_NECESSARIO');
+          if (!/^\d{6}$/.test(String(pin))) throw falha('O PIN precisa ter 6 números.', 'PIN_INVALIDO');
+          if (p.travado_ate && Date.parse(p.travado_ate) > Date.now()) throw falha('Perfil travado por 15 minutos depois de 5 PINs errados.', 'PERFIL_TRAVADO', { travado_ate: p.travado_ate });
+          if (!sync.online) throw falha('Sem internet. Para usar um perfil com PIN é preciso estar conectado.', 'SEM_INTERNET');
+          if (String(pin) !== p.pin) {
+            p.erros += 1;
+            if (p.erros >= 5) { p.erros = 0; p.travado_ate = new Date(Date.now() + 15 * MIN).toISOString(); throw falha('Perfil travado por 15 minutos depois de 5 PINs errados.', 'PERFIL_TRAVADO', { travado_ate: p.travado_ate }); }
+            throw falha('PIN incorreto.', 'PIN_INCORRETO', { tentativas_restantes: 5 - p.erros });
+          }
+          p.erros = 0; p.travado_ate = null;
+        }
         sessao.perfilId = p.id; ultimoPerfil[contaAtual().usuario] = p.id; return estadoLogin();
+      },
+      // Criar (sem prova), trocar ou remover (PIN atual OU senha da conta).
+      async definirPin(id, { pin_novo, pin_atual, senha } = {}) {
+        await latencia(); exigirLicenca();
+        exigirInternet('Sem internet. Para mudar o PIN é preciso estar conectado.');
+        const c = contaAtual();
+        const p = c.perfis.find((x) => x.id === id); if (!p) throw falha('Perfil não encontrado.', 'NAO_ENCONTRADO');
+        if (pin_novo != null && !/^\d{6}$/.test(String(pin_novo))) throw falha('O PIN precisa ter 6 números.', 'PIN_INVALIDO');
+        if (p.pin) {
+          if (p.travado_ate && Date.parse(p.travado_ate) > Date.now() && senha == null) throw falha('Perfil travado por 15 minutos depois de 5 PINs errados.', 'PERFIL_TRAVADO', { travado_ate: p.travado_ate });
+          if (senha != null) { if (senha !== c.senha) throw falha('A senha da conta está incorreta.', 'SENHA_INCORRETA'); }
+          else if (pin_atual != null) {
+            if (String(pin_atual) !== p.pin) {
+              p.erros += 1;
+              if (p.erros >= 5) { p.erros = 0; p.travado_ate = new Date(Date.now() + 15 * MIN).toISOString(); throw falha('Perfil travado por 15 minutos depois de 5 PINs errados.', 'PERFIL_TRAVADO', { travado_ate: p.travado_ate }); }
+              throw falha('O PIN atual está incorreto.', 'PIN_INCORRETO', { tentativas_restantes: 5 - p.erros });
+            }
+          } else throw falha('Confirme com o PIN atual ou com a senha da conta.', 'DADOS_INVALIDOS');
+        }
+        p.pin = pin_novo != null ? String(pin_novo) : null; p.erros = 0; p.travado_ate = null;
+        emitirSync();
+        return { ok: true, tem_pin: !!p.pin };
+      },
+      async esqueciPin(id) {
+        await latencia();
+        exigirInternet('Sem internet. Conecte-se para receber o código.');
+        const c = contaAtual();
+        if (!c.perfis.some((x) => x.id === id)) throw falha('Perfil não encontrado.', 'NAO_ENCONTRADO');
+        if (!c.email || !c.email_verificado) throw falha('A conta ainda não tem um e-mail confirmado.', 'EMAIL_PENDENTE');
+        codigosPin[id] = novoCodigo(c.email); return respCodigo(codigosPin[id]);
+      },
+      async redefinirPin(id, { codigo, pin_novo } = {}) {
+        await latencia();
+        exigirInternet('Sem internet. Conecte-se para criar o PIN novo.');
+        const p = contaAtual().perfis.find((x) => x.id === id); if (!p) throw falha('Perfil não encontrado.', 'NAO_ENCONTRADO');
+        if (!/^\d{6}$/.test(String(pin_novo || ''))) throw falha('O PIN precisa ter 6 números.', 'PIN_INVALIDO');
+        conferirCodigo(codigosPin[id], codigo);
+        delete codigosPin[id];
+        p.pin = String(pin_novo); p.erros = 0; p.travado_ate = null;
+        emitirSync();
+        return { ok: true, tem_pin: true };
       },
       async atual() { await latencia(); const p = perfilAtual(); return p ? { id: p.id, nome: p.nome } : null; },
     },
@@ -363,6 +637,27 @@
         if (c.senha !== atual) throw falha('A senha atual está incorreta.', 'SENHA_INCORRETA');
         if (String(nova || '').length < 6) throw falha('A nova senha deve ter pelo menos 6 caracteres.', 'DADOS_INVALIDOS');
         c.senha = nova; return { ok: true };
+      },
+      // Só no principal: senha + código no e-mail NOVO; o antigo recebe um aviso.
+      async mudarEmail({ senha, email } = {}) {
+        await espera(250);
+        exigirInternet();
+        const c = contaAtual(); exigirPrincipal(c);
+        email = validarEmail(email);
+        if (senha !== c.senha) throw falha('A senha da conta está incorreta.', 'SENHA_INCORRETA');
+        c.trocaEmail = { email, cod: novoCodigo(email) };
+        return respCodigo(c.trocaEmail.cod);
+      },
+      async confirmarEmail({ codigo } = {}) {
+        await espera(250);
+        exigirInternet();
+        const c = contaAtual();
+        conferirCodigo(c.trocaEmail && c.trocaEmail.cod, codigo);
+        const antigo = c.email;
+        c.email = c.trocaEmail.email; c.email_verificado = true; c.trocaEmail = null;
+        if (antigo) mandarEmail(antigo, 'O e-mail da conta ' + c.usuario + ' foi trocado', `O e-mail da conta agora é ${mascarar(c.email)}. Se não foi você, fale com o suporte.`);
+        emitirSync();
+        return { conta: contaPublica(c) };
       },
     },
     cortes: {
@@ -445,7 +740,7 @@
       async agora() {
         await espera(600);
         if (!sync.online) return { ...estadoSync(), erro: 'SEM_INTERNET' }; // como o app: a rodada não lança erro, avisa em "erro"
-        if (limiteUsoDemo && contaAtual().aparelhos.filter((x) => !x.este && x.em_uso).length < 3) limiteUsoDemo = false; // abriu vaga
+        if (limiteUsoDemo && contaAtual().aparelhos.filter((x) => !ehEste(contaAtual(), x) && x.em_uso).length < 3) limiteUsoDemo = false; // abriu vaga
         if (limiteUsoDemo) { emitirSync(); return estadoSync(); }
         sync.pendentes = 0; sync.ultimaSync = agoraIso(); emitirSync(); return estadoSync();
       },
@@ -499,17 +794,73 @@
         return { ok: true, pago_ate: aprovarPagamento(c.usuario) };
       },
     },
+    // O principal vê todos e remove/bloqueia/desbloqueia os outros; os outros veem só a si mesmos.
     aparelhos: {
-      async listar() { await latencia(); return copia(contaAtual().aparelhos); },
+      async listar() {
+        await latencia(); exigirInternet();
+        const c = contaAtual(); const pr = ehPrincipal(c);
+        return c.aparelhos.filter((a) => pr || ehEste(c, a)).map((a) => ({ ...copia(a), este: ehEste(c, a), atual: ehEste(c, a), aprovado: true }));
+      },
       async remover(id) {
-        await latencia();
+        await latencia(); exigirInternet();
         const c = contaAtual(); const a = c.aparelhos.find((x) => x.id === id);
+        if (a && ehEste(c, a)) {
+          // Este computador sai da conta: a conta fecha aqui (a tela inicial aparece pelo evento).
+          c.aparelhos = c.aparelhos.filter((x) => x !== a); manter[c.usuario] = false;
+          encerrar('APARELHO_REMOVIDO', 'Este computador saiu da conta.');
+          return { ok: true, saiu: true };
+        }
+        exigirPrincipal(c);
         if (!a) throw falha('Computador não encontrado.', 'NAO_ENCONTRADO');
-        if (a.este) throw falha('Este é o computador que você está usando.', 'APARELHO_ATUAL');
         c.aparelhos = c.aparelhos.filter((x) => x.id !== id); return { ok: true };
+      },
+      async bloquear(id) {
+        await latencia(); exigirInternet();
+        const c = contaAtual(); exigirPrincipal(c);
+        const a = c.aparelhos.find((x) => x.id === id);
+        if (!a) throw falha('Computador não encontrado.', 'NAO_ENCONTRADO');
+        if (ehEste(c, a)) throw falha('Este é o computador que você está usando.', 'APARELHO_ATUAL');
+        c.aparelhos = c.aparelhos.filter((x) => x !== a);
+        c.bloqueados.unshift({ id: a.id, nome: a.nome, so: a.so || '', bloqueado_em: agoraIso() });
+        return { ok: true };
+      },
+      async bloqueados() { await latencia(); exigirInternet(); const c = contaAtual(); exigirPrincipal(c); return copia(c.bloqueados); },
+      async desbloquear(id) {
+        await latencia(); exigirInternet();
+        const c = contaAtual(); exigirPrincipal(c);
+        if (!c.bloqueados.some((b) => b.id === id)) throw falha('Computador não encontrado.', 'NAO_ENCONTRADO');
+        c.bloqueados = c.bloqueados.filter((b) => b.id !== id); return { ok: true };
+      },
+      // Tornar este computador o principal: senha + "Confirmar" no e-mail.
+      async pedirPrincipal({ senha } = {}) {
+        await espera(250); exigirInternet();
+        const c = contaAtual();
+        if (ehPrincipal(c)) throw falha('Este computador já é o principal.', 'JA_PRINCIPAL');
+        if (senha !== c.senha) throw falha('A senha da conta está incorreta.', 'SENHA_INCORRETA');
+        const expira = Date.now() + 30 * MIN; const esteId = c.esteId; let usado = false;
+        mandarEmail(c.email, 'Trocar o computador principal da conta ' + c.usuario,
+          'Pediram para ESTE-COMPUTADOR virar o computador principal. Se foi você, clique em "Confirmar".',
+          [{ texto: 'Confirmar', acao: () => {
+            if (usado || Date.now() > expira || !c.aparelhos.some((a) => a.id === esteId)) return 'Este link não vale mais.';
+            usado = true;
+            c.aparelhos.forEach((a) => { a.principal = a.id === esteId; });
+            if (sessao && sessao.usuario === c.usuario) emitirSync();
+            return 'Pronto: este computador agora é o principal.';
+          } }]);
+        return { email_mascarado: mascarar(c.email), expira_em: new Date(expira).toISOString() };
       },
     },
     admin: {
+      // Só ver: computadores de um cliente.
+      async aparelhos(conta_id) {
+        await espera(200);
+        if (!contaAtual().super_admin) throw falha('Acesso restrito.', 'PROIBIDO');
+        const real = Object.values(contas).find((c) => c.id === conta_id);
+        if (real) return { aparelhos: real.aparelhos.map((a) => copia(a)), bloqueados: copia(real.bloqueados), pedidos_pendentes: pendente && pendente.tipo === 'aprovacao' && pendente.usuario === real.usuario ? 1 : 0 };
+        const x = contasFicticias.find((c) => c.conta_id === conta_id);
+        if (!x) throw falha('Conta não encontrada.', 'NAO_ENCONTRADO');
+        return { aparelhos: Array.from({ length: x.aparelhos }, (_, i) => ({ id: x.conta_id + '-' + i, nome: 'COMPUTADOR-' + (i + 1), so: 'Windows 11', principal: i === 0, em_uso: false, ultimo_acesso: x.ultimo_acesso })), bloqueados: [], pedidos_pendentes: 0 };
+      },
       async clientes() {
         await espera(200);
         if (!contaAtual().super_admin) throw falha('Acesso restrito.', 'PROIBIDO');
@@ -576,7 +927,7 @@
   })();
 
   window.cc = cc;
-  console.info('[mock-cc] window.cc falso (v3) ativo — cenário:', cenario);
+  console.info('[mock-cc] window.cc falso (v4) ativo — cenário:', cenario);
 
   // ---------- Painel "Demonstração" (só existe no navegador, nunca no programa instalado) ----------
   // Permite testar o vencimento ao vivo sem mexer no endereço da página.
@@ -607,14 +958,87 @@
     const caixa = css(document.createElement('div'), { position: 'fixed', left: '14px', bottom: '14px', zIndex: '9999', fontFamily: 'system-ui, sans-serif', fontSize: '13px' });
     const botao = css(document.createElement('button'), { background: '#0b1320', color: '#fff', border: '1px solid #3a4a68', borderRadius: '20px', padding: '7px 14px', cursor: 'pointer', fontWeight: '600', boxShadow: '0 4px 14px rgba(11,19,32,.3)' });
     botao.type = 'button'; botao.textContent = 'Demonstração';
-    const menu = css(document.createElement('div'), { display: 'none', marginBottom: '8px', background: '#fff', color: '#0b1320', border: '1px solid #d5dde8', borderRadius: '12px', padding: '10px', width: '270px', boxShadow: '0 10px 30px rgba(11,19,32,.2)' });
+    const menu = css(document.createElement('div'), { display: 'none', marginBottom: '8px', background: '#fff', color: '#0b1320', border: '1px solid #d5dde8', borderRadius: '12px', padding: '10px', width: '300px', maxHeight: 'calc(100vh - 80px)', overflowY: 'auto', boxShadow: '0 10px 30px rgba(11,19,32,.2)' });
+    menu.className = 'demo-menu';
     const titulo = document.createElement('strong'); titulo.textContent = 'Testes da demonstração';
     const item = (texto, fn) => {
       const b = css(document.createElement('button'), { display: 'block', width: '100%', textAlign: 'left', marginTop: '6px', padding: '8px 10px', border: '1px solid #d5dde8', borderRadius: '8px', background: '#eef2f7', cursor: 'pointer', font: 'inherit', color: '#0b1320' });
       b.type = 'button'; b.textContent = texto; b.addEventListener('click', fn); return b;
     };
+    // Opção liga/desliga: o texto mostra o estado.
+    const alternar = (texto, chave, aoMudar) => {
+      const b = item('', () => { DEMO[chave] = !DEMO[chave]; mostrar(); if (aoMudar) aoMudar(DEMO[chave]); });
+      const mostrar = () => { b.textContent = `${texto}: ${DEMO[chave] ? 'LIGADO' : 'desligado'}`; b.setAttribute('aria-pressed', String(!!DEMO[chave])); };
+      mostrar(); return b;
+    };
+    const subtitulo = (t) => { const x = css(document.createElement('div'), { marginTop: '12px', fontWeight: '700', fontSize: '12px', textTransform: 'uppercase', letterSpacing: '.04em', color: '#5b6b85' }); x.textContent = t; return x; };
+
+    // "Caixa de entrada de teste": os e-mails que a nuvem mandou (código, Permitir/Bloquear, Confirmar).
+    const caixa1 = css(document.createElement('div'), { marginTop: '6px', display: 'flex', flexDirection: 'column', gap: '6px' });
+    caixa1.className = 'demo-caixa';
+    function desenharCaixaEntrada() {
+      caixa1.replaceChildren();
+      const novos = caixaEntrada.filter((e) => !e.lido).length;
+      botao.textContent = novos ? `Demonstração · ${novos} e-mail${novos > 1 ? 's' : ''} novo${novos > 1 ? 's' : ''}` : 'Demonstração';
+      if (!caixaEntrada.length) { const v = css(document.createElement('div'), { color: '#5b6b85', fontSize: '12px' }); v.textContent = 'Nenhum e-mail ainda. Os códigos e os pedidos de autorização aparecem aqui.'; caixa1.append(v); return; }
+      caixaEntrada.slice(0, 8).forEach((e) => {
+        const card = css(document.createElement('div'), { border: '1px solid #d5dde8', borderRadius: '8px', padding: '8px 10px', background: e.lido ? '#fff' : '#f4f8fd' });
+        card.className = 'demo-email';
+        const de = css(document.createElement('div'), { fontSize: '11.5px', color: '#5b6b85' });
+        de.textContent = `Para ${e.para} · ${new Date(e.quando).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`;
+        const as = css(document.createElement('div'), { fontWeight: '700', marginTop: '2px', overflowWrap: 'anywhere' }); as.textContent = e.assunto; as.className = 'demo-email-assunto';
+        const tx = css(document.createElement('div'), { fontSize: '12px', whiteSpace: 'pre-line', marginTop: '2px', color: '#26334a' }); tx.textContent = e.texto;
+        card.append(de, as, tx);
+        if (e.botoes.length) {
+          const linha = css(document.createElement('div'), { display: 'flex', gap: '6px', marginTop: '6px', flexWrap: 'wrap' });
+          e.botoes.forEach((bt) => {
+            const b = css(document.createElement('button'), { padding: '5px 10px', borderRadius: '6px', border: '1px solid ' + (bt.perigo ? '#c8312b' : '#0b1320'), background: bt.perigo ? '#fff' : '#0b1320', color: bt.perigo ? '#c8312b' : '#fff', cursor: 'pointer', font: 'inherit', fontWeight: '600' });
+            b.type = 'button'; b.textContent = bt.texto; b.className = 'demo-link';
+            b.addEventListener('click', () => { e.lido = true; const r = bt.acao(); avisoDemo(r); desenharCaixaEntrada(); });
+            linha.append(b);
+          });
+          card.append(linha);
+        }
+        card.addEventListener('mouseenter', () => { if (!e.lido) { e.lido = true; setTimeout(desenharCaixaEntrada, 1500); } });
+        caixa1.append(card);
+      });
+    }
+    aoMudarCaixa = desenharCaixaEntrada;
     css(estadoDemo, { marginTop: '8px', color: '#5b6b85', fontSize: '12px', minHeight: '16px' });
     menu.append(titulo,
+      subtitulo('Caixa de entrada de teste'), caixa1,
+      subtitulo('Segurança'),
+      alternar('Próximo login: computador novo (precisa de autorização)', 'computadorNovo', (l) => avisoDemo(l ? 'Saia da conta e entre de novo: o e-mail com "Permitir" chega na caixa de entrada acima.' : '')),
+      item('Este computador não é o principal', () => {
+        const c = sessao ? contas[sessao.usuario] : contas.boaesperanca;
+        const este = c.aparelhos.find((a) => ehEste(c, a));
+        if (!este) { avisoDemo('Este computador não está nesta conta.'); return; }
+        if (!este.principal) { c.aparelhos.forEach((a) => { a.principal = a === este; }); avisoDemo('Este computador voltou a ser o principal.'); }
+        else {
+          let outro = c.aparelhos.find((a) => !ehEste(c, a));
+          if (!outro) { outro = { id: 'ap-' + uuid().slice(0, 6), nome: 'ESCRITORIO-PC', so: 'Windows 11', criado_em: agoraIso(), ultimo_acesso: agoraIso(), em_uso: false }; c.aparelhos.push(outro); }
+          c.aparelhos.forEach((a) => { a.principal = a === outro; });
+          avisoDemo(`Agora "${outro.nome}" é o principal. Veja Configurações → Computadores.`);
+        }
+        emitirSync();
+      }),
+      alternar('Sem internet ao abrir', 'semInternetAbrir', (l) => avisoDemo(l ? 'Tente abrir uma conta (com ou sem "Manter conectado").' : '')),
+      item('Próximo login: conta antiga sem e-mail', () => { DEMO.contaSemEmail = true; avisoDemo('Saia da conta e entre de novo: o programa vai pedir o e-mail da empresa.'); }),
+      item('Outro computador bloqueou este', () => {
+        if (!sessao) { avisoDemo('Abra uma conta primeiro.'); return; }
+        const c = contas[sessao.usuario]; const este = c.aparelhos.find((a) => ehEste(c, a));
+        if (este) { c.aparelhos = c.aparelhos.filter((a) => a !== este); c.bloqueados.unshift({ id: este.id, nome: este.nome, so: este.so || '', bloqueado_em: agoraIso() }); if (este.principal && c.aparelhos[0]) c.aparelhos[0].principal = true; }
+        manter[c.usuario] = false;
+        encerrar('APARELHO_BLOQUEADO', 'Este computador foi bloqueado pelo computador principal da conta.');
+        avisoDemo('Para usar esta conta de novo aqui, recomece a demonstração.');
+      }),
+      item('Senha trocada em outro computador', () => {
+        if (!sessao) { avisoDemo('Abra uma conta primeiro.'); return; }
+        manter[sessao.usuario] = false;
+        encerrar('SESSAO_EXPIRADA', 'A senha foi trocada. Entre de novo.');
+        avisoDemo('Na demonstração a senha continua a mesma.');
+      }),
+      subtitulo('Assinatura e uso'),
       item('Fazer a assinatura vencer agora', () => { clearTimeout(timerDemo); vencerAgora(); }),
       item('Fazer vencer em 10 segundos', () => {
         if (!sessao) { avisoDemo('Abra uma conta primeiro.'); return; }
@@ -633,15 +1057,15 @@
         if (!sessao) { avisoDemo('Abra uma conta primeiro.'); return; }
         const c = contas[sessao.usuario]; if (c.super_admin) { avisoDemo('A conta do admin não tem limite. Abra a conta de um cliente.'); return; }
         const outros = ['ESCRITORIO-PC', 'NOTEBOOK-KATIA', 'CAIXA-LOJA'];
-        c.aparelhos = c.aparelhos.filter((a) => a.este).map((a) => ({ ...a, em_uso: false }))
-          .concat(outros.map((nome, i) => ({ id: 'demo' + i, nome, ultimo_acesso: new Date(Date.now() - (i + 1) * 20e3).toISOString(), este: false, em_uso: true })));
+        c.aparelhos = c.aparelhos.filter((a) => ehEste(c, a)).map((a) => ({ ...a, em_uso: false, principal: true }))
+          .concat(outros.map((nome, i) => ({ id: 'demo' + i, nome, so: 'Windows 11', principal: false, ultimo_acesso: new Date(Date.now() - (i + 1) * 20e3).toISOString(), em_uso: true })));
         limiteUsoDemo = true; emitirSync(); avisoDemo('Este é o 4º computador: veja a tela de espera.');
       }),
       item('Fechar o programa em um dos outros', () => {
         if (!sessao) { avisoDemo('Abra uma conta primeiro.'); return; }
-        const c = contas[sessao.usuario]; const outro = c.aparelhos.find((a) => !a.este && a.em_uso);
+        const c = contas[sessao.usuario]; const outro = c.aparelhos.find((a) => !ehEste(c, a) && a.em_uso);
         if (!outro || !limiteUsoDemo) { avisoDemo('Use antes "Simular 3 outros computadores usando a conta".'); return; }
-        outro.em_uso = false; c.aparelhos.forEach((a) => { if (a.este) a.em_uso = true; });
+        outro.em_uso = false; c.aparelhos.forEach((a) => { if (ehEste(c, a)) a.em_uso = true; });
         avisoDemo(`"${outro.nome}" fechou o programa. Esta tela libera na próxima sincronização (ou em "Tentar agora").`);
         setTimeout(() => { limiteUsoDemo = false; emitirSync(); }, 3000);
       }),
@@ -661,6 +1085,7 @@
       item('Recomeçar a demonstração', () => location.reload()),
       estadoDemo);
     botao.addEventListener('click', () => { menu.style.display = menu.style.display === 'none' ? 'block' : 'none'; });
+    desenharCaixaEntrada();
     caixa.append(menu, botao);
     document.body.appendChild(caixa);
     // O alerta de vencimento (canto de baixo, à esquerda) sobe para cima deste botão (ver style.css).

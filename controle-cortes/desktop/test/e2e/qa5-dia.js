@@ -135,7 +135,7 @@ async function overflow(w) {
     // editar: a data de saída não aparece (é o dia da baixa); a entrada muda para 6 dias atrás → ficou 6 dias
     await w.click('.modal button:has-text("Editar")');
     await w.waitForSelector('#f-editar-corte');
-    if (!(await w.$('.modal [name=data_saida]')) && (await w.$$('.modal .data-txt')).length === 1) R.ok('editar: sem campo de data de saída'); else R.bug('editar: ainda tem data de saída');
+    if (!(await w.$('.modal [name=data_saida]')) && (await w.$$eval('.modal .data-txt', (l) => l.filter((x) => !x.closest('.validade')).length)) === 1) R.ok('editar: sem campo de data de saída'); else R.bug('editar: ainda tem data de saída');
     const txtEnt = w.locator('.modal .campo:has-text("Data de entrada") .data-txt');
     await txtEnt.focus(); await k.press('Control+A'); await k.type(br(diasAtras(6)).replace(/\//g, ''));
     await k.press('Enter');

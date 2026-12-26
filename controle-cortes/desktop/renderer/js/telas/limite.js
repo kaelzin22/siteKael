@@ -21,14 +21,14 @@
       h('header', { class: 'perfis-topo' },
         h('div', { class: 'marca marca-escura' }, h('span', { class: 'marca-ic' }, UI.logo(30)), h('span', { class: 'marca-nome', text: UI.NOME_APP })),
         h('div', { class: 'perfis-topo-dir' }, chip,
-          botao({ texto: 'Sair da conta', icone: 'sair', classe: 'btn-sec', aoClicar: () => UI.app.sairDaConta() }))),
+          botao({ texto: 'Sair da conta', icone: 'sair', classe: 'btn-sec', aoClicar: () => UI.app.pedirSairDaConta() }))),
       h('main', { class: 'perfis-meio' },
         h('div', { class: 'limite-uso-cartao' },
           h('div', { class: 'limite-uso-ic' }, icone('notebook', 30)),
           h('h1', { text: '3 computadores já estão usando a conta' }),
           h('p', { class: 'limite-uso-sub', text: 'A conta pode estar em até 5 computadores, mas só 3 podem usar ao mesmo tempo.' }),
           h('ol', { class: 'limite-passos' },
-            passo(1, 'Feche o BN ESTOQUE em um dos computadores abaixo (ou use "Sair da conta" nele).'),
+            passo(1, 'Feche o BN ESTOQUE em um dos computadores que estão usando a conta (ou use "Sair da conta" nele).'),
             passo(2, 'Esta tela libera sozinha em até 30 segundos — ou clique em "Tentar agora".')),
           h('div', { class: 'limite-uso-usando' }, h('strong', { text: 'Usando agora' }), lista),
           h('div', { class: 'limite-uso-acoes' }, bTentar)))));
@@ -40,6 +40,12 @@
       if (!vivo) return;
       limpar(lista);
       const usando = Array.isArray(l) ? l.filter((a) => a.em_uso && !(a.este || a.atual)) : [];
+      // Só o computador principal vê os outros (QA 17): aqui a lista volta só com este computador.
+      const ehPrincipal = Array.isArray(l) && l.some((a) => (a.este || a.atual) && a.principal);
+      if (Array.isArray(l) && !ehPrincipal && !usando.length) {
+        lista.appendChild(h('li', { class: 'limite-uso-vazio', text: 'Só o computador principal da conta vê quais computadores estão usando agora.' }));
+        return;
+      }
       if (!usando.length) { lista.appendChild(h('li', { class: 'limite-uso-vazio', text: Array.isArray(l) ? 'Nenhum outro computador usando agora. Clique em "Tentar agora".' : 'Sem internet para ver os computadores.' })); return; }
       usando.forEach((a) => lista.appendChild(h('li', null, icone('notebook', 17),
         h('span', { class: 'limite-uso-nome', text: a.nome || 'Computador' }),

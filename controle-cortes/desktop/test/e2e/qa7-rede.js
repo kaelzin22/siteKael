@@ -97,9 +97,16 @@ const syncTxt = (w) => w.evaluate(() => { const b = document.querySelector('.syn
     await w.fill('.modal-login [name=senha]', 'errada1'); await w.keyboard.press('Enter');
     await w.waitForSelector('.modal-login .msg-erro:not([hidden])', { timeout: 15000 }).catch(() => {});
     R.info('senha errada sem internet: "' + await w.evaluate(() => { const e = document.querySelector('.modal-login .msg-erro:not([hidden])'); return e ? e.textContent : '(nada)'; }) + '"');
+    // QA 17: abrir a conta precisa de internet — nem a senha certa abre; "Tentar de novo" com a internet de volta abre
     await w.fill('.modal-login [name=senha]', SENHA); await w.keyboard.press('Enter');
+    await w.waitForFunction(() => /Sem internet\. Para abrir a conta é preciso estar conectado\./.test(document.querySelector('.modal-login').textContent), null, { timeout: 15000 })
+      .then(() => R.ok('senha certa sem internet: a conta não abre ("Sem internet. Para abrir a conta é preciso estar conectado.")'), async () => R.bug('senha certa sem internet: fase ' + await L.fase(B)));
+    px.modo = 'ok';
+    await w.click('.modal-login button:has-text("Tentar de novo")');
     await L.esperarFase(B, 'perfis', 20000);
     await L.escolherPerfil(B, 'Ana');
+    px.modo = 'fora'; // a internet cai depois de abrir: o programa continua funcionando
+    await w.evaluate(() => window.cc.sync.agora()).catch(() => {});
     await L.esperar(800);
     R.info('sync sem internet: "' + await syncTxt(w) + '"');
     await limparToasts(w);
@@ -177,6 +184,7 @@ const syncTxt = (w) => w.evaluate(() => { const b = document.querySelector('.syn
     await w.fill('.reg-form [name=cliente]', 'Digitando'); // formulário em andamento
     await w.click('.mov-linha >> nth=0'); await w.waitForSelector('.modal .detalhe');
     await w.click('.modal button:has-text("Editar")'); await w.waitForSelector('.modal form.form-corte-editar');
+    await L.tornarPrincipalApi(amb, U, SENHA, tok.token); // QA 17: só o computador principal remove os outros
     const aps = await L.api(amb, 'GET', '/v1/aparelhos', null, tok.token);
     const este = aps.corpo.find((a) => a.nome !== 'conferir' && a.em_uso) || aps.corpo.find((a) => a.nome !== 'conferir');
     const rm = await L.api(amb, 'DELETE', '/v1/aparelhos/' + este.id, null, tok.token);

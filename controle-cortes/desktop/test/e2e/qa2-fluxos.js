@@ -206,9 +206,9 @@ async function registrarCorteUI(pc, cliente, ref, pecas, valor) {
     await L.esperar(800);
     const rows = await A.w.$$('.aparelho');
     let removido = false;
-    for (const r of rows) { const b = await r.$('button:has-text("Remover")'); if (b) { await b.click(); await A.w.click('.modal button:has-text("Desconectar")'); removido = true; break; } }
+    for (const r of rows) { const b = await r.$('button:has-text("Remover")'); if (b) { await b.click(); await A.w.click('.modal button:has-text("Remover")'); removido = true; break; } }
     if (!removido) throw new Error('não achou computador para remover');
-    await A.w.waitForSelector('.toast:has-text("Computador desconectado")', { timeout: 8000 });
+    await A.w.waitForSelector('.toast:has-text("Computador removido")', { timeout: 8000 });
     const tr = await L.esperarFase(B, 'inicial', 45000).catch(() => -1);
     if (tr >= 0) R.ok(`B removido em A → B foi para a tela inicial em ${tr} ms`); else R.bug('B removido mas continua em ' + await L.fase(B));
     const rr = await B.w.evaluate(() => window.cc.cortes.pesquisar({}).then(() => 'PERMITIU', (e) => e.codigo));

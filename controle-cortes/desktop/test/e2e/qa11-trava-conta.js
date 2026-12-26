@@ -27,8 +27,8 @@ const erroVisivel = (w, sel) => w.evaluate((s) => { const e = document.querySele
     // Cria as duas contas neste computador, com 1 corte cada.
     let A = await L.abrir(amb, 'A');
     for (const [i, c] of CONTAS.entries()) {
-      if (i > 0) { await A.w.click('.perfil-mais'); await A.w.click('.opcao:has-text("Criar conta nova")'); await A.w.waitForSelector('form.form-auth [name=nome]'); await A.w.fill('[name=nome]', c.nome); await A.w.fill('[name=usuario]', c.u); await A.w.fill('[name=senha]', SENHA); await A.w.fill('[name=senha2]', SENHA); await A.w.click('button:has-text("Criar conta e continuar")'); }
-      else await L.registrarUI(A, c.nome, c.u, SENHA);
+      if (i > 0) await A.w.click('.perfil-mais'); // "Criar conta nova" (QA 17: + e-mail e código, pelo registrarUI)
+      await L.registrarUI(A, c.nome, c.u, SENHA);
       await L.esperarFase(A, 'pagamento').catch(async () => { throw new Error('registrar ' + c.u + ': ' + await erroVisivel(A.w, '.msg-erro')); });
       await A.w.click('button:has-text("Simular pagamento (teste)")');
       await L.escolherPerfil(A, 'Ana');

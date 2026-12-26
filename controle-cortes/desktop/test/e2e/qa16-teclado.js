@@ -34,6 +34,7 @@ const foco = (w) => w.evaluate(() => { const a = document.activeElement; return 
     const w = P.w; const k = (x) => w.keyboard.press(x);
     await L.entrarUI(P, UA, SENHA);
     await L.escolherPerfil(P, 'Ana');
+    await L.tornarPrincipal(P, UA, SENHA); // QA 17: só o computador principal vê e remove os outros
     const hoje = await w.evaluate(() => window.UI.hoje());
     const ontem = L.diaAntes(hoje, 1);
     await w.evaluate(async (d) => {

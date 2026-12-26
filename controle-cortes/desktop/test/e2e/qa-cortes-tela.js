@@ -2,7 +2,7 @@
 // QA de ponta a ponta (app Electron REAL via Playwright): Home (registro e últimos movimentos), Pesquisa,
 // Detalhe do corte e Estoque. Fora do `npm test`.
 // Rodar (com a nuvem em modo teste já no ar):
-//   cd nuvem && PORT=4103 DATA_DIR=/tmp/qa-cortes/nuvem ASAAS_API_KEY= node server.js
+//   cd desktop && PORT=4103 DATA_DIR=/tmp/qa-cortes/nuvem node test/e2e/nuvem-e2e.js   (e-mails em arquivo)
 //   cd desktop && QA_DIR=/tmp/qa-cortes QA_PORTA=4103 xvfb-run -a node test/e2e/qa-cortes-tela.js
 const path = require('node:path');
 const fs = require('node:fs');
@@ -16,6 +16,7 @@ const QA_DIR = process.env.QA_DIR || '/tmp/qa-cortes';
 const URL_NUVEM = `http://localhost:${Number(process.env.QA_PORTA || 4103)}`;
 const DATA_NUVEM = process.env.QA_NUVEM_DIR || path.join(QA_DIR, 'nuvem');
 const SHOTS = path.join(QA_DIR, 'shots'); fs.mkdirSync(SHOTS, { recursive: true });
+const L2 = require('./qa2-lib'); // códigos do e-mail (QA 17)
 
 async function api(m, rota, corpo, tok) {
   const r = await fetch(URL_NUVEM + rota, { method: m, headers: { 'Content-Type': 'application/json', ...(tok ? { Authorization: 'Bearer ' + tok } : {}) }, body: corpo ? JSON.stringify(corpo) : undefined });
@@ -41,11 +42,15 @@ const diaRel = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return
     const usuario = 'qa_ct_' + Date.now().toString(36), senha = 'abc12345';
     await w.click('button:has-text("Criar conta")');
     await w.fill('[name=nome]', 'Lavanderia QA'); await w.fill('[name=usuario]', usuario); await w.fill('[name=senha]', senha); await w.fill('[name=senha2]', senha);
+    await w.fill('[name=email]', L2.emailDe(usuario)); // QA 17: e-mail da empresa + código
     await w.click('button:has-text("Criar conta e continuar")');
+    await w.waitForSelector('form.form-auth [name=codigo]', { timeout: 15000 });
+    await w.fill('form.form-auth [name=codigo]', await L2.ultimoCodigo({ url: URL_NUVEM }, L2.emailDe(usuario)));
     // A conta só existe na nuvem quando a tela de pagamento abre (com a máquina ocupada 1,5 s fixos não bastavam).
     await w.waitForFunction(() => window.UI.app.estado.fase === 'pagamento', null, { timeout: 20000 });
-    const s = await api('POST', '/v1/entrar', { usuario, senha, device_id: crypto.randomUUID(), device_nome: 'qa-script' });
-    await api('POST', '/v1/pagamento/simular', {}, s.access_token);
+    await w.click('button:has-text("Simular pagamento (teste)")');
+    // Sessão de "outro computador" pela API (para semear cortes); o computador novo é autorizado pelo e-mail.
+    const s = (await L2.api({ url: URL_NUVEM }, 'POST', '/v1/entrar', { usuario, senha, device_id: crypto.randomUUID(), device_nome: 'qa-script' })).corpo;
     await w.waitForSelector('text=Crie o primeiro perfil', { timeout: 15000 });
     await w.fill('[name=nome]', 'Moacir'); await w.click('button:has-text("Criar perfil")');
     await w.click('.perfil-nome:has-text("Moacir")'); // espera a lista de perfis (em vez de 1,2 s fixos)

@@ -120,12 +120,18 @@ async function conferir(pc, amb, onde) {
     const ordem = [];
     await w.keyboard.type('Conta Teclado');
     await k('Tab'); ordem.push(await foco(w)); await w.keyboard.type(U);
+    await k('Tab'); ordem.push(await foco(w)); await w.keyboard.type(L.emailDe(U)); // QA 17: e-mail da empresa
     await k('Tab'); ordem.push(await foco(w)); await w.keyboard.type(SENHA);
     await k('Tab'); ordem.push(await foco(w)); await w.keyboard.type(SENHA);
+    await k('Tab'); ordem.push(await foco(w)); // "Manter conectado neste computador"
     await k('Tab'); ordem.push(await foco(w));
-    R[/\[usuario\]/.test(ordem[0]) && /\[senha\]/.test(ordem[1]) && /\[senha2\]/.test(ordem[2]) && /Criar conta e continuar/.test(ordem[3]) ? 'ok' : 'bug']('criar conta: ordem do Tab ' + ordem.join(' → '));
+    R[/\[usuario\]/.test(ordem[0]) && /\[email\]/.test(ordem[1]) && /\[senha\]/.test(ordem[2]) && /\[senha2\]/.test(ordem[3]) && /\[manter\]/.test(ordem[4]) && /Criar conta e continuar/.test(ordem[5]) ? 'ok' : 'bug']('criar conta: ordem do Tab ' + ordem.join(' → '));
     if (ordem.some((x) => /FORA DA JANELA/.test(x))) R.bug('criar conta a 560: um campo focado ficou fora da janela: ' + ordem.join(' → '));
     await k('Enter');
+    await w.waitForSelector('form.form-auth [name=codigo]', { timeout: 15000 });
+    await conferir(P, amb, 'codigo-email');
+    f = await foco(w); R[/\[codigo\]/.test(f) ? 'ok' : 'bug']('código do e-mail: foco no campo do código (' + f + ')');
+    await w.keyboard.type(await L.ultimoCodigo(amb, L.emailDe(U))); // o 6º número envia
     await L.esperarFase(P, 'pagamento', 15000);
     await w.waitForSelector('button:has-text("Simular pagamento (teste)")');
     await conferir(P, amb, 'pagamento-escolha');

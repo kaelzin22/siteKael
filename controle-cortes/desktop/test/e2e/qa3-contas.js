@@ -118,13 +118,7 @@ async function config(pc, secao) {
 
     // ---------- 2ª conta (Y) no mesmo computador ----------
     await w.click('.perfil-mais');
-    await w.click('.opcao:has-text("Criar conta nova")');
-    await w.waitForSelector('form.form-auth [name=nome]');
-    await w.fill('[name=nome]', 'Conta Ypsilon');
-    await w.fill('[name=usuario]', UY);
-    await w.fill('[name=senha]', SENHA);
-    await w.fill('[name=senha2]', SENHA);
-    await w.click('button:has-text("Criar conta e continuar")');
+    await L.registrarUI(A, 'Conta Ypsilon', UY, SENHA); // "Criar conta nova" (QA 17: + e-mail e código)
     await L.esperarFase(A, 'pagamento');
     await w.click('button:has-text("Simular pagamento (teste)")');
     await L.esperarFase(A, 'perfis', 20000);

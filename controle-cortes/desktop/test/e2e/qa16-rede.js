@@ -60,6 +60,7 @@ const limparToasts = (w) => w.evaluate(() => document.querySelectorAll('.toast')
     const w = P.w;
     await L.entrarUI(P, U, SENHA);
     await L.escolherPerfil(P, 'Ana');
+    await L.tornarPrincipal(P, U, SENHA); // QA 17: só o computador principal vê e remove os outros
     const hist = () => w.$eval('.historico', (x) => x.textContent.trim().replace(/\s+/g, ' ').slice(0, 110));
 
     // ---------- 1) Assinatura sem internet ----------
@@ -103,14 +104,14 @@ const limparToasts = (w) => w.evaluate(() => document.querySelectorAll('.toast')
     await w.waitForSelector('.aparelho:has-text("PC-VELHO")');
     px.modo = 'trava';
     await w.click('.aparelho:has-text("PC-VELHO") button:has-text("Remover")');
-    await w.click('.modal button:has-text("Desconectar")');
+    await w.click('.modal button:has-text("Remover")');
     await w.waitForFunction(() => document.querySelectorAll('.toast').length > 0, null, { timeout: 15000 }).catch(() => {});
     const t3 = await erros(w);
     R[t3.length === 1 && /conex|internet/i.test(t3[0]) ? 'ok' : 'bug'](`remover com a nuvem travada: ${JSON.stringify(t3)}`);
     px.modo = 'ok';
     await limparToasts(w);
     await w.click('.aparelho:has-text("PC-VELHO") button:has-text("Remover")');
-    await w.click('.modal button:has-text("Desconectar")');
+    await w.click('.modal button:has-text("Remover")');
     await w.waitForFunction(() => ![...document.querySelectorAll('.aparelho strong')].some((x) => /PC-VELHO/.test(x.textContent)), null, { timeout: 15000 })
       .then(() => R.ok('internet de volta: "Remover" de novo tira o PC-VELHO da lista'), () => R.bug('internet de volta: PC-VELHO continua na lista'));
 

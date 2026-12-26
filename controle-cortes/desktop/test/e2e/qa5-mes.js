@@ -45,6 +45,7 @@ const CLIENTES = ['José', 'Jose', 'JOSÉ LTDA', 'Confecções Ária', 'Maria da
     await w.focus('[name=nome]');
     await k.type(CONTA); await k.press('Tab');
     await k.type('boa esp'); await k.press('Tab'); // erro: espaço no usuário
+    await k.type(L.emailDe(U)); await k.press('Tab'); // QA 17: e-mail da empresa
     await k.type(SENHA); await k.press('Tab');
     await k.type(SENHA + 'x'); // erro: confirmação diferente
     await k.press('Enter');
@@ -58,6 +59,9 @@ const CLIENTES = ['José', 'Jose', 'JOSÉ LTDA', 'Confecções Ária', 'Maria da
     if (/não são iguais/.test(msg)) R.ok('registro: senhas diferentes recusadas'); else R.bug('registro: msg senha = ' + msg);
     await w.fill('[name=senha2]', SENHA);
     await k.press('Enter');
+    await w.waitForSelector('form.form-auth [name=codigo]'); // QA 17: código no e-mail (digitado; o 6º envia)
+    await w.focus('form.form-auth [name=codigo]');
+    await k.type(await L.ultimoCodigo(amb, L.emailDe(U)));
     await L.esperarFase(A, 'pagamento');
     await w.waitForSelector('form.form-pag');
     const titPag = await w.textContent('.pag-h1');
@@ -135,7 +139,7 @@ const CLIENTES = ['José', 'Jose', 'JOSÉ LTDA', 'Confecções Ária', 'Maria da
     await k.press('Control+A'); await k.type(br(diasAtras(30)).replace(/\//g, ''));
     const totalTela = limpo(await w.textContent('.reg-total-valor'));
     const detTela = limpo(await w.textContent('.reg-total-det'));
-    if (totalTela === 'R$ 300,00' && detTela === '120 peças × R$ 2,50') R.ok('Home: total ao vivo ' + totalTela + ' (' + detTela + ')'); else R.bug(`Home total: ${totalTela} / ${detTela}`);
+    if (totalTela === 'R$ 300,00' && detTela === '120 itens × R$ 2,50') R.ok('Home: total ao vivo ' + totalTela + ' (' + detTela + ')'); else R.bug(`Home total: ${totalTela} / ${detTela}`);
     await k.press('Enter');
     await w.waitForSelector('.toast:has-text("Entrada registrada")');
     // conferir pelo id depois; 1 peça → singular?
@@ -146,7 +150,7 @@ const CLIENTES = ['José', 'Jose', 'JOSÉ LTDA', 'Confecções Ária', 'Maria da
     await w.focus('.reg-form [name=total_pecas]'); await k.type('1');
     await w.focus('.reg-form [name=valor_peca]'); await k.type('3');
     const det1 = limpo(await w.textContent('.reg-total-det'));
-    if (det1 === '1 peça × R$ 3,00') R.ok('Home: "1 peça" no singular'); else R.bug('Home: texto do total com 1 peça = "' + det1 + '"');
+    if (det1 === '1 item × R$ 3,00') R.ok('Home: "1 peça" no singular'); else R.bug('Home: texto do total com 1 peça = "' + det1 + '"');
     await w.click('.reg-form .link-claro'); // Limpar campos
     // valor "12.50" (ponto decimal) e "1.234" (milhar)
     await lancarTeclado({ cliente: 'JOSÉ LTDA', ref: 'BER-10', pecas: '40', valor: '12.50', data: br(diasAtras(28)) });
@@ -220,7 +224,7 @@ const CLIENTES = ['José', 'Jose', 'JOSÉ LTDA', 'Confecções Ária', 'Maria da
     await w.click('.tab-pesquisa .tabela-linha');
     await w.waitForSelector('.modal .caixa-baixa');
     const det = limpo(await w.textContent('.modal .info-grade'));
-    if (/Valor por peça\s*R\$ 1\.234,00/.test(det) && /Valor total\s*R\$ 3\.702,00/.test(det) && /Lançado por\s*Moacir/.test(det)) R.ok('detalhe VES-7: R$ 1.234,00 × 3 = R$ 3.702,00, lançado por Moacir'); else R.bug('detalhe VES-7: ' + det);
+    if (/Valor por item\s*R\$ 1\.234,00/.test(det) && /Valor total\s*R\$ 3\.702,00/.test(det) && /Lançado por\s*Moacir/.test(det)) R.ok('detalhe VES-7: R$ 1.234,00 × 3 = R$ 3.702,00, lançado por Moacir'); else R.bug('detalhe VES-7: ' + det);
     const diasDet = limpo(await w.textContent('.modal .detalhe-dias'));
     if (diasDet === 'Há 27 dias em estoque') R.ok('detalhe: ' + diasDet); else R.bug('detalhe dias: ' + diasDet);
     if (/Cliente pediu urgência/.test(await w.textContent('.modal .detalhe-obs'))) R.ok('detalhe: observação'); else R.bug('detalhe sem observação');
@@ -261,7 +265,7 @@ const CLIENTES = ['José', 'Jose', 'JOSÉ LTDA', 'Confecções Ária', 'Maria da
     const grupos = new Map();
     for (const c of emEst) { const g = grupos.get(norm(c.cliente)) || { cortes: 0, pecas: 0, valor: 0 }; g.cortes++; g.pecas += c.pecas; g.valor += c.pecas * c.valor; grupos.set(norm(c.cliente), g); }
     const stats = await w.$$eval('.stat', (l) => l.map((s) => [s.querySelector('.stat-valor').textContent, s.querySelector('.stat-det').textContent]).map((x) => x.map((t) => t.replace(/\u00a0/g, ' '))));
-    const espStats = [[num(emEst.length), `de ${grupos.size} clientes`], [num(pecas), `média de ${num(Math.round(pecas / emEst.length))} por corte`], [real(valor), `média de ${real(Math.round(valor / pecas))} por peça`]];
+    const espStats = [[num(emEst.length), `de ${grupos.size} clientes`], [num(pecas), `média de ${num(Math.round(pecas / emEst.length))} por produto`], [real(valor), `média de ${real(Math.round(valor / pecas))} por item`]];
     if (JSON.stringify(stats.map((s) => s[0])) === JSON.stringify(espStats.map((s) => s[0]))) R.ok('Estoque cards: ' + stats.map((s) => s[0]).join(' / ')); else R.bug('Estoque cards: ' + JSON.stringify(stats) + ' esperado ' + JSON.stringify(espStats));
     if (stats[1][1] === espStats[1][1] && stats[2][1] === espStats[2][1]) R.ok('Estoque médias: ' + stats[1][1] + ' / ' + stats[2][1]); else R.bug('médias: ' + JSON.stringify(stats));
     R.info('Estoque detalhe clientes: "' + stats[0][1] + '"');
@@ -298,7 +302,7 @@ const CLIENTES = ['José', 'Jose', 'JOSÉ LTDA', 'Confecções Ária', 'Maria da
     const nomeSel = limpo(await w.textContent('.porcli-linha.sel .porcli-nome'));
     const g = grupos.get(norm(nomeSel));
     const nLinhasF = await w.$$eval('.tab-estoque .tabela-linha', (l) => l.length);
-    const espF = `${g.cortes} ${g.cortes === 1 ? 'corte' : 'cortes'} · ${num(g.pecas)} ${g.pecas === 1 ? 'peça' : 'peças'} · ${real(g.valor)}`;
+    const espF = `${g.cortes} ${g.cortes === 1 ? 'produto' : 'produtos'} · ${num(g.pecas)} ${g.pecas === 1 ? 'item' : 'itens'} · ${real(g.valor)}`;
     if (nLinhasF === g.cortes && filtro.startsWith(espF)) R.ok(`filtro ${nomeSel}: ${filtro}`); else R.bug(`filtro ${nomeSel}: "${filtro}" linhas ${nLinhasF}, esperado "${espF}"`);
     const subL = limpo(await w.textContent('.tabela-cartao .cartao-topo p'));
     R.info('sub lista filtrada: ' + subL);
