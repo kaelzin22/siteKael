@@ -466,7 +466,7 @@ button.tabela-linha:hover .mov-seta { color: var(--noite); transform: translateX
 .venc-cont-vencido { color: var(--vermelho); }
 .venc-cont-perto { color: var(--ambar); }
 .seg-vista { flex-shrink: 0; }
-.tab-clientes .tabela-cab, .tab-clientes .tabela-linha { grid-template-columns: minmax(0, 1.8fr) 100px 118px 124px 176px 300px; }
+.tab-clientes .tabela-cab, .tab-clientes .tabela-linha { grid-template-columns: minmax(0, 1.8fr) 114px 118px 124px 176px 300px; } /* Situação: cabe "Teste grátis" */
 .tab-clientes .tabela-cab span:last-child { text-align: right; }
 .tab-clientes .tabela-linha { min-height: 74px; padding-top: 10px; padding-bottom: 10px; align-items: center; }
 .linha-estatica { cursor: default; }
@@ -573,7 +573,7 @@ button.tabela-linha:hover .mov-seta { color: var(--noite); transform: translateX
 .filtro-x:hover { border-color: var(--cinza); color: var(--texto); }
 
 /* ---------------- CLIENTES (admin) ---------------- */
-.stats-claros { grid-template-columns: repeat(5, 1fr); gap: 12px; }
+.stats-claros { grid-template-columns: repeat(6, 1fr); gap: 12px; }
 .stat-claro { display: flex; align-items: center; gap: 12px; background: #fff; border: 1px solid var(--borda-2); border-radius: 14px; padding: 14px 16px; box-shadow: var(--sombra); }
 .stat-claro .stat-ic { background: var(--fundo); color: var(--noite); }
 .stat-claro > div { display: flex; flex-direction: column; }
@@ -818,9 +818,9 @@ button.tabela-linha:hover .mov-seta { color: var(--noite); transform: translateX
   .tab-estoque .tabela-cab, .tab-estoque .tabela-linha { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) 92px 150px 64px 122px 112px 16px; gap: 10px; padding: 0 18px; }
   .tab-validade .tabela-cab, .tab-validade .tabela-linha { grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) 84px 88px 138px 44px 112px 108px 14px; gap: 10px; padding: 0 18px; }
   .venc-contadores { padding: 10px 18px; }
-  .tab-clientes .tabela-cab, .tab-clientes .tabela-linha { grid-template-columns: minmax(0, 1.6fr) 92px 110px 116px 160px 288px; gap: 10px; padding-left: 18px; padding-right: 18px; }
+  .tab-clientes .tabela-cab, .tab-clientes .tabela-linha { grid-template-columns: minmax(0, 1.6fr) 112px 110px 116px 160px 288px; gap: 10px; padding-left: 18px; padding-right: 18px; }
   .stats-claros { gap: 10px; }
-  .busca-admin { width: 240px; }
+  .busca-admin { width: 312px; } /* o texto "Buscar conta, usuário ou perfil" cabe inteiro */
   .config { grid-template-columns: 240px 1fr; }
   .pag-grade { grid-template-columns: 300px 1fr; }
   .assin-topo { grid-template-columns: 1fr; }
@@ -835,7 +835,7 @@ button.tabela-linha:hover .mov-seta { color: var(--noite); transform: translateX
   .sync { padding: 0 10px; }
   .tab-clientes .tabela-cab span:nth-child(5), .tab-clientes .tabela-linha > span:nth-child(5) { display: none !important; }
   .conta-uso { display: block !important; }
-  .tab-clientes .tabela-cab, .tab-clientes .tabela-linha { grid-template-columns: minmax(0, 1.6fr) 92px 110px 122px 288px; }
+  .tab-clientes .tabela-cab, .tab-clientes .tabela-linha { grid-template-columns: minmax(0, 1.6fr) 112px 110px 122px 288px; }
   .barra-perfil { max-width: 190px; }
   /* Admin tem 4 abas: a 1024 px a barra não cabe. "Configurações" fica só com o ícone (o título continua). */
   .barra-admin .aba-config > span { display: none; }

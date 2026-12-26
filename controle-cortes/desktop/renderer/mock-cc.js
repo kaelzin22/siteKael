@@ -709,7 +709,7 @@
       async darBaixa(id) {
         await latencia(); const p = exigirPerfil();
         const c = achar(id);
-        if (c.data_saida) throw falha('Esse produto já saiu.', 'JA_SAIU');
+        if (c.data_saida) throw falha('Este produto já saiu (baixa em ' + c.data_saida.split('-').reverse().join('/') + ').', 'JA_SAIU'); // como o núcleo
         const data_saida = c.data_entrada > hoje() ? c.data_entrada : hoje(); // sempre o dia do clique
         Object.assign(c, { data_saida, saida_por: p.nome, alterado_por: p.nome, alterado_em: agoraIso() }); mudou(); return comTotal(c);
       },

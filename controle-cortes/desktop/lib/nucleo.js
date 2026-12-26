@@ -793,7 +793,16 @@ function criarNucleo({
       const situacao = r && typeof r.situacao === 'string' ? r.situacao : 'pendente';
       if (situacao === 'aprovado' && r.sessao) {
         limparPendente();
-        const estado = await abrirComSessao(r.sessao, p.usuario, p.manterConectado);
+        let estado;
+        try {
+          estado = await abrirComSessao(r.sessao, p.usuario, p.manterConectado);
+        } catch (e) {
+          // A nuvem já entregou a sessão (uma vez só) e o computador já está aprovado: se abrir a conta aqui falhou
+          // (arquivo em uso, resposta estragada), a tela não pode ficar esperando para sempre — entrar de novo com a
+          // senha abre direto (QA 21).
+          console.error('Falha ao abrir a conta aprovada:', e && (e.codigo || e.code || e.message));
+          return fim({ situacao: 'concluido', erro: (e && e.codigo) || 'ERRO' });
+        }
         return fim({ situacao: 'aprovado', estado });
       }
       if (situacao === 'pendente') {

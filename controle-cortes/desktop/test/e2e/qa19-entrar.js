@@ -169,7 +169,7 @@ const texto = (pc) => pc.w.evaluate(() => document.querySelector('#raiz').innerT
     await L.esperarFase(B, 'inicial', 60000);
     await L.esperar(1500);
     const tb = await L.lerToasts(B);
-    conferir(tb.length === 1 && tb[0] === 'A senha foi trocada ou a sessão terminou. Entre de novo.', 'outro computador: sai da conta com UM aviso ("A senha foi trocada ou a sessão terminou. Entre de novo.")', 'outro computador: avisos ' + JSON.stringify(tb));
+    conferir(tb.length === 1 && tb[0] === 'A senha foi trocada ou este computador foi removido da conta. Entre de novo.', 'outro computador: sai da conta com UM aviso ("A senha foi trocada ou este computador foi removido da conta. Entre de novo.")', 'outro computador: avisos ' + JSON.stringify(tb));
     // senha antiga não entra mais; a nova entra
     await L.entrarUI(B, U, SENHA);
     await B.w.waitForFunction(() => [...document.querySelectorAll('.msg-erro')].some((x) => !x.hidden && x.textContent.trim()), null, { timeout: 10000 });

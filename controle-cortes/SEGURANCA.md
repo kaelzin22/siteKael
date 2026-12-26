@@ -262,12 +262,24 @@ Nunca no código, no Git, no app instalado ou em documentos.
       e testar a restauração de vez em quando. Guardar a chave privada em local seguro separado.
 - [ ] Firewall: só portas 80/443 abertas; servidor Node escutando só em `127.0.0.1` atrás do proxy
       (variável `HOST`; com `CONFIAR_PROXY=1` o padrão já é `127.0.0.1`. Proxy em outro contêiner/máquina:
-      `HOST=0.0.0.0` **e** a porta do Node fechada no firewall).
+      `HOST=0.0.0.0` **e** a porta do Node fechada no firewall). **Na Render** (QA 21) o padrão é `0.0.0.0` sozinho
+      (a Render define `RENDER=true`; lá o Node só é alcançado pelo proxy dela e com `127.0.0.1` o deploy falha).
 - [ ] Atrás do proxy, definir `CONFIAR_PROXY=1` (o limite de tentativas passa a usar o IP real do
       `X-Forwarded-For`; sem isso todos os clientes parecem vir de 127.0.0.1 e dividem o mesmo limite).
       **Nunca** ligar isso se o Node estiver exposto direto na internet. Vale o **último** IP do cabeçalho
       (o que o proxy acrescentou): com dois proxies em fila (ex.: Cloudflare na frente do Nginx) configure o Nginx
       para pôr o IP real do cliente (`real_ip_header`/`set_real_ip_from`), senão todos dividem o limite do IP da CDN.
+      **Na Render** (QA 21) o último IP do `X-Forwarded-For` é o do proxy/CDN dela (ela acrescenta, não troca): defina
+      também `CABECALHO_IP=true-client-ip` (cabeçalho que o proxy da Render preenche só com o IP do cliente). Sem isso
+      todos os clientes dividem os limites por IP (ex.: 10 cadastros por hora no sistema inteiro; 20 senhas erradas de
+      qualquer cliente travam o login de todos por 15 min). **Conferir no 1º dia**: se o log mostrar "o cabeçalho
+      true-client-ip ... não veio no pedido", o nome do cabeçalho é outro — perguntar ao suporte da Render. (Se o proxy
+      não preenchesse o cabeçalho, quem chama a API direto poderia forjá-lo: só os limites POR IP ficariam fracos; os
+      limites por usuário, por código e por conta continuam.)
+- [ ] **`DATA_DIR`** apontando para o disco persistente (ex.: `/var/data` na Render): em produção a nuvem **não sobe**
+      sem ela (QA 21) — senão o banco ficava na pasta do programa, apagada a cada atualização.
+- [ ] Com `ASAAS_API_KEY` a nuvem **não sobe** sem `ASAAS_WEBHOOK_TOKEN` (QA 21: o cliente pagava e a conta não era
+      liberada) nem com chave de produção (`$aact_prod_...`) apontando para o Sandbox (sem `ASAAS_BASE_URL`).
 - [ ] Sem CORS de propósito: a API não manda `Access-Control-Allow-Origin` (o app não é navegador; páginas de outros
       sites não leem as respostas). Não acrescentar `*`. Não há cookies (só `Authorization: Bearer`), então não há CSRF.
 - [ ] Rodar com `NODE_ENV=production`: a nuvem **se recusa a subir** sem `ADMIN_USUARIO`/`ADMIN_SENHA` (ou com um

@@ -71,8 +71,9 @@
       limpar(stats).append(
         st('pessoas', 'Contas', fmtNum(contas.length)),
         st('ok', 'Ativas', fmtNum(n('ativa'))),
+        st('relogio', 'Em teste', fmtNum(n('teste'))), // sem ele a soma dos quadros não dava o total de contas
         st('alerta', 'Vencidas', fmtNum(n('vencida')), n('vencida') ? 'atencao' : ''),
-        st('relogio', 'Pendentes', fmtNum(n('pendente'))),
+        st('documento', 'Pendentes', fmtNum(n('pendente'))),
         st('bloquear', 'Bloqueadas', fmtNum(n('bloqueada'))));
     }
     function desenhar() {

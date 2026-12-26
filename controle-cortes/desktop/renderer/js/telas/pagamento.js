@@ -56,6 +56,7 @@
     // "obrigatório" = o sistema está travado até pagar. Senão é um pagamento antecipado (Configurações → Assinatura).
     const obrigatorio = !podeVoltar || !!login.precisaPagar;
     let vivo = true, confirmado = false, timer = null, pagoAteInicial = conta.pago_ate || null, historicoInicial = null, carregado = false;
+    let bloqueada = false; // a tela abriu com a conta bloqueada pelo administrador
     // Travado porque o teste grátis acabou (e não pagou depois): a ÚNICA diferença é a mensagem.
     const testeAcabou = obrigatorio && !!conta.teste_acabou;
 
@@ -127,14 +128,22 @@
       const ate = pagoAte || (novo && novo.conta && novo.conta.pago_ate);
       // Liberado pelo teste grátis que o administrador deu (não por pagamento): diz isso.
       const teste = !!(novo && novo.conta && novo.conta.em_teste && novo.conta.teste_ate);
+      // Conta bloqueada que o administrador desbloqueou (não houve pagamento): "Conta desbloqueada!", não "Pagamento
+      // confirmado!". Um pagamento que caiu também desbloqueia: aí o histórico cresceu e é "Pagamento confirmado!".
+      let desbloqueou = false;
+      if (bloqueada && !teste) {
+        try { const e2 = await cc().pagamento.estado(); desbloqueou = !(historicoInicial != null && Array.isArray(e2.historico) && e2.historico.length > historicoInicial); }
+        catch { desbloqueou = false; }
+        if (!vivo) return;
+      }
       const bSeguir = botao({ texto: novo && novo.perfilAtual ? 'Voltar ao sistema' : 'Continuar', icone: 'direita', classe: 'btn-pri btn-grande', attrs: { 'data-foco': '' } });
       limpar(direita).append(h('div', { class: 'pag-ok', attrs: { role: 'status' } },
         h('span', { class: 'pag-ok-ic' }, icone('check', 40)),
-        h('h2', { text: teste ? 'Teste grátis liberado!' : 'Pagamento confirmado!' }),
+        h('h2', { text: teste ? 'Teste grátis liberado!' : desbloqueou ? 'Conta desbloqueada!' : 'Pagamento confirmado!' }),
         h('p', { text: teste ? `Sistema liberado até ${UI.fmtDataHoraBrasil(novo.conta.teste_ate)} (horário de Brasília).` : ate ? `Sistema liberado até ${fmtData(ate)}.` : 'Sistema liberado.' }),
         bSeguir,
         h('span', { class: 'pag-ok-auto', text: 'Continuando automaticamente...' })));
-      toast(teste ? 'Teste grátis liberado.' : 'Pagamento confirmado! Sistema liberado.');
+      toast(teste ? 'Teste grátis liberado.' : desbloqueou ? 'Conta desbloqueada. Sistema liberado.' : 'Pagamento confirmado! Sistema liberado.');
       bSeguir.focus();
       let foi = false;
       const seguir = () => { if (foi || !vivo) return; foi = true; UI.app.aposPagamento(novo); };
@@ -166,6 +175,7 @@
       }
       // Conta bloqueada pelo administrador: não dizer "venceu" (pode ter dias pagos sobrando).
       if (est.status === 'cancelada' && obrigatorio) {
+        bloqueada = true;
         const t = raiz.querySelector('.pag-h1'); if (t) t.textContent = 'Sua conta está bloqueada';
         const a = testeAcabou && raiz.querySelector('.pag-alerta strong'); if (a) a.textContent = 'O sistema está travado até o pagamento.';
       }

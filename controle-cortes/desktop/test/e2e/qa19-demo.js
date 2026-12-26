@@ -286,7 +286,7 @@ async function demo() {
     await esperarFase(w, 'inicial');
     await L.esperar(600);
     let t = await toasts(w);
-    conferir(t.length === 1 && t[0] === 'A senha foi trocada ou a sessão terminou. Entre de novo.', 'sessão encerrada (senha trocada): um aviso só, com a mensagem certa', 'sessão encerrada: ' + JSON.stringify(t));
+    conferir(t.length === 1 && t[0] === 'A senha foi trocada ou este computador foi removido da conta. Entre de novo.', 'sessão encerrada (senha trocada): um aviso só, com a mensagem certa', 'sessão encerrada: ' + JSON.stringify(t));
 
     // ---- 10) Computador novo: espera, Reenviar com espera, Permitir ----
     await itemDemo(w, 'Próximo login: computador novo');

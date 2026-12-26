@@ -547,7 +547,7 @@ quem os ignora) e decisões que não estavam escritas. Onde o resto do documento
   `NAO_PRECISA_PAGAR`, `NAO_AUTORIZADO` (webhook), `ERRO_INTERNO`.
 - Variáveis: `PORT` (3000), `DATA_DIR` (`nuvem/dados`), `ADMIN_USUARIO`/`ADMIN_SENHA` (padrão de dev
   `mickael2254`, com aviso), `MENSALIDADE_CENTAVOS` (**8990**), `ASAAS_API_KEY`, `ASAAS_BASE_URL`,
-  `ASAAS_WEBHOOK_TOKEN`, `SEGREDO_TOKENS`, `LICENCA_CHAVE_PRIVADA`, `CONFIAR_PROXY=1`, `HOST` (padrão 127.0.0.1 com `CONFIAR_PROXY=1`), `NODE_ENV=production`.
+  `ASAAS_WEBHOOK_TOKEN`, `SEGREDO_TOKENS`, `LICENCA_CHAVE_PRIVADA`, `CONFIAR_PROXY=1`, `HOST` (padrão 127.0.0.1 com `CONFIAR_PROXY=1`; 0.0.0.0 na Render, `RENDER` definida), `CABECALHO_IP` (QA 21: cabeçalho do proxy com só o IP do cliente, ex.: `true-client-ip` na Render; só com `CONFIAR_PROXY=1`), `NODE_ENV=production` (exige `DATA_DIR`; com `ASAAS_API_KEY` exige `ASAAS_WEBHOOK_TOKEN`).
 - Rodar: `cd nuvem && npm start`. Testes: `cd nuvem && npm test`.
 
 ### App (Electron)

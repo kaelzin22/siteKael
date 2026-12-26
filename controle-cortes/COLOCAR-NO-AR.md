@@ -7,7 +7,8 @@ Lista combinada com o dono do produto. Quando começarmos a parte do servidor, s
    - Custo aproximado: US$ 15 a 20 por mês (≈ R$ 90 a R$ 110). Conferir o preço no site antes de contratar.
    - Disco persistente apontado em `DATA_DIR` (sem ele os dados somem a cada atualização).
    - Seguir a lista de produção do `SEGURANCA.md` (`NODE_ENV=production`, `ADMIN_*`, `SEGREDO_TOKENS`, chave da licença,
-     `HOST`/`CONFIAR_PROXY`).
+     `DATA_DIR`, `CONFIAR_PROXY=1` e `CABECALHO_IP=true-client-ip`). Na Render **não** definir `HOST` (o padrão lá já é
+     `0.0.0.0`; com `127.0.0.1` o deploy falha). Sem `DATA_DIR` a nuvem não sobe em produção.
 2. **E-mail automático: Gmail do sistema** (criado pelo dono) com **senha de app**.
    - **Gerar uma senha de app NOVA no dia** e apagar a antiga, que foi escrita numa conversa.
    - A senha vai **só no painel da hospedagem** (variável de ambiente), nunca no código nem no GitHub.

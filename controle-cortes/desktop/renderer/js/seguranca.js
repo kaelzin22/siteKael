@@ -8,7 +8,8 @@
 
   UI.MSG_SEM_INTERNET_ABRIR = 'Sem internet. Para abrir a conta é preciso estar conectado.';
   UI.MSG_BLOQUEADO = 'Este computador foi bloqueado pelo computador principal da conta.';
-  UI.MSG_SESSAO_EXPIRADA = 'A senha foi trocada ou a sessão terminou. Entre de novo.';
+  // A nuvem não diz qual dos dois (a sessão é apagada nos dois casos): a mensagem cita os dois.
+  UI.MSG_SESSAO_EXPIRADA = 'A senha foi trocada ou este computador foi removido da conta. Entre de novo.';
   UI.MSG_APARELHO_REMOVIDO = 'Este computador foi removido da conta. Para usar de novo, entre com a senha.';
   const RE_EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
   const emailValido = (s) => RE_EMAIL.test(String(s || '').trim()) && String(s).trim().length <= 254;
