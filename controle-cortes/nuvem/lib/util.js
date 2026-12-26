@@ -4,13 +4,15 @@
 const FUSO = 'America/Sao_Paulo';
 
 class ErroHttp extends Error {
-  constructor(status, mensagem, codigo) {
+  /** `dados`: campos extras enviados junto com {erro, codigo} (ex.: pedido_id, tentativas_restantes). */
+  constructor(status, mensagem, codigo, dados) {
     super(mensagem);
     this.status = status;
     this.codigo = codigo || 'ERRO';
+    if (dados && typeof dados === 'object') this.dados = dados;
   }
 }
-const falha = (status, mensagem, codigo) => { throw new ErroHttp(status, mensagem, codigo); };
+const falha = (status, mensagem, codigo, dados) => { throw new ErroHttp(status, mensagem, codigo, dados); };
 
 function enviarJson(res, status, dados) {
   const corpo = JSON.stringify(dados);
@@ -21,6 +23,37 @@ function enviarJson(res, status, dados) {
     'Content-Length': Buffer.byteLength(corpo),
   });
   res.end(corpo);
+}
+
+/** Página HTML (links dos e-mails): sem scripts, sem quadros, sem mandar o endereço (que tem o token) para ninguém. */
+function enviarHtml(res, status, html) {
+  res.writeHead(status, {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+    'Referrer-Policy': 'no-referrer',
+    'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+    'Content-Length': Buffer.byteLength(html),
+  });
+  res.end(html);
+}
+
+/** Lê um corpo pequeno de formulário (application/x-www-form-urlencoded) → URLSearchParams. */
+function lerFormulario(req, limiteBytes = 2048) {
+  return new Promise((resolve, reject) => {
+    let tamanho = 0;
+    let cancelado = false;
+    const partes = [];
+    req.on('data', (pedaco) => {
+      if (cancelado) return;
+      tamanho += pedaco.length;
+      if (tamanho > limiteBytes) { cancelado = true; reject(new ErroHttp(413, 'Dados grandes demais.', 'CORPO_GRANDE')); req.resume(); return; }
+      partes.push(pedaco);
+    });
+    req.on('end', () => { if (!cancelado) resolve(new URLSearchParams(Buffer.concat(partes).toString('utf8'))); });
+    req.on('error', () => reject(new ErroHttp(400, 'Pedido interrompido antes do fim.', 'DADOS_INVALIDOS')));
+  });
 }
 
 /** Lê o corpo JSON respeitando o limite de bytes. Corpo vazio = {}. */
@@ -131,12 +164,36 @@ function validarSenha(senha) {
   if (senha.length > 200) falha(400, 'Senha longa demais.', 'DADOS_INVALIDOS');
   return senha;
 }
-function validarDevice(deviceId, deviceNome) {
+// Nome e sistema do computador vêm do app (e de quem quiser mandar qualquer coisa): sem caracteres de controle nem
+// invisíveis (vão para o e-mail de aprovação e para a página do link — lá sempre escapados).
+const textoAparelho = (v, max) => limpar(typeof v === 'string' ? v.normalize('NFC').replace(/[\p{Cc}\p{Cf}<>]/gu, '') : '', max);
+function validarDevice(deviceId, deviceNome, deviceSo) {
   if (typeof deviceId !== 'string' || !/^[A-Za-z0-9-]{8,64}$/.test(deviceId)) {
     falha(400, 'Identificação do computador inválida.', 'DADOS_INVALIDOS');
   }
-  const nome = limpar(typeof deviceNome === 'string' ? deviceNome : '', 80) || 'Computador';
-  return { deviceId, deviceNome: nome };
+  const nome = textoAparelho(deviceNome, 80) || 'Computador';
+  return { deviceId, deviceNome: nome, deviceSo: textoAparelho(deviceSo, 60) };
+}
+
+// ---------- e-mail ----------
+// Simples de propósito (sem regex com retrocesso): local@dominio.tld, sem espaços nem caracteres que quebrem cabeçalho.
+function validarEmail(email) {
+  const e = typeof email === 'string' ? email.trim() : '';
+  const at = e.lastIndexOf('@');
+  const local = e.slice(0, at);
+  const dominio = e.slice(at + 1).toLowerCase();
+  const ok = e.length <= 254 && at > 0 && local.length <= 64 && /^[A-Za-z0-9.!#$%&'*+\/=?^_`{|}~-]+$/.test(local)
+    && !local.startsWith('.') && !local.endsWith('.') && !local.includes('..')
+    && /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(dominio) && dominio.length <= 253 && /\.[a-z]{2,}$/.test(dominio)
+    && !dominio.split('.').some((p) => !p || p.startsWith('-') || p.endsWith('-'));
+  if (!ok) falha(400, 'E-mail inválido. Confira e digite de novo.', 'EMAIL_INVALIDO');
+  return `${local}@${dominio}`;
+}
+/** "bruno@gmail.com" → "b***@gmail.com" (mostra só a 1ª letra e o domínio). */
+function mascararEmail(email) {
+  if (typeof email !== 'string' || !email.includes('@')) return null;
+  const at = email.lastIndexOf('@');
+  return `${email.slice(0, 1)}***@${email.slice(at + 1)}`;
 }
 
 const REGEX_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -183,7 +240,7 @@ function criarLimitador({ maximo, janelaMs }) {
 }
 
 module.exports = {
-  FUSO, ErroHttp, falha, enviarJson, lerCorpo,
+  FUSO, ErroHttp, falha, enviarJson, enviarHtml, lerCorpo, lerFormulario, validarEmail, mascararEmail,
   hojeBrasil, dataValida, somarMeses, somarDias, fimDoDiaBrasil, diasEntre, isoValido,
   limpar, texto, validarUsuario, validarSenha, validarDevice, REGEX_UUID, criarLimitador,
 };

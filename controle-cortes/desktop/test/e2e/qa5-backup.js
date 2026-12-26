@@ -107,7 +107,7 @@ async function irBackup(w) {
     const diferencas = Object.keys({ ...ma, ...md }).filter((k) => JSON.stringify(ma[k]) !== JSON.stringify(md[k]));
     if (!diferencas.length) R.ok(`cópia antiga não desfaz nada (${depois.length} cortes iguais: excluídos continuam excluídos, edição/baixa/desfazer mantidos)`);
     else R.bug('cópia antiga mudou: ' + diferencas.map((k) => `${k}: ${JSON.stringify(ma[k])} → ${JSON.stringify(md[k])}`).join('; '));
-    if (/nenhum corte precisou ser restaurado/.test(t1)) R.ok('mensagem: nenhum restaurado'); else R.bug('mensagem esperava "nenhum": ' + t1);
+    if (/nenhum produto precisou ser restaurado/.test(t1)) R.ok('mensagem: nenhum restaurado'); else R.bug('mensagem esperava "nenhum": ' + t1);
 
     // ---------- computador novo ----------
     const B = await L.abrir(amb, 'B');
@@ -132,7 +132,7 @@ async function irBackup(w) {
     fs.writeFileSync(arqDes, JSON.stringify(j));
     const t3 = await carregarUI(B, arqDes);
     R.info('cópia com 1 corte novo: ' + t3);
-    if (/^Backup carregado: 1 corte restaurado/.test(t3)) R.ok('"1 corte restaurado" (singular)'); else R.bug('mensagem 1 restaurado: ' + t3);
+    if (/^Backup carregado: 1 produto restaurado/.test(t3)) R.ok('"1 corte restaurado" (singular)'); else R.bug('mensagem 1 restaurado: ' + t3);
     await syncAgora(B); await syncAgora(A);
     const temA = (await pesquisar(A, { referencia: 'BK-SO-NO-BACKUP' })).length;
     if (temA === 1) R.ok('corte restaurado no PC novo chegou ao PC antigo pela nuvem'); else R.bug('corte restaurado não chegou ao PC A');

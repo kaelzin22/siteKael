@@ -140,6 +140,8 @@ test('super admin antigo com a senha padrão (pública): avisa e, em produção,
     try { return { r: fn(), avisos }; } finally { console.log = log; console.warn = warn; }
   };
   // 1ª vez: ligado sem ADMIN_USUARIO/ADMIN_SENHA (teste) → admin "mickael2254" com a senha padrão.
+  // (QA 17: produção também exige e-mail e URL_PUBLICA — aqui um carteiro de teste e um endereço https.)
+  const prod = { email: { enviar: async () => {} }, urlPublica: 'https://nuvem.teste' };
   const { r: n1 } = silencioso(() => criarNuvem({ dataDir, adminUsuario: 'mickael2254', adminSenha: 'mickael2254', adminPadrao: true }));
   await n1.fechar();
   // Depois o dono define as variáveis (outro usuário): o admin antigo continua lá com a senha pública.
@@ -150,7 +152,7 @@ test('super admin antigo com a senha padrão (pública): avisa e, em produção,
   const antes = process.env.NODE_ENV;
   process.env.NODE_ENV = 'production';
   try {
-    assert.throws(() => silencioso(() => criarNuvem({ dataDir, adminUsuario: 'dono', adminSenha: 'senha-forte-123', adminPadrao: false })),
+    assert.throws(() => silencioso(() => criarNuvem({ dataDir, adminUsuario: 'dono', adminSenha: 'senha-forte-123', adminPadrao: false, ...prod })),
       /senha padrão/);
   } finally {
     if (antes === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = antes;
@@ -162,7 +164,7 @@ test('super admin antigo com a senha padrão (pública): avisa e, em produção,
   await n3.fechar();
   process.env.NODE_ENV = 'production';
   try {
-    const { r: n4, avisos: av4 } = silencioso(() => criarNuvem({ dataDir, adminUsuario: 'dono', adminSenha: 'senha-forte-123', adminPadrao: false }));
+    const { r: n4, avisos: av4 } = silencioso(() => criarNuvem({ dataDir, adminUsuario: 'dono', adminSenha: 'senha-forte-123', adminPadrao: false, ...prod }));
     await n4.fechar();
     assert.ok(!av4.some((m) => /senha padrão/.test(m)));
   } finally {

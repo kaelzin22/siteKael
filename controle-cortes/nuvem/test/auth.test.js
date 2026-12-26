@@ -10,8 +10,9 @@ test('autenticação, sessões e limites', async (t) => {
 
   await t.test('registrar cria conta pendente, sem perfis, com licença já expirada (formato da Sessão v3)', async () => {
     const s = await n.registrar({ nome: 'Lavanderia Boa Esperança' });
-    assert.deepEqual(Object.keys(s).sort(), ['access_expira_em', 'access_token', 'conta', 'licenca', 'perfis', 'refresh_token']);
-    assert.deepEqual(Object.keys(s.conta).sort(), ['dias_restantes', 'em_teste', 'id', 'licenca_ativa', 'nome', 'pago_ate', 'status', 'super_admin', 'teste_acabou', 'teste_ate', 'usuario']);
+    assert.deepEqual(Object.keys(s).sort(), ['access_expira_em', 'access_token', 'aparelho', 'conta', 'licenca', 'perfis', 'refresh_token']);
+    assert.deepEqual(Object.keys(s.conta).sort(), ['dias_restantes', 'em_teste', 'email_mascarado', 'email_verificado', 'id', 'licenca_ativa', 'nome', 'pago_ate', 'status', 'super_admin', 'teste_acabou', 'teste_ate', 'usuario']);
+    assert.equal(s.aparelho.principal, true); // o computador do cadastro é o principal
     assert.equal(s.conta.nome, 'Lavanderia Boa Esperança');
     assert.equal(s.conta.status, 'pendente');
     assert.equal(s.conta.super_admin, false);
@@ -61,11 +62,11 @@ test('autenticação, sessões e limites', async (t) => {
     // aparelho já conhecido continua entrando
     r = await n.chamar('POST', '/v1/entrar', { corpo: { usuario: usuario.toUpperCase(), senha: 'segredo123', device_id: d2 } });
     assert.equal(r.status, 200);
-    // desconectar um computador libera a vaga e derruba a sessão dele
-    const lista = await n.chamar('GET', '/v1/aparelhos', { token: r.dados.access_token });
+    // desconectar um computador (no principal) libera a vaga e derruba a sessão dele
+    const lista = await n.chamar('GET', '/v1/aparelhos', { token: s.access_token });
     assert.equal(lista.dados.length, 5);
     const outro = lista.dados.find((a) => !a.este);
-    const del = await n.chamar('DELETE', '/v1/aparelhos/' + outro.id, { token: r.dados.access_token });
+    const del = await n.chamar('DELETE', '/v1/aparelhos/' + outro.id, { token: s.access_token });
     assert.equal(del.status, 200);
     r = await n.chamar('POST', '/v1/entrar', { corpo: { usuario, senha: 'segredo123', device_id: n.novoDevice() } });
     assert.equal(r.status, 200);

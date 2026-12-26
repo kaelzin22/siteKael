@@ -11,6 +11,7 @@ const { criarNucleo } = require('../lib/nucleo');
 const { criarApi } = require('../lib/api');
 const { criarNuvem } = require('../../nuvem/lib/app');
 const { pastaTemp, cofreFalso, redeControlavel } = require('./ajuda');
+const { criarNucleoTeste, criarApiTeste, NUVEM_TESTE } = require('./ajuda'); // QA 17: etapas de e-mail automáticas
 
 test('perfis.listar traz criado_em (criar, renomear, sincronizar e sem internet)', async (t) => {
   const dataDir = pastaTemp('cc-qa14-nuvem-');
@@ -18,20 +19,20 @@ test('perfis.listar traz criado_em (criar, renomear, sincronizar e sem internet)
   console.log = () => {}; console.warn = () => {};
   let nuvem;
   try {
-    nuvem = criarNuvem({ dataDir, adminUsuario: 'admin.qa', adminSenha: 'senha-admin', adminPadrao: false, asaasWebhookToken: 'tok', limiteEntrar: 1e6, limiteRegistrar: 1e6, limiteRenovar: 1e6, limiteEntrarUsuario: 1e6 });
+    nuvem = criarNuvem({ ...NUVEM_TESTE, dataDir, adminUsuario: 'admin.qa', adminSenha: 'senha-admin', adminPadrao: false, asaasWebhookToken: 'tok', limiteEntrar: 1e6, limiteRegistrar: 1e6, limiteRenovar: 1e6, limiteEntrarUsuario: 1e6 });
   } finally { console.log = log; console.warn = aviso; }
   const porta = await nuvem.escutar(0);
   const base = `http://127.0.0.1:${porta}`;
   t.after(async () => { await nuvem.fechar(); fs.rmSync(dataDir, { recursive: true, force: true }); });
   const rede = redeControlavel();
-  const n = criarNucleo({
+  const n = criarNucleoTeste({
     pastaDados: pastaTemp('cc-qa14-ud-'), pastaDocumentos: pastaTemp('cc-qa14-docs-'), cofre: cofreFalso,
-    api: criarApi({ baseUrl: base, fetch: rede.fetch, timeoutMs: 3000 }),
+    api: criarApiTeste({ baseUrl: base, fetch: rede.fetch, timeoutMs: 3000 }),
     chavePublicaPem: fs.readFileSync(path.join(dataDir, 'licenca-publica.pem'), 'utf8'), deviceId: crypto.randomUUID(), deviceNome: 'A',
     intervaloSyncMs: 3600_000, intervaloPagamentoMs: 3600_000, esperaBackupMs: 20,
   });
   t.after(() => n.encerrar());
-  const api = criarApi({ baseUrl: base });
+  const api = criarApiTeste({ baseUrl: base });
   await n.registrar({ nome: 'Conta QA14', usuario: 'qa14perfis', senha: 'segredo1' });
   const adm = await api.chamar('POST', '/v1/entrar', { corpo: { usuario: 'admin.qa', senha: 'senha-admin', device_id: crypto.randomUUID() } });
   await api.chamar('PUT', '/v1/admin/clientes/' + n._ativo().conta.dados.conta.id, { token: adm.access_token, corpo: { acao: 'mais_um_mes', senha: 'senha-admin' } });
@@ -57,6 +58,6 @@ test('perfis.listar traz criado_em (criar, renomear, sincronizar e sem internet)
 
   // A nuvem com uma data estragada não grava lixo: o campo fica de fora.
   const { ultimoPerfilId, ...resto } = n._ativo().conta.dados;
-  assert.ok(resto.perfis.every((p) => Object.keys(p).every((k) => ['id', 'nome', 'criado_em'].includes(k))));
+  assert.ok(resto.perfis.every((p) => Object.keys(p).every((k) => ['id', 'nome', 'tem_pin', 'criado_em'].includes(k))));
   assert.equal(typeof ultimoPerfilId, 'string');
 });

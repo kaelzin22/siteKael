@@ -10,6 +10,8 @@ const crypto = require('node:crypto');
 const { subirNuvem } = require('./ajuda');
 const cripto = require('../lib/cripto');
 const auth = require('../lib/auth');
+const seguranca = require('../lib/seguranca');
+const { transacao } = require('../lib/db');
 
 async function preparar(t) {
   const originais = { conferir: cripto.conferirSenhaAsync, hash: cripto.hashSenhaAsync };
@@ -23,8 +25,14 @@ async function preparar(t) {
 
   async function novoCenario() {
     const deviceId = crypto.randomUUID();
-    const r = await auth.registrar(ctx, { nome: 'Empresa', usuario: 'u' + crypto.randomBytes(6).toString('hex'), senha: 'segredo123', device_id: crypto.randomUUID(), device_nome: 'Outro' });
+    // QA 17: cadastro com código no e-mail; o computador do cenário já aprovado (o assunto aqui é a sessão).
+    const usuario = 'u' + crypto.randomBytes(6).toString('hex');
+    const email = usuario + '@empresa.teste';
+    const outro = crypto.randomUUID();
+    const reg = await seguranca.registrar(ctx, { nome: 'Empresa', usuario, senha: 'segredo123', email, device_id: outro, device_nome: 'Outro' });
+    const r = seguranca.confirmarCadastro(ctx, { cadastro_id: reg.cadastro_id, codigo: n.ultimoCodigo(email), device_id: outro });
     ctx.db.prepare("UPDATE contas SET status = 'ativa', pago_ate = '2999-12-31' WHERE id = ?").run(r.conta.id);
+    transacao(ctx.db, () => auth.aprovarAparelho(ctx, ctx.db.prepare('SELECT * FROM contas WHERE id = ?').get(r.conta.id), { deviceId, deviceNome: 'PC' }));
     const pc = { deviceId, sessao: null, caiu: false };
     const entrar = () => auth.entrar(ctx, { usuario: r.conta.usuario, senha: 'segredo123', device_id: deviceId, device_nome: 'PC' });
     /** Uso pelo programa: chamada autenticada; access recusado → renova; renovação recusada → desconectado. */

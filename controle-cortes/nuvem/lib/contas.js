@@ -5,16 +5,19 @@ const crypto = require('node:crypto');
 const cripto = require('./cripto');
 const { transacao } = require('./db');
 const { falha, texto, validarSenha } = require('./util');
-const { contaPublica, perfisDaConta, emitirLicencaPara, exigirLicenca } = require('./auth');
+const { contaPublica, perfisDaConta, emitirLicencaPara, exigirLicenca, aparelhoPublico } = require('./auth');
+const { validarPin, hashPin } = require('./pin');
+const { modelos } = require('./modelos-email');
 
 const LIMITE_PERFIS = 3;
 
-/** GET /v1/eu → {conta, perfis, licenca}. */
+/** GET /v1/eu → {conta, perfis, aparelho, licenca}. */
 function eu(ctx, euAuth) {
   const { conta, aparelho } = euAuth;
   return {
     conta: contaPublica(ctx, conta),
     perfis: perfisDaConta(ctx, conta.id),
+    aparelho: aparelhoPublico(aparelho),
     licenca: emitirLicencaPara(ctx, conta, aparelho.device_id),
   };
 }
@@ -46,6 +49,10 @@ async function mudarSenha(ctx, euAuth, corpo) {
     // Os computadores derrubados param de usar a conta agora: liberam a vaga dos 3 em uso na hora.
     ctx.db.prepare('UPDATE aparelhos SET em_uso_ate = NULL WHERE conta_id = ? AND id <> ?').run(euAuth.conta.id, euAuth.aparelho.id);
   });
+  // Aviso no e-mail da empresa (sem esperar; nunca com a senha).
+  if (euAuth.conta.email) {
+    ctx.email.enviar({ para: euAuth.conta.email, ...modelos.avisoSenhaTrocada({ usuario: euAuth.conta.usuario, quando: ctx.agora() }) }).catch(() => {});
+  }
   return { ok: true };
 }
 
@@ -57,10 +64,10 @@ const semInvisiveis = (v) => (typeof v === 'string' ? v.normalize('NFC').replace
 const nomePerfil = (v) => texto(semInvisiveis(v), 'o nome do perfil', { min: 1, max: 40 });
 // Chave de "nome repetido": sem diferenciar maiúsculas NEM acentos ("Kátia" = "katia" = "KATIA").
 const chaveNome = (nome) => nome.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase('pt-BR');
-const perfilPublico = (p) => ({ id: p.id, nome: p.nome, criado_em: p.criado_em });
+const perfilPublico = (p) => ({ id: p.id, nome: p.nome, criado_em: p.criado_em, tem_pin: !!p.pin_hash });
 
 function listarPerfis(ctx, euAuth) {
-  return ctx.db.prepare('SELECT id, nome, criado_em FROM perfis WHERE conta_id = ? ORDER BY criado_em, nome')
+  return ctx.db.prepare('SELECT id, nome, criado_em, pin_hash FROM perfis WHERE conta_id = ? ORDER BY criado_em, nome')
     .all(euAuth.conta.id).map(perfilPublico);
 }
 
@@ -73,10 +80,12 @@ function nomeRepetido(db, contaId, chave, excetoId = '') {
   }
 }
 
-/** POST /v1/perfis {nome} → perfil. Máximo de 3 por conta. Exige licença ativa. */
-function criarPerfil(ctx, euAuth, corpo) {
+/** POST /v1/perfis {nome, pin?} → perfil. Máximo de 3 por conta. Exige licença ativa. PIN opcional (6 números). */
+async function criarPerfil(ctx, euAuth, corpo) {
   exigirLicenca(ctx, euAuth);
   const nome = nomePerfil(corpo.nome);
+  const pin = corpo.pin === undefined || corpo.pin === null || corpo.pin === '' ? null : validarPin(corpo.pin);
+  const pinHash = pin ? await hashPin(pin) : null;
   const chave = chaveNome(nome);
   const db = ctx.db;
   const contaId = euAuth.conta.id;
@@ -84,9 +93,9 @@ function criarPerfil(ctx, euAuth, corpo) {
     const n = db.prepare('SELECT COUNT(*) AS n FROM perfis WHERE conta_id = ?').get(contaId).n;
     if (n >= LIMITE_PERFIS) falha(403, `Cada conta pode ter no máximo ${LIMITE_PERFIS} perfis.`, 'LIMITE_PERFIS');
     nomeRepetido(db, contaId, chave);
-    const p = { id: crypto.randomUUID(), nome, criado_em: ctx.agora().toISOString() };
-    db.prepare('INSERT INTO perfis (id, conta_id, nome, nome_chave, criado_em) VALUES (?, ?, ?, ?, ?)')
-      .run(p.id, contaId, nome, chave, p.criado_em);
+    const p = { id: crypto.randomUUID(), nome, criado_em: ctx.agora().toISOString(), pin_hash: pinHash };
+    db.prepare('INSERT INTO perfis (id, conta_id, nome, nome_chave, criado_em, pin_hash) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(p.id, contaId, nome, chave, p.criado_em, pinHash);
     return perfilPublico(p);
   });
 }
@@ -114,23 +123,7 @@ function excluirPerfil(ctx, euAuth, id) {
   return { ok: true };
 }
 
-// ---------- aparelhos ----------
-
-function listarAparelhos(ctx, euAuth) {
-  const agoraMs = ctx.agora().getTime();
-  return ctx.db.prepare('SELECT id, nome, criado_em, ultimo_acesso, em_uso_ate FROM aparelhos WHERE conta_id = ? ORDER BY criado_em')
-    .all(euAuth.conta.id)
-    .map(({ em_uso_ate, ...a }) => ({ ...a, este: a.id === euAuth.aparelho.id, em_uso: em_uso_ate > agoraMs }));
-}
-
-/** Desconecta um computador da conta: apaga o aparelho e (em cascata) as sessões dele. */
-function removerAparelho(ctx, euAuth, id) {
-  const r = ctx.db.prepare('DELETE FROM aparelhos WHERE id = ? AND conta_id = ?').run(String(id), euAuth.conta.id);
-  if (!r.changes) falha(404, 'Computador não encontrado.', 'NAO_ENCONTRADO');
-  return { ok: true };
-}
-
 module.exports = {
   LIMITE_PERFIS, eu, mudarConta, mudarSenha,
-  listarPerfis, criarPerfil, renomearPerfil, excluirPerfil, listarAparelhos, removerAparelho,
+  listarPerfis, criarPerfil, renomearPerfil, excluirPerfil,
 };

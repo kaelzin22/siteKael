@@ -11,6 +11,7 @@ const { criarApi } = require('../lib/api');
 const { criarNucleo } = require('../lib/nucleo');
 const { criarNuvem } = require('../../nuvem/lib/app');
 const { pastaTemp, cofreFalso } = require('./ajuda');
+const { criarNucleoTeste, criarApiTeste, NUVEM_TESTE } = require('./ajuda'); // QA 17: etapas de e-mail automáticas
 
 test('app instalado: nuvem só por https:// (ou localhost); rodando pelo código-fonte, qualquer endereço', () => {
   const p = (url, empacotado) => config.problemaUrlNuvem(url, { empacotado });
@@ -26,11 +27,11 @@ test('app instalado: nuvem só por https:// (ou localhost); rodando pelo código
 
 test('api com endereço recusado não manda nada (nem a senha) e avisa com código próprio', async () => {
   let chamadas = 0;
-  const api = criarApi({ baseUrl: 'http://nuvem.exemplo', fetch: async () => { chamadas++; return new Response('{}'); }, recusar: 'Endereço da nuvem sem HTTPS.' });
+  const api = criarApiTeste({ baseUrl: 'http://nuvem.exemplo', fetch: async () => { chamadas++; return new Response('{}'); }, recusar: 'Endereço da nuvem sem HTTPS.' });
   await assert.rejects(api.chamar('POST', '/v1/entrar', { corpo: { usuario: 'a', senha: 'segredo' } }),
     (e) => e.codigo === 'NUVEM_INSEGURA' && /HTTPS/.test(e.message));
   assert.equal(chamadas, 0);
-  const ok = criarApi({ baseUrl: 'http://x', fetch: async () => { chamadas++; return new Response('{"ok":true}'); } });
+  const ok = criarApiTeste({ baseUrl: 'http://x', fetch: async () => { chamadas++; return new Response('{"ok":true}'); } });
   assert.deepEqual(await ok.chamar('GET', '/v1'), { ok: true });
   assert.equal(chamadas, 1);
 });
@@ -41,7 +42,7 @@ test('pasta do app copiada para outro PC: entrar no clone fecha a conta no origi
   console.log = () => {}; console.warn = () => {};
   let nuvem;
   try {
-    nuvem = criarNuvem({ dataDir, adminUsuario: 'admin.qa5', adminSenha: 'senha-admin', adminPadrao: false, asaasWebhookToken: 'tok' });
+    nuvem = criarNuvem({ ...NUVEM_TESTE, dataDir, adminUsuario: 'admin.qa5', adminSenha: 'senha-admin', adminPadrao: false, asaasWebhookToken: 'tok' });
   } finally { console.log = log; console.warn = aviso; }
   const porta = await nuvem.escutar(0);
   t.after(async () => { await nuvem.fechar(); fs.rmSync(dataDir, { recursive: true, force: true }); });
@@ -50,9 +51,9 @@ test('pasta do app copiada para outro PC: entrar no clone fecha a conta no origi
   const deviceId = crypto.randomUUID(); // o mesmo aparelho.json nos dois PCs
   const pc = (nome) => {
     const eventos = [];
-    const nucleo = criarNucleo({
+    const nucleo = criarNucleoTeste({
       pastaDados: pastaTemp('cc-qa5-ud-'), pastaDocumentos: pastaTemp('cc-qa5-docs-'), cofre: cofreFalso,
-      api: criarApi({ baseUrl: base }), chavePublicaPem, deviceId, deviceNome: nome, emitir: (ev, d) => eventos.push([ev, d]),
+      api: criarApiTeste({ baseUrl: base }), chavePublicaPem, deviceId, deviceNome: nome, emitir: (ev, d) => eventos.push([ev, d]),
       intervaloSyncMs: 60 * 60_000, esperaBackupMs: 10,
     });
     t.after(() => nucleo.encerrar());
@@ -62,7 +63,7 @@ test('pasta do app copiada para outro PC: entrar no clone fecha a conta no origi
   const B = pc('PC-B (clone)');
   const usuario = 'clone_' + crypto.randomBytes(3).toString('hex');
   await A.nucleo.registrar({ nome: 'Empresa Clone', usuario, senha: 'segredo123' });
-  const api = criarApi({ baseUrl: base });
+  const api = criarApiTeste({ baseUrl: base });
   const adm = await api.chamar('POST', '/v1/entrar', { corpo: { usuario: 'admin.qa5', senha: 'senha-admin', device_id: crypto.randomUUID() } });
   const cliente = (await api.chamar('GET', '/v1/admin/clientes', { token: adm.access_token })).find((c) => c.usuario === usuario);
   await api.chamar('PUT', '/v1/admin/clientes/' + cliente.conta_id, { token: adm.access_token, corpo: { senha: 'senha-admin', acao: 'mais_um_mes' } });

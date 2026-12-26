@@ -86,7 +86,7 @@ async function gerar(ctx, euAuth, corpo) {
     clienteId: mesmoDoc ? conta.asaas_cliente_id : null, nome, cpfCnpj, contaId: conta.id,
   });
   const cobranca = await ctx.asaas.criarCobranca({
-    clienteId, forma, valorCentavos: valor, vencimento, contaId: conta.id, descricao: 'Mensalidade Controle de Cortes',
+    clienteId, forma, valorCentavos: valor, vencimento, contaId: conta.id, descricao: 'Mensalidade BN ESTOQUE',
   });
   transacao(ctx.db, () => {
     ctx.db.prepare('UPDATE contas SET asaas_cliente_id = ?, asaas_cpf_cnpj = ? WHERE id = ?').run(clienteId, cpfCnpj, conta.id);

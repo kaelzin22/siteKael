@@ -10,6 +10,7 @@ const { criarNucleo } = require('../lib/nucleo');
 const { criarApi } = require('../lib/api');
 const { criarNuvem } = require('../../nuvem/lib/app');
 const { pastaTemp, cofreFalso, esperar } = require('./ajuda');
+const { criarNucleoTeste, criarApiTeste, NUVEM_TESTE } = require('./ajuda'); // QA 17: etapas de e-mail automáticas
 
 async function subir(opcoes = {}) {
   const dataDir = pastaTemp('cc-qa2-nuvem-');
@@ -17,7 +18,7 @@ async function subir(opcoes = {}) {
   console.log = () => {}; console.warn = () => {};
   let nuvem;
   try {
-    nuvem = criarNuvem({
+    nuvem = criarNuvem({ ...NUVEM_TESTE,
       dataDir, adminUsuario: 'admin.qa2', adminSenha: 'senha-admin', adminPadrao: false, asaasWebhookToken: 'tok',
       limiteEntrar: 1e6, limiteRegistrar: 1e6, limiteRenovar: 1e6, limiteEntrarUsuario: 1e6, limitePagamento: 1e6, limiteSenhaAdmin: 1e6,
       limiteEntrarErrosIp: 1e6,
@@ -26,7 +27,7 @@ async function subir(opcoes = {}) {
   } finally { console.log = log; console.warn = aviso; }
   const porta = await nuvem.escutar(0);
   const base = `http://127.0.0.1:${porta}`;
-  const api = criarApi({ baseUrl: base });
+  const api = criarApiTeste({ baseUrl: base });
   const adm = await api.chamar('POST', '/v1/entrar', { corpo: { usuario: 'admin.qa2', senha: 'senha-admin', device_id: crypto.randomUUID() } });
   const acao = (contaId, corpo) => api.chamar('PUT', '/v1/admin/clientes/' + contaId, { token: adm.access_token, corpo: { senha: 'senha-admin', ...corpo } });
   return {
@@ -74,9 +75,9 @@ function computador(nuvem, nome, extra = {}) {
   const pastaDados = extra.pastaDados || pastaTemp('cc-qa2-ud-');
   const docs = extra.docs || pastaTemp('cc-qa2-docs-');
   const deviceId = extra.deviceId || crypto.randomUUID();
-  const nucleo = criarNucleo({
+  const nucleo = criarNucleoTeste({
     pastaDados, pastaDocumentos: docs, cofre: cofreFalso,
-    api: criarApi({ baseUrl: nuvem.base, fetch: net.fetch, timeoutMs: 3000 }),
+    api: criarApiTeste({ baseUrl: nuvem.base, fetch: net.fetch, timeoutMs: 3000 }),
     chavePublicaPem: nuvem.chavePublicaPem, deviceId, deviceNome: nome,
     emitir: (ev, d) => eventos.push([ev, d]), intervaloSyncMs: 3600_000, intervaloPagamentoMs: 3600_000, esperaBackupMs: 20,
     ...(extra.nucleo || {}),
@@ -135,7 +136,9 @@ test('sair da conta no começo de uma sincronização: a rodada não continua de
   await saindo;
   await rodada;
   await esperar(50);
-  const depois = C.rede.pedidos.slice(C.rede.pedidos.lastIndexOf('DELETE /v1/uso'));
+  // "parei de usar": DELETE /v1/uso ("Manter conectado") ou POST /v1/sair (sem ele, QA 17: encerra a sessão)
+  const depois = C.rede.pedidos.slice(Math.max(C.rede.pedidos.lastIndexOf('DELETE /v1/uso'), C.rede.pedidos.lastIndexOf('POST /v1/sair')));
+  assert.ok(depois.length > 0 && /\/v1\/(uso|sair)$/.test(depois[0]), 'mandou o "parei de usar"');
   assert.ok(!depois.some((x) => x.includes('/v1/sync')), 'nenhuma sincronização depois de liberar a vaga: ' + depois.join(', '));
   assert.equal((await D.nucleo.sync.agora()).erro, null);
 });
@@ -161,19 +164,19 @@ test('fechar o programa: não trava sem internet, com a nuvem muda nem com a ses
   // 2) nuvem que não responde: no máximo ~2 s
   A.rede.offline = false;
   await A.nucleo.entrar({ usuario: 'qa2fechar', senha: 'segredo1' });
-  A.rede.segurar((m, r) => m === 'DELETE' && r === '/v1/uso'); // nunca solta
+  A.rede.segurar((m, r) => (m === 'DELETE' && r === '/v1/uso') || (m === 'POST' && r === '/v1/sair')); // nunca solta
   t0 = Date.now();
   await A.nucleo.encerrar();
   assert.ok(Date.now() - t0 < 2600, 'com a nuvem muda fecha em até ~2 s');
-  // 3) sessão encerrada pela nuvem (B desconectou este computador): fecha sem erro
+  // 3) sessão encerrada pela nuvem (o principal A desconectou o B): o B fecha sem erro
   await A.nucleo.entrar({ usuario: 'qa2fechar', senha: 'segredo1' });
-  const lista = await B.nucleo.aparelhos.listar();
-  await B.nucleo.aparelhos.remover(lista.find((x) => x.nome === 'A').id);
-  A.nucleo._ativo().sessao.temAccess(); // (o access de A continua em memória, mas a família foi cortada)
+  const lista = await A.nucleo.aparelhos.listar();
+  await A.nucleo.aparelhos.remover(lista.find((x) => x.nome === 'B').id);
+  B.nucleo._ativo().sessao.temAccess(); // (o access de B continua em memória, mas a família foi cortada)
   t0 = Date.now();
-  await A.nucleo.encerrar();
+  await B.nucleo.encerrar();
   assert.ok(Date.now() - t0 < 2600);
-  await A.nucleo.encerrar(); // de novo, sem conta aberta
+  await B.nucleo.encerrar(); // de novo, sem conta aberta
   await esperar(50);
   assert.deepEqual(soltas, []);
 });
@@ -191,13 +194,15 @@ test('trava de uso é por conta: outra conta no mesmo computador não fica trava
   await D.nucleo.perfis.escolher(p2.id);
   await D.nucleo.cortes.criar(CORTE('Y-1'));
   assert.equal((await D.nucleo.sync.agora()).limiteEmUso, false);
-  // trocar direto para a primeira conta (sem "sair") sem internet: continua travada
+  // trocar direto para a primeira conta (sem "sair"): sem internet não abre (QA 17); com internet continua travada
   D.rede.offline = true;
-  const e1 = await D.nucleo.entrar({ usuario: 'qa2trava1', senha: 'segredo1' });
-  assert.equal(e1.limiteEmUso, true);
-  await D.nucleo.perfis.escolher(p.id);
-  await rejeita(D.nucleo.cortes.criar(CORTE('X-1')), 'LIMITE_EM_USO');
+  await rejeita(D.nucleo.entrar({ usuario: 'qa2trava1', senha: 'segredo1' }), 'SEM_INTERNET');
   D.rede.offline = false;
+  const e1 = await D.nucleo.entrar({ usuario: 'qa2trava1', senha: 'segredo1' });
+  assert.equal(e1.limiteEmUso, true, 'a trava gravada vale desde a abertura');
+  await D.nucleo.perfis.escolher(p.id);
+  assert.equal((await D.nucleo.sync.agora()).limiteEmUso, true);
+  await rejeita(D.nucleo.cortes.criar(CORTE('X-1')), 'LIMITE_EM_USO');
 });
 
 test('trava de uso: outros erros não travam; assinatura vencida não destrava sozinha; pagou e há vaga → destrava', async (t) => {
@@ -239,7 +244,7 @@ test('trava de uso: remover a conta do computador e entrar de novo não herda a 
   await D.nucleo.cortes.criar(CORTE('D-1'));
 });
 
-test('nuvem com defeito (500) ao entrar: conta já aberta neste computador abre como sem internet', async (t) => {
+test('nuvem com defeito (500) ao entrar: não abre (QA 17: nada de abrir sem a nuvem) e mostra o erro do servidor', async (t) => {
   const nuvem = await subir();
   t.after(() => nuvem.fechar());
   const A = computador(nuvem, 'A');
@@ -249,15 +254,15 @@ test('nuvem com defeito (500) ao entrar: conta já aberta neste computador abre 
   await A.nucleo.sync.agora();
   await A.nucleo.sairDaConta();
   const tirar = A.rede.responder((m, r) => r === '/v1/entrar', 500, JSON.stringify({ erro: 'Erro interno no servidor.', codigo: 'ERRO_INTERNO' }));
-  await rejeita(A.nucleo.entrar({ usuario: 'qa2defeito', senha: 'errada' }), 'SENHA_INCORRETA');
+  await rejeita(A.nucleo.entrar({ usuario: 'qa2defeito', senha: 'segredo1' }), 'ERRO_INTERNO');
+  await rejeita(A.nucleo.entrar({ usuario: 'qa2outra', senha: 'segredo1' }), 'ERRO_INTERNO');
+  assert.equal(A.nucleo._ativo(), null);
+  tirar();
+  // a nuvem volta: abre normalmente, com os dados
   const e = await A.nucleo.entrar({ usuario: 'qa2defeito', senha: 'segredo1' });
-  assert.equal(e.offline, true);
+  assert.equal(e.offline, false);
   await A.nucleo.perfis.escolher(p.id);
   assert.equal((await A.nucleo.cortes.pesquisar({})).length, 1);
-  await A.nucleo.sairDaConta();
-  // conta que nunca foi aberta aqui: mostra o erro do servidor
-  await rejeita(A.nucleo.entrar({ usuario: 'qa2outra', senha: 'segredo1' }), 'ERRO_INTERNO');
-  tirar();
 });
 
 test('401 que não veio da nuvem (proxy respondendo HTML) não apaga a sessão nem a licença do computador', async (t) => {
@@ -266,10 +271,6 @@ test('401 que não veio da nuvem (proxy respondendo HTML) não apaga a sessão n
   const A = computador(nuvem, 'A');
   t.after(() => A.nucleo.encerrar());
   const p = await contaPronta(nuvem, A, 'qa2proxy');
-  await A.nucleo.sairDaConta();
-  A.rede.offline = true;
-  await A.nucleo.entrar({ usuario: 'qa2proxy', senha: 'segredo1' }); // sem internet: sem access token
-  A.rede.offline = false;
   const tirar = A.rede.responder(() => true, 401, '<html>Autenticação do proxy</html>', 'text/html');
   const st = await A.nucleo.sync.agora();
   assert.equal(st.erro, 'RESPOSTA_INVALIDA');
@@ -423,7 +424,7 @@ test('travado sem vaga: não altera perfis nem o nome da conta; o que serve para
   // continuam funcionando
   assert.equal((await D.nucleo.perfis.listar()).length, 2);
   await D.nucleo.perfis.escolher(p.id);
-  assert.ok((await D.nucleo.aparelhos.listar()).length >= 4);
+  assert.equal((await D.nucleo.aparelhos.listar()).length, 1, 'não é o principal: vê só a si mesmo');
   assert.ok(await D.nucleo.pagamento.estado());
   assert.equal((await D.nucleo.sync.agora()).limiteEmUso, true);
   await D.nucleo.conta.mudarSenha({ atual: 'segredo1', nova: 'segredo2' });
@@ -439,7 +440,8 @@ test('fechar o programa com uma sincronização presa (rede lenta) manda o "pare
   await C.nucleo.encerrar();
   const levou = Date.now() - t0;
   assert.ok(levou < 2600, 'fechou em ' + levou + ' ms');
-  assert.ok(C.rede.pedidos.includes('DELETE /v1/uso'), 'o DELETE /v1/uso foi mandado');
+  // sem "Manter conectado" o "parei de usar" é o POST /v1/sair (encerra a sessão e libera a vaga)
+  assert.ok(C.rede.pedidos.includes('POST /v1/sair'), 'o "parei de usar" foi mandado');
   await esperar(100);
   assert.equal((await D.nucleo.sync.agora()).erro, null, 'a vaga de C foi liberada na hora');
   trava.soltar();

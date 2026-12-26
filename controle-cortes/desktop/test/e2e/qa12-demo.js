@@ -66,8 +66,8 @@ async function cenario(f, onde) {
   let n0 = await contar();
   for (const [campo, v, re] of [
     ['cliente', ZW, /Informe o cliente/], ['referencia', '\u200B', /Informe a referência/],
-    ['valor_peca', '1,234.56', /Valor por peça inválido/], ['valor_peca', '0,001', /Valor por peça inválido/], ['valor_peca', '0.001', /Valor por peça inválido/],
-    ['valor_peca', '12,345', /Valor por peça inválido/], ['valor_peca', '-5', /Valor por peça inválido/],
+    ['valor_peca', '1,234.56', /Valor por item inválido/], ['valor_peca', '0,001', /Valor por item inválido/], ['valor_peca', '0.001', /Valor por item inválido/],
+    ['valor_peca', '12,345', /Valor por item inválido/], ['valor_peca', '-5', /Valor por item inválido/],
   ]) {
     const base = { cliente: 'Demo QA', referencia: 'D-1', total_pecas: '3', valor_peca: '2,50' };
     base[campo] = v;

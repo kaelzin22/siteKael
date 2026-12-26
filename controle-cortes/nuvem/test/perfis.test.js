@@ -22,7 +22,7 @@ test('perfis da conta', async (t) => {
     for (const nome of ['Moacir', 'Mikael', 'Kátia']) {
       const r = await n.criarPerfil(s, nome);
       assert.equal(r.status, 200, JSON.stringify(r.dados));
-      assert.deepEqual(Object.keys(r.dados).sort(), ['criado_em', 'id', 'nome']);
+      assert.deepEqual(Object.keys(r.dados).sort(), ['criado_em', 'id', 'nome', 'tem_pin']);
       criados.push(r.dados);
     }
     let r = await n.criarPerfil(s, 'Quarto');

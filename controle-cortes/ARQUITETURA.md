@@ -3,8 +3,114 @@
 Este documento é o **contrato** entre as partes do sistema. Quem mudar uma interface aqui descrita
 deve atualizar este arquivo.
 
-> **ATENÇÃO — versão 3.** A seção "v3" logo abaixo é o modelo atual e **substitui** qualquer coisa que
-> conflite com ela no resto do documento (o resto continua valendo onde não conflita).
+> **ATENÇÃO — versão 4 (QA 17).** A seção "v4" logo abaixo é o modelo atual; depois vem a "v3". Cada uma **substitui**
+> o que conflitar com ela no resto do documento (o resto continua valendo onde não conflita).
+
+## v4 — QA 17: e-mail da empresa, aprovação de computadores, PIN, sem abrir sem internet
+
+> Substitui a v3 onde conflitar. Modelo de ameaça em `SEGURANCA.md` §9.
+
+### Regras
+- **Cadastro**: a conta só é criada depois do código de 6 números enviado ao e-mail (o computador do cadastro já
+  nasce aprovado e **principal**). Contas antigas sem e-mail recebem `EMAIL_PENDENTE` no login e confirmam um e-mail.
+- **Computador novo**: senha certa → 403 `APARELHO_AGUARDANDO` + e-mail "Um computador novo quer entrar na conta …"
+  com **Permitir/Bloquear** (`URL_PUBLICA/link/<token>`; GET mostra a página, POST age; 30 min, uso único). O app
+  consulta o pedido sozinho e abre a conta quando permitido. Primeiro computador aprovado sem principal na conta vira o
+  principal. Computadores cadastrados antes da QA 17 precisam ser aprovados de novo (uma vez).
+- **Principal**: lista/remove/bloqueia/desbloqueia os outros, troca o e-mail. Os outros veem só a si mesmos
+  (`SO_PRINCIPAL`). Trocar o principal: senha + link "Trocar o computador principal" no e-mail.
+- **Bloqueado**: não entra nem com a senha (`APARELHO_BLOQUEADO`), sessões apagadas na hora (o app fecha no próximo
+  contato), não gera e-mails, não conta nos 5.
+- **Sem internet não abre conta** ("Sem internet. Para abrir a conta é preciso estar conectado."). Não há mais
+  `senha_hash` no computador. Conta JÁ aberta continua funcionando sem internet (fila de envio) até a licença vencer.
+  Sessão revogada (senha trocada, computador bloqueado/removido) fecha no primeiro contato com a nuvem.
+- **"Manter conectado"**: por conta e por computador; refresh cifrado no disco só com ele ligado; abrir sem senha
+  passa por `POST /v1/renovar`. Sem ele o refresh fica só em memória e fechar o programa manda `POST /v1/sair`.
+  "Sair da conta" desliga.
+- **PIN do perfil**: opcional, 6 números, scrypt na nuvem, conferido na nuvem; 5 erros → 423 `PERFIL_TRAVADO`
+  por 15 min (contado na nuvem e, em memória, no app). Sem internet só perfis sem PIN podem ser escolhidos.
+- **Esqueci minha senha**: código no e-mail; senha nova revoga TODAS as sessões. Resposta igual exista ou não o usuário.
+- Mantidos: 5 computadores, 3 em uso, teste grátis, pagamento (R$ 89,90), 3 perfis, regras de datas.
+
+### Variáveis de ambiente da nuvem (novas)
+`EMAIL_MODO` (`smtp` | `arquivo`; padrão `smtp` em produção, `arquivo` fora), `SMTP_HOST` (`smtp.gmail.com`),
+`SMTP_PORTA` (465, TLS implícito), `EMAIL_USUARIO`, `EMAIL_SENHA_APP` (**só aqui, nunca no código**),
+`EMAIL_REMETENTE_NOME` (`BN ESTOQUE`), `URL_PUBLICA` (https em produção), `ADMIN_EMAIL` (e-mail já verificado do super
+admin). Produção sem SMTP configurado, com `EMAIL_MODO=arquivo` ou sem `URL_PUBLICA` https → a nuvem não sobe.
+Modo `arquivo`: `DATA_DIR/emails-saida.jsonl` + `GET /v1/dev/emails?para=&limite=` (mais novo primeiro; só fora de produção).
+
+### API da nuvem (novas rotas e mudanças)
+Erros: `{erro, codigo, ...detalhes}` (os detalhes chegam ao app em `erro.dados`).
+
+| Rota | Corpo → resposta |
+|---|---|
+| `POST /v1/registrar` | `{nome, usuario, senha, email, device_id, device_nome, device_so?}` → `{cadastro_id, email_mascarado, expira_em}` (código de 15 min). `USUARIO_EXISTE`, `EMAIL_INVALIDO` |
+| `POST /v1/registrar/confirmar` | `{cadastro_id, codigo, device_id}` → **Sessão**. `CODIGO_INCORRETO {tentativas_restantes}`, `CODIGO_EXPIRADO`, `CADASTRO_INVALIDO` |
+| `POST /v1/registrar/reenviar` | `{cadastro_id, device_id}` → `{email_mascarado, expira_em}` |
+| `POST /v1/entrar` | `{usuario, senha, device_id, device_nome, device_so?}` → **Sessão** ou 403 `EMAIL_PENDENTE {token_email, expira_em}` / 403 `APARELHO_AGUARDANDO {pedido_id, pedido_segredo, email_mascarado, expira_em, email_enviado}` / 403 `APARELHO_BLOQUEADO` / 403 `LIMITE_APARELHOS` / 401 `SENHA_INCORRETA` |
+| `POST /v1/email/pendente` | `{token_email, device_id, email}` → `{email_mascarado, expira_em}` |
+| `POST /v1/email/pendente/confirmar` | `{token_email, device_id, codigo}` → **Sessão** (este computador vira principal se não houver) |
+| `POST /v1/aparelhos/pedido` | `{pedido_id, pedido_segredo, device_id}` → `{situacao:'pendente', expira_em}` \| `{situacao:'aprovado', sessao}` (uma vez) \| `{situacao:'bloqueado'\|'expirado'\|'concluido'}` |
+| `POST /v1/aparelhos/pedido/reenviar` | `{pedido_id, pedido_segredo, device_id}` → `{email_mascarado, expira_em}` (link novo; o antigo morre) |
+| `GET /link/:token` · `POST /link/:token {acao}` | páginas HTML dos e-mails (`acao`: `permitir`, `bloquear`, `confirmar`) |
+| `POST /v1/senha/esqueci` | `{usuario}` → sempre `{ok, email_mascarado, mensagem, expira_em}` |
+| `POST /v1/senha/redefinir` | `{usuario, codigo, nova}` → `{ok}` (revoga todas as sessões; avisa por e-mail) |
+| `POST /v1/aparelhos/remover-este` | `{usuario, senha, device_id}` → `{ok}` (senha conferida na nuvem; sessões deste computador caem) |
+| `POST /v1/renovar` | + 401 `APARELHO_BLOQUEADO` quando o computador foi bloqueado |
+| **Sessão** / `GET /v1/eu` | + `conta.email_mascarado`, `conta.email_verificado`, `aparelho:{id, nome, principal}`, `perfis:[{id, nome, tem_pin}]` |
+| `POST /v1/conta/email` | `{senha, email}` → `{email_mascarado, expira_em}` (só principal; código no e-mail NOVO) |
+| `POST /v1/conta/email/confirmar` | `{codigo}` → `{conta}` (aviso no e-mail antigo) |
+| `POST /v1/perfis` | + `pin?` (6 números) |
+| `POST /v1/perfis/:id/pin/conferir` | `{pin}` → `{ok, tem_pin}`. `PIN_NECESSARIO`, `PIN_INVALIDO`, `PIN_INCORRETO {tentativas_restantes}`, 423 `PERFIL_TRAVADO {travado_ate}` |
+| `PUT /v1/perfis/:id/pin` | `{pin_novo \| null, pin_atual? \| senha?}` → `{ok, tem_pin}` (perfil sem PIN: colocar não pede prova) |
+| `POST /v1/perfis/:id/pin/esqueci` | → `{email_mascarado, expira_em}` |
+| `POST /v1/perfis/:id/pin/redefinir` | `{codigo, pin_novo}` → `{ok, tem_pin: true}` (destrava) |
+| `GET /v1/aparelhos` | `[{id, nome, so, criado_em, ultimo_acesso, em_uso, este, principal, aprovado}]` (principal: todos; outros: só o próprio) |
+| `DELETE /v1/aparelhos/:id` | o próprio, ou (principal) qualquer outro |
+| `POST /v1/aparelhos/:id/bloquear` | só principal → `{ok}` |
+| `GET /v1/aparelhos/bloqueados` · `DELETE /v1/aparelhos/bloqueados/:id` | só principal: `[{id, nome, so, bloqueado_em}]` / desbloquear |
+| `POST /v1/aparelhos/principal` | `{senha}` → `{email_mascarado, expira_em}` (link de confirmação). `JA_PRINCIPAL` |
+| `GET /v1/admin/clientes/:id/aparelhos` | super admin → `{aparelhos, bloqueados, pedidos_pendentes}` |
+
+Limites: códigos 5 tentativas; e-mails 6/h por endereço e por conta; aprovação 6/h por conta e 3/h por computador;
+esqueci 10/15 min por IP e 5/h por usuário; PIN 60/15 min por IP. Excedido → 429 `MUITAS_TENTATIVAS`.
+
+### Ponte `window.cc` (v4)
+Erros: `{message, codigo, dados?}` — `dados` (congelado) traz os detalhes seguros da nuvem/núcleo. Os segredos
+(`token_email`, `pedido_segredo`, `cadastro_id`) ficam no processo principal e **nunca** vão para a tela.
+
+Antes de abrir a conta:
+- `cc.contasSalvas()` → `[{usuario, nome, manterConectado}]`.
+- `cc.registrar({nome, usuario, senha, email, manterConectado?})` → `{etapa:'CODIGO_EMAIL', email_mascarado, expira_em}`.
+- `cc.confirmarCadastro({codigo})` → `EstadoLogin`. `cc.reenviarCodigoCadastro()` → `{email_mascarado, expira_em}`.
+- `cc.entrar({usuario, senha, manterConectado?})` → `EstadoLogin`, ou erro:
+  `SEM_INTERNET` ("Sem internet. Para abrir a conta é preciso estar conectado."), `SENHA_INCORRETA`,
+  `EMAIL_PENDENTE` (dados `{expira_em}` → tela "informe o e-mail"), `APARELHO_AGUARDANDO`
+  (dados `{email_mascarado, expira_em, email_enviado}` → tela de espera; o resultado chega pelo evento `aprovacao`),
+  `APARELHO_BLOQUEADO`, `LIMITE_APARELHOS`, `MUITAS_TENTATIVAS`.
+- `cc.entrarAutomatico({usuario})` (círculo com "Manter conectado") → `EstadoLogin`; `PRECISA_SENHA` → pedir a senha.
+- `cc.desligarManterConectado({usuario})`.
+- `cc.email.informarPendente({email})` → `{email_mascarado, expira_em}`; `cc.email.confirmarPendente({codigo})` → `EstadoLogin`.
+- `cc.aprovacao.consultar()` → `{situacao}` (`pendente`, `aprovado`+`estado`, `bloqueado`, `expirado`, `concluido`,
+  `invalido`, `nenhuma`); `cc.aprovacao.reenviar()` → `{email_mascarado, expira_em}`; `cc.aprovacao.cancelar()`.
+- `cc.senha.esqueci({usuario})` → `{ok, email_mascarado, mensagem, expira_em}`;
+  `cc.senha.redefinir({usuario, codigo, nova})` → `{ok}`.
+- `cc.removerContaDoComputador({usuario, senha})` → `{ok}` (precisa de internet).
+
+Conta aberta:
+- `EstadoLogin` + `conta.email_mascarado`, `conta.email_verificado`, `perfis:[{id, nome, tem_pin}]`,
+  `aparelho:{id, nome, principal}|null`, `manterConectado`.
+- `cc.fecharConta()` (volta à tela inicial, mantém "Manter conectado") · `cc.sairDaConta()` (desliga).
+- `cc.perfis.criar(nome, pin?)`, `cc.perfis.escolher(id, pin?)` (`PIN_NECESSARIO`, `PIN_INVALIDO`, `PIN_INCORRETO`
+  dados `{tentativas_restantes}`, `PERFIL_TRAVADO` dados `{travado_ate}`, `SEM_INTERNET`),
+  `cc.perfis.definirPin(id, {pin_novo|null, pin_atual?, senha?})` → `{ok, tem_pin}`,
+  `cc.perfis.esqueciPin(id)` → `{email_mascarado, expira_em}`, `cc.perfis.redefinirPin(id, {codigo, pin_novo})`.
+- `cc.conta.mudarEmail({senha, email})` → `{email_mascarado, expira_em}`; `cc.conta.confirmarEmail({codigo})` → `EstadoLogin`.
+- `cc.aparelhos.listar()`, `.remover(id)` (remover a si mesmo → `{ok, saiu: true}` e a conta fecha), `.bloquear(id)`,
+  `.bloqueados()`, `.desbloquear(id)`, `.pedirPrincipal({senha})`; `cc.admin.aparelhos(contaId)`.
+- Eventos: `cc.on('sync', fn)` (agora com `perfis` e `aparelho`; `sessaoEncerrada: true` + `erro`
+  `SESSAO_EXPIRADA`/`APARELHO_BLOQUEADO`/`APARELHO_REMOVIDO` → voltar à tela inicial) e
+  `cc.on('aprovacao', fn)` → `{situacao:'aprovado', estado}` | `{situacao:'bloqueado'|'expirado'|'concluido'|'invalido'}`.
 
 ## v3 — Modelo atual (contas com senha, perfis sem senha)
 
@@ -131,7 +237,7 @@ Dados locais: `userData/contas/<usuario>/dados.json`; backup em `Documentos/BN E
   - Mexer em perfis (`POST/PUT/DELETE /v1/perfis`) e no nome da conta (`PUT /v1/conta`) também exige a vaga (409 para o 4º).
 - **Mescla campo a campo (dez/2026)**: na primeira alteração local de um corte que já está na nuvem o app guarda
   `base` (a versão da nuvem: cliente, referencia, total_pecas, valor_peca_centavos, data_entrada, data_saida+saida_por,
-  observacao, entrada_por) e envia junto no `POST /v1/sync`. A nuvem faz mescla de 3 vias: o que só um lado mudou fica;
+  observacao, entrada_por, data_validade) e envia junto no `POST /v1/sync`. A nuvem faz mescla de 3 vias: o que só um lado mudou fica;
   o que os dois mudaram, vence o `alterado_em` mais novo; combinação impossível (saída antes da entrada) = versão mais
   nova inteira; exclusão sempre vence. Resposta `{id, rev, mesclada: true, atual}` (o app aplica `atual`). Sem `base`
   (ou inválida) vale a regra antiga (última escrita vence). Motivo: computador sem internet editando com cópia antiga
@@ -156,6 +262,28 @@ Dados locais: `userData/contas/<usuario>/dados.json`; backup em `Documentos/BN E
     ladrão alternando renovações. O app só encerra a sessão com 401 `SESSAO_INVALIDA`/`SESSAO_REVOGADA`.
 - **Aviso de vencimento**: só nos **últimos 2 dias** ("2 dias para vencer", "1 dia para vencer", "Vence hoje"), pequeno,
   vermelho claro, no canto inferior direito; clicar abre o pagamento (pagar antes soma +1 mês ao período já pago).
+- **Nomes na tela (dez/2026)**: o usuário vê **produto/produtos** (antes "corte") e **item/itens** (antes "peça"),
+  no masculino ("o produto", "nenhum item", "1 item"); nunca "lote". Vale para telas, demonstração e mensagens de erro
+  do núcleo e da nuvem ("Produto não encontrado.", "Valor por item inválido."). **Nomes internos não mudam**: tabela
+  `cortes`, `cc.cortes.*`, `total_pecas`, `valor_peca_centavos`, rotas e códigos de erro continuam iguais.
+- **Data de validade (dez/2026)**: campo opcional `data_validade` (tabela abaixo). Na Home e no Editar aparece o link
+  "+ Adicionar data de validade", que mostra o campo "Data de validade (opcional)" (e "Remover validade" para apagar);
+  o detalhe mostra a validade e, se em estoque, a situação. Pesquisa e lista da Home não mostram (sem espaço).
+  - Sincronização: grupo de mescla próprio `['data_validade']` (nuvem `sync.js` `GRUPOS_MESCLA` e app `store.js`).
+    **Cliente antigo** (que não conhece o campo) não apaga: chave AUSENTE = "não mexeu" (mantém o valor da nuvem, e na
+    mescla o grupo conta como não mudado por ele); só `null` explícito apaga. Lápide zera a validade. Banco antigo
+    ganha a coluna sozinho (`ALTER TABLE cortes ADD COLUMN data_validade`, em `db.js`). Backup leva o campo; backup
+    antigo carrega com null.
+  - **Estoque → Vencimentos** (botões "Todos os produtos" / "Vencimentos" no topo do Estoque): só produtos em estoque
+    COM validade, primeiro os vencidos (o mais vencido antes), depois "Vence hoje", depois "Vence em N dias" (o mais
+    perto antes). Selo vermelho = vencido, laranja = vence em até 7 dias, neutro = depois. Contadores "X vencidos ·
+    Y vencem em até 7 dias · Z sem validade". Vazio: "Nenhum produto com data de validade." Atualiza quando o dia vira.
+  - **Alerta de vencimento**: botão pequeno vermelho claro fixo no canto **inferior esquerdo** (todas as telas depois de
+    entrar) quando algum produto em estoque tem validade ≤ hoje + 7 dias (inclui vencidos e "vence hoje"):
+    "N produtos em vencimento"; título/aria-label com "X vencidos · Y vencem em até 7 dias". Clique (ou Enter) abre
+    Estoque → Vencimentos. Atualiza ao registrar, editar, dar baixa, excluir, carregar backup, sincronizar e quando o dia
+    vira; some quando nada vence em 7 dias. Na demonstração fica acima do botão "Demonstração" (item "Validade:
+    produtos vencendo" põe 4 produtos vencendo). Não cobre o aviso da assinatura (direita) nem os avisos (toasts).
 - Nome do programa: **BN ESTOQUE**. Dentro do app aparece **bem pequeno e discreto** no topo (à direita); maior nas
   telas de entrada (criar conta, entrar, escolher perfil, pagamento).
 
@@ -238,6 +366,7 @@ controle-cortes/
 | data_entrada | `YYYY-MM-DD` | |
 | data_saida | `YYYY-MM-DD` ou null | null = em estoque |
 | observacao | string ≤500 | |
+| data_validade | `YYYY-MM-DD` ou null | **opcional** (dez/2026): validade do produto (mercado). Data real de 2000-01-01 a 2100-12-31; pode ser antes da entrada e já vencida; vazio = null. Sem as regras de 12 meses da entrada nem de "baixa é hoje" |
 | entrada_por / saida_por | nome do perfil | |
 | criado_em / alterado_em | ISO datetime | |
 | excluido | 0/1 | lápide para sincronizar exclusão |
@@ -347,8 +476,8 @@ simples** (nada de emoji), sempre com o nome escrito ao lado.
      retiradas** em linhas, com seta "mostrar mais".
    - **Pesquisa**: campos Cliente + Referência; resultados com status (Em estoque / Saiu em dd/mm/aaaa),
      data de entrada; abrir corte → dar baixa, editar, desfazer baixa, excluir.
-   - **Estoque**: cards (cortes, peças, valor em estoque); painel expansível **por cliente**
-     (selecionar cliente → totais dele); lista dos cortes em estoque.
+   - **Estoque**: cards (Produtos em estoque, Itens em estoque, Valor em estoque); painel expansível **por cliente**
+     (selecionar cliente → totais dele); lista "Produtos em estoque"; vista **Vencimentos** (ver v3 → Data de validade).
    - **Clientes** (super admin): todas as contas, status de pagamento, liberar/bloquear.
    - **Configurações** (engrenagem): Perfil (mudar nome, mudar senha com senha atual), 2º perfil,
      Backup (pasta, último salvo, baixar, carregar), Computadores conectados, Assinatura.

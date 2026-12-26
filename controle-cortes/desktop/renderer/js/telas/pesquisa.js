@@ -27,7 +27,7 @@
     const corpo = h('div', { class: 'tabela-corpo' }, carregando());
 
     limpar(alvo).append(
-      h('div', { class: 'pagina-topo' }, h('div', null, h('h1', { text: 'Pesquisa' }), h('p', { class: 'sub', text: 'Encontre qualquer corte, em estoque ou que já saiu.' }))),
+      h('div', { class: 'pagina-topo' }, h('div', null, h('h1', { text: 'Pesquisa' }), h('p', { class: 'sub', text: 'Encontre qualquer produto, em estoque ou que já saiu.' }))),
       h('section', { class: 'cartao busca-cartao' },
         h('div', { class: 'busca-linha' }, cCli, cRef,
           h('div', { class: 'campo' }, h('span', { class: 'rotulo', text: 'Situação' }), seg),
@@ -35,7 +35,7 @@
       h('section', { class: 'cartao tabela-cartao' },
         h('div', { class: 'cartao-topo cartao-topo-fino' }, info, ordem),
         h('div', { class: 'tabela tab-pesquisa' },
-          h('div', { class: 'tabela-cab' }, ['Situação', 'Cliente', 'Referência', 'Entrada', 'Dias', 'Peças', 'Valor total', ''].map((t) => h('span', { text: t }))),
+          h('div', { class: 'tabela-cab' }, ['Situação', 'Cliente', 'Referência', 'Entrada', 'Dias', 'Itens', 'Valor total', ''].map((t) => h('span', { text: t }))),
           corpo)));
 
     const inCli = cCli.querySelector('input'), inRef = cRef.querySelector('input');
@@ -47,7 +47,7 @@
       memoria.cliente = inCli.value; memoria.referencia = inRef.value;
       const meu = ++seq;
       let l;
-      // 1 a mais: com exatamente LIMITE cortes não há "outros" para achar.
+      // 1 a mais: com exatamente LIMITE produtos não há "outros" para achar.
       try { l = await cc().cortes.pesquisar({ cliente: inCli.value.trim(), referencia: inRef.value.trim(), status: memoria.status, limite: LIMITE + 1 }); }
       catch (err) { if (UI.app.tratarErro(err, true)) return; if (meu === seq) limpar(corpo).appendChild(estadoVazio({ icone: 'alerta', titulo: 'Erro na pesquisa', texto: err.message })); return; }
       if (meu !== seq) return;
@@ -62,11 +62,11 @@
       limpar(corpo);
       if (!l.length) {
         const filtrando = inCli.value.trim() || inRef.value.trim();
-        corpo.appendChild(estadoVazio({ icone: 'lupa', titulo: filtrando ? 'Nenhum corte encontrado' : 'Nenhum corte por aqui', texto: filtrando ? 'Confira a grafia ou tente só parte do nome ou da referência.' : 'Os cortes registrados na Home aparecem aqui.' }));
+        corpo.appendChild(estadoVazio({ icone: 'lupa', titulo: filtrando ? 'Nenhum produto encontrado' : 'Nenhum produto por aqui', texto: filtrando ? 'Confira a grafia ou tente só parte do nome ou da referência.' : 'Os produtos registrados na Home aparecem aqui.' }));
         return;
       }
       l.forEach((c) => {
-        const linha = h('button', { class: ['tabela-linha', c.data_saida && 'linha-saiu'], type: 'button', title: 'Abrir corte', data: { chave: c.id } },
+        const linha = h('button', { class: ['tabela-linha', c.data_saida && 'linha-saiu'], type: 'button', title: 'Abrir produto', data: { chave: c.id } },
           h('span', null, seloCorte(c)),
           h('span', { class: 'forte', text: c.cliente }),
           h('span', { text: c.referencia }),

@@ -6,18 +6,38 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { criarNuvem } = require('../lib/app');
 
+/**
+ * Sobe uma nuvem de teste. E-mails: caixa em memória (`n.caixa`, `n.emails()`), a não ser que `opcoes.email` seja
+ * passado (null = o modo real do ambiente, ex.: arquivo).
+ *
+ * Compatibilidade dos testes antigos (antes da QA 17): `n.chamar('POST', '/v1/registrar')` sem e-mail completa o
+ * cadastro sozinho (põe um e-mail, lê o código da caixa e confirma) e `n.chamar('POST', '/v1/entrar')` num computador
+ * novo clica sozinho em "Permitir" no e-mail e espera a aprovação — a resposta é a Sessão, como antes. Para ver as
+ * etapas de verdade, passe `{ cru: true }`.
+ */
 async function subirNuvem(opcoes = {}) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-nuvem-'));
   const relogio = { deslocamentoMs: 0 };
+  const caixa = [];
+  const falhasEmail = { proximas: 0 };
+  const emailMemoria = {
+    async enviar(m) {
+      if (falhasEmail.proximas > 0) { falhasEmail.proximas--; throw new Error('falha simulada'); }
+      caixa.push({ ...m, em: new Date().toISOString() });
+    },
+  };
   const logOriginal = console.log, avisoOriginal = console.warn;
   console.log = () => {}; console.warn = () => {};
   let nuvem;
   try {
     nuvem = criarNuvem({
       dataDir,
-      adminUsuario: 'admin.teste', adminSenha: 'senha-admin', adminPadrao: false,
+      adminUsuario: 'admin.teste', adminSenha: 'senha-admin', adminPadrao: false, adminEmail: 'admin@teste.local', urlPublica: 'https://nuvem.teste',
+      email: emailMemoria,
       asaasWebhookToken: 'token-webhook-teste',
       limiteEntrar: 1000, limiteEntrarErrosIp: 1000, limiteRegistrar: 1000, limiteRenovar: 1000, limiteEntrarUsuario: 1000, limitePagamento: 1000, limiteSenhaAdmin: 1000, limiteSenhaConta: 1000,
+      limiteCodigoIp: 1000, limiteEsqueciIp: 1000, limiteEsqueciUsuario: 1000, limiteEmailDestino: 1000, limiteEmailConta: 1000,
+      limiteAprovacaoConta: 1000, limiteAprovacaoAparelho: 1000, limitePedidoIp: 10000, limiteLinkIp: 10000, limitePinIp: 1000,
       agora: () => new Date(Date.now() + relogio.deslocamentoMs),
       ...opcoes,
     });
@@ -25,7 +45,7 @@ async function subirNuvem(opcoes = {}) {
   const porta = await nuvem.escutar(0);
   const base = `http://127.0.0.1:${porta}`;
 
-  async function chamar(metodo, rota, { corpo, token, headers = {}, bruto } = {}) {
+  async function chamarCru(metodo, rota, { corpo, token, headers = {}, bruto } = {}) {
     const resp = await fetch(base + rota, {
       method: metodo,
       headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}), ...headers },
@@ -34,9 +54,60 @@ async function subirNuvem(opcoes = {}) {
     return { status: resp.status, dados: await resp.json() };
   }
 
+  // ---------- e-mails ----------
+  const emails = (para) => caixa.filter((m) => !para || m.para.toLowerCase() === para.toLowerCase());
+  const ultimoEmail = (filtro) => [...caixa].reverse().find(filtro);
+  /** Código de 6 números do último e-mail para `para` (ou que passa no filtro). */
+  function ultimoCodigo(para) {
+    const m = ultimoEmail((x) => (typeof para === 'function' ? para(x) : x.para.toLowerCase() === String(para).toLowerCase()) && /Código: \d{6}/.test(x.texto));
+    if (!m) throw new Error('nenhum código para ' + para);
+    return /Código: (\d{6})/.exec(m.texto)[1];
+  }
+  /** Token do último link de aprovação de computador da conta `usuario` (ou de troca do principal). */
+  function ultimoLink(usuario, tipo = 'aparelho') {
+    const assunto = (tipo === 'aparelho' ? 'Um computador novo quer entrar na conta ' : 'Trocar o computador principal da conta ') + usuario;
+    const m = ultimoEmail((x) => x.assunto.toLowerCase() === assunto.toLowerCase());
+    if (!m) throw new Error('nenhum link para ' + usuario);
+    return /\/link\/([A-Za-z0-9_-]{43})/.exec(m.texto)[1];
+  }
+  /** Clica no botão da página do link (POST, como o navegador). */
+  async function postLink(token, acao) {
+    const r = await fetch(`${base}/link/${token}`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'acao=' + encodeURIComponent(acao) });
+    return { status: r.status, html: await r.text() };
+  }
+  async function getLink(token, acao) {
+    const r = await fetch(`${base}/link/${token}${acao ? '?acao=' + acao : ''}`);
+    return { status: r.status, html: await r.text(), headers: r.headers };
+  }
+  /** Aprova pelo e-mail ("Permitir") o pedido devolvido por /v1/entrar e termina o login (consulta o pedido). */
+  async function aprovarPedido(usuario, aguardando, deviceId) {
+    const clique = await postLink(ultimoLink(usuario), 'permitir');
+    if (clique.status !== 200) return { status: clique.status, dados: { codigo: 'APROVACAO_FALHOU', html: clique.html } };
+    return chamarCru('POST', '/v1/aparelhos/pedido', { corpo: { pedido_id: aguardando.pedido_id, pedido_segredo: aguardando.pedido_segredo, device_id: deviceId } })
+      .then((r) => (r.status === 200 && r.dados.situacao === 'aprovado' ? { status: 200, dados: r.dados.sessao } : r));
+  }
+
+  const emailsPorUsuario = new Map();
+  async function chamar(metodo, rota, op = {}) {
+    if (op.cru || metodo !== 'POST') return chamarCru(metodo, rota, op);
+    if (rota === '/v1/registrar' && op.corpo && op.corpo.email === undefined && typeof op.corpo.usuario === 'string') {
+      const email = `${op.corpo.usuario.toLowerCase()}@empresa.teste`;
+      const r = await chamarCru(metodo, rota, { ...op, corpo: { ...op.corpo, email } });
+      if (r.status !== 200 || !r.dados.cadastro_id) return r;
+      emailsPorUsuario.set(op.corpo.usuario.toLowerCase(), email);
+      return chamarCru('POST', '/v1/registrar/confirmar', { corpo: { cadastro_id: r.dados.cadastro_id, codigo: ultimoCodigo(email), device_id: op.corpo.device_id } });
+    }
+    if (rota === '/v1/entrar' && op.corpo) {
+      const r = await chamarCru(metodo, rota, op);
+      if (r.status === 403 && r.dados.codigo === 'APARELHO_AGUARDANDO') return aprovarPedido(String(op.corpo.usuario).trim(), r.dados, op.corpo.device_id);
+      return r;
+    }
+    return chamarCru(metodo, rota, op);
+  }
+
   const novoDevice = () => crypto.randomUUID();
   let contador = 0;
-  /** Registra uma conta nova e devolve a sessão. */
+  /** Registra uma conta nova (com o código do e-mail) e devolve a sessão. */
   async function registrar(extra = {}) {
     contador++;
     const r = await chamar('POST', '/v1/registrar', {
@@ -45,8 +116,12 @@ async function subirNuvem(opcoes = {}) {
     if (r.status !== 200) throw new Error('registrar falhou: ' + JSON.stringify(r.dados));
     return r.dados;
   }
-  async function entrarAdmin() {
-    const r = await chamar('POST', '/v1/entrar', { corpo: { usuario: 'admin.teste', senha: 'senha-admin', device_id: novoDevice() } });
+  /** Entra na conta num computador (aprovando pelo e-mail se for novo). */
+  async function entrar(usuario, senha, deviceId = novoDevice(), extra = {}) {
+    return chamar('POST', '/v1/entrar', { corpo: { usuario, senha, device_id: deviceId, device_nome: 'PC ' + deviceId.slice(0, 4), ...extra } });
+  }
+  async function entrarAdmin(deviceId = novoDevice()) {
+    const r = await chamar('POST', '/v1/entrar', { corpo: { usuario: 'admin.teste', senha: 'senha-admin', device_id: deviceId } });
     return r.dados;
   }
   /** Ação do admin na aba Clientes (com a senha do admin). */
@@ -69,7 +144,11 @@ async function subirNuvem(opcoes = {}) {
     await nuvem.fechar();
     fs.rmSync(dataDir, { recursive: true, force: true });
   }
-  return { nuvem, base, porta, dataDir, relogio, chamar, registrar, entrarAdmin, acaoAdmin, liberar, criarPerfil, novoDevice, fechar };
+  return {
+    nuvem, base, porta, dataDir, relogio, chamar, chamarCru, registrar, entrar, entrarAdmin, acaoAdmin, liberar, criarPerfil, novoDevice, fechar,
+    caixa, emails, ultimoEmail, ultimoCodigo, ultimoLink, postLink, getLink, aprovarPedido, falhasEmail,
+    emailDe: (usuario) => emailsPorUsuario.get(String(usuario).toLowerCase()),
+  };
 }
 
 function novoCorte(extra = {}) {

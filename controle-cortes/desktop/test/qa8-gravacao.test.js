@@ -11,6 +11,7 @@ const { criarNucleo } = require('../lib/nucleo');
 const { criarApi } = require('../lib/api');
 const { criarNuvem } = require('../../nuvem/lib/app');
 const { pastaTemp, cofreFalso } = require('./ajuda');
+const { criarNucleoTeste, criarApiTeste, NUVEM_TESTE } = require('./ajuda'); // QA 17: etapas de e-mail automáticas
 
 test('gravação parcial (disco quase cheio) não substitui o arquivo por um pedaço dele', (t) => {
   const pasta = pastaTemp('cc-qa8-');
@@ -73,14 +74,14 @@ test('sincronização sem nada novo grava o dados.json no máximo 2 vezes (não 
   console.log = () => {}; console.warn = () => {};
   let nuvem;
   try {
-    nuvem = criarNuvem({ dataDir, adminUsuario: 'admin.qa8', adminSenha: 'senha-admin', adminPadrao: false, asaasWebhookToken: 'tok' });
+    nuvem = criarNuvem({ ...NUVEM_TESTE, dataDir, adminUsuario: 'admin.qa8', adminSenha: 'senha-admin', adminPadrao: false, asaasWebhookToken: 'tok' });
   } finally { console.log = log; console.warn = aviso; }
   const porta = await nuvem.escutar(0);
   t.after(async () => { await nuvem.fechar(); fs.rmSync(dataDir, { recursive: true, force: true }); });
   let agora = Date.now();
-  const nucleo = criarNucleo({
+  const nucleo = criarNucleoTeste({
     pastaDados: pastaTemp('cc-qa8-ud-'), pastaDocumentos: pastaTemp('cc-qa8-docs-'), cofre: cofreFalso,
-    api: criarApi({ baseUrl: 'http://127.0.0.1:' + porta }),
+    api: criarApiTeste({ baseUrl: 'http://127.0.0.1:' + porta }),
     chavePublicaPem: fs.readFileSync(path.join(dataDir, 'licenca-publica.pem'), 'utf8'),
     deviceId: crypto.randomUUID(), relogio: () => new Date(agora), intervaloSyncMs: 3600_000, intervaloPagamentoMs: 3600_000,
   });

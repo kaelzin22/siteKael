@@ -7,8 +7,10 @@ const cripto = require('./cripto');
 const licenca = require('./licenca');
 const { transacao } = require('./db');
 const {
-  falha, texto, validarUsuario, validarSenha, validarDevice, hojeBrasil, fimDoDiaBrasil, diasEntre,
+  falha, validarDevice, hojeBrasil, fimDoDiaBrasil, diasEntre, mascararEmail,
 } = require('./util');
+// Carregados na hora do uso (dependência circular: eles usam as funções de sessão daqui).
+const seguranca = () => require('./seguranca');
 
 const ACCESS_TTL_S = 15 * 60;                   // 15 minutos
 const REFRESH_TTL_MS = 60 * 24 * 3600 * 1000;   // 60 dias
@@ -20,6 +22,7 @@ const OPCOES_TESTE_HORAS = [24, 48, 72];
 const MSG_TESTE_ACABOU = 'Seu teste grátis acabou. Agora assine para continuar usando.';
 const USO_TTL_MS = 3 * 60_000; // sem sincronizar por 3 min (desligou, caiu a internet) = deixou de usar
 const LICENCA_ADMIN_MS = 30 * 86400_000;
+const MSG_BLOQUEADO = 'Este computador foi bloqueado pelo computador principal da conta. Ele não pode mais abrir esta conta.';
 
 // Hash "de mentira" para conferir senha mesmo quando o usuário não existe (tempo parecido).
 let hashFalso = null;
@@ -105,6 +108,9 @@ function contaPublica(ctx, c) {
     licenca_ativa: s.ativa,
     super_admin: !!c.super_admin,
     ...camposTeste(c, s),
+    // E-mail da empresa: só mascarado (b***@gmail.com) — quem sabe a senha não descobre o e-mail inteiro.
+    email_mascarado: c.email ? mascararEmail(c.email) : null,
+    email_verificado: !!c.email_verificado_em,
   };
 }
 
@@ -118,8 +124,11 @@ function camposTeste(c, s) {
 }
 
 const perfisDaConta = (ctx, contaId) =>
-  ctx.db.prepare('SELECT id, nome FROM perfis WHERE conta_id = ? ORDER BY criado_em, nome').all(contaId)
-    .map((p) => ({ id: p.id, nome: p.nome }));
+  ctx.db.prepare('SELECT id, nome, pin_hash FROM perfis WHERE conta_id = ? ORDER BY criado_em, nome').all(contaId)
+    .map((p) => ({ id: p.id, nome: p.nome, tem_pin: !!p.pin_hash }));
+
+/** Este computador, como a tela precisa: {id, nome, principal}. */
+const aparelhoPublico = (a) => ({ id: a.id, nome: a.nome, principal: !!a.principal });
 
 // ---------- sessão ----------
 
@@ -132,15 +141,17 @@ function novoRefresh(ctx, familia, contaId, aparelhoId, pai = null) {
   return token;
 }
 
-/** Sessão = {access_token, refresh_token, access_expira_em, conta, perfis, licenca}. */
+/** Sessão = {access_token, refresh_token, access_expira_em, conta, perfis, aparelho, licenca}. */
 function montarSessao(ctx, { conta, aparelho, familia, refreshToken }) {
   const access = cripto.gerarAccessToken({ c: conta.id, a: aparelho.id, f: familia }, ctx.segredo, ACCESS_TTL_S);
+  const atual = ctx.db.prepare('SELECT * FROM aparelhos WHERE id = ?').get(aparelho.id) || aparelho;
   return {
     access_token: access,
     access_expira_em: new Date(Date.now() + ACCESS_TTL_S * 1000).toISOString(),
     refresh_token: refreshToken,
     conta: contaPublica(ctx, conta),
     perfis: perfisDaConta(ctx, conta.id),
+    aparelho: aparelhoPublico(atual),
     licenca: emitirLicencaPara(ctx, conta, aparelho.device_id),
   };
 }
@@ -159,81 +170,124 @@ function confirmarFamilia(ctx, aparelho, familia) {
 
 const revogarFamilia = (ctx, familia) => ctx.db.prepare('UPDATE sessoes SET revogado = 1 WHERE familia = ?').run(familia);
 
-/** Encontra ou cria o aparelho da conta, respeitando o limite de 5 (super admin não tem limite). */
-function garantirAparelho(ctx, conta, deviceId, deviceNome) {
+const contarAparelhos = (ctx, contaId) => ctx.db.prepare('SELECT COUNT(*) AS n FROM aparelhos WHERE conta_id = ?').get(contaId).n;
+const msgLimiteAparelhos = () => `Esta conta já está em ${LIMITE_APARELHOS} computadores. Remova um deles em Configurações → Computadores, no computador principal.`;
+
+/** O computador está na lista de bloqueados da conta? */
+const aparelhoBloqueado = (ctx, contaId, deviceId) =>
+  !!ctx.db.prepare('SELECT 1 FROM aparelhos_bloqueados WHERE conta_id = ? AND device_id = ?').get(contaId, deviceId);
+
+/**
+ * Computador já APROVADO desta conta? (usado no limite de senhas erradas: errar a senha no computador da empresa
+ * conta separado — quem tenta adivinhar de fora não tranca o dono.)
+ */
+function aparelhoAprovado(ctx, usuario, deviceId) {
+  if (typeof usuario !== 'string' || usuario.length > 40 || typeof deviceId !== 'string' || deviceId.length > 64) return false;
+  return !!ctx.db.prepare(`SELECT 1 FROM aparelhos a JOIN contas c ON c.id = a.conta_id
+                           WHERE c.usuario = ? AND a.device_id = ? AND a.aprovado_em IS NOT NULL`).get(usuario.trim(), deviceId);
+}
+
+/**
+ * Aprova (ou cria aprovado) o computador da conta. Limite de 5 (bloqueados não contam; super admin sem limite).
+ * `principalSeNaoHouver`: vira o principal se a conta ainda não tem um (1º computador, ou o principal saiu).
+ * Roda dentro de uma transação.
+ */
+function aprovarAparelho(ctx, conta, { deviceId, deviceNome, deviceSo = '' }, { principalSeNaoHouver = true } = {}) {
   const db = ctx.db;
   const agoraIso = ctx.agora().toISOString();
-  const existente = db.prepare('SELECT * FROM aparelhos WHERE conta_id = ? AND device_id = ?').get(conta.id, deviceId);
-  if (existente) {
-    db.prepare('UPDATE aparelhos SET nome = ?, ultimo_acesso = ? WHERE id = ?').run(deviceNome, agoraIso, existente.id);
-    return { ...existente, nome: deviceNome };
+  let ap = db.prepare('SELECT * FROM aparelhos WHERE conta_id = ? AND device_id = ?').get(conta.id, deviceId);
+  if (!ap) {
+    if (contarAparelhos(ctx, conta.id) >= LIMITE_APARELHOS && !conta.super_admin) falha(403, msgLimiteAparelhos(), 'LIMITE_APARELHOS');
+    const id = crypto.randomUUID();
+    db.prepare('INSERT INTO aparelhos (id, conta_id, device_id, nome, so, criado_em, ultimo_acesso, aprovado_em) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(id, conta.id, deviceId, deviceNome, deviceSo || '', agoraIso, agoraIso, agoraIso);
+  } else if (!ap.aprovado_em) {
+    db.prepare('UPDATE aparelhos SET aprovado_em = ?, nome = ?, so = ? WHERE id = ?').run(agoraIso, deviceNome || ap.nome, deviceSo || ap.so || '', ap.id);
   }
-  const total = db.prepare('SELECT COUNT(*) AS n FROM aparelhos WHERE conta_id = ?').get(conta.id).n;
-  if (total >= LIMITE_APARELHOS && !conta.super_admin) {
-    falha(403, `Esta conta já está em ${LIMITE_APARELHOS} computadores. Remova um deles em Configurações → Computadores, em um dos outros computadores.`, 'LIMITE_APARELHOS');
+  if (principalSeNaoHouver && !db.prepare('SELECT 1 FROM aparelhos WHERE conta_id = ? AND principal = 1').get(conta.id)) {
+    db.prepare('UPDATE aparelhos SET principal = 1 WHERE conta_id = ? AND device_id = ?').run(conta.id, deviceId);
   }
-  const aparelho = { id: crypto.randomUUID(), conta_id: conta.id, device_id: deviceId, nome: deviceNome, criado_em: agoraIso, ultimo_acesso: agoraIso };
-  db.prepare('INSERT INTO aparelhos (id, conta_id, device_id, nome, criado_em, ultimo_acesso) VALUES (?, ?, ?, ?, ?, ?)')
-    .run(aparelho.id, conta.id, deviceId, deviceNome, agoraIso, agoraIso);
-  return aparelho;
+  return db.prepare('SELECT * FROM aparelhos WHERE conta_id = ? AND device_id = ?').get(conta.id, deviceId);
 }
 
 const marcarAcesso = (ctx, conta) => {
   ctx.db.prepare('UPDATE contas SET ultimo_acesso = ? WHERE id = ?').run(ctx.agora().toISOString(), conta.id);
 };
 
-// ---------- rotas públicas ----------
-
-/** {nome, usuario, senha, device_id, device_nome} → conta 'pendente' (sem perfis) + aparelho → Sessão. */
-async function registrar(ctx, corpo) {
-  const nome = texto(corpo.nome, 'o nome da conta', { min: 1, max: 80 });
-  const usuario = validarUsuario(corpo.usuario);
-  const senha = validarSenha(corpo.senha);
-  const { deviceId, deviceNome } = validarDevice(corpo.device_id, corpo.device_nome);
-  const db = ctx.db;
-  const existe = () => {
-    if (db.prepare('SELECT 1 FROM contas WHERE usuario = ?').get(usuario)) falha(409, 'Esse usuário já existe. Escolha outro.', 'USUARIO_EXISTE');
-  };
-  existe();
-  const senhaHash = await cripto.hashSenhaAsync(senha); // lento: fora da transação e sem travar o servidor
-  return transacao(db, () => {
-    existe();
-    const agoraIso = ctx.agora().toISOString();
-    const conta = { id: crypto.randomUUID(), nome, usuario, status: 'pendente', pago_ate: null, super_admin: 0 };
-    db.prepare(`INSERT INTO contas (id, nome, usuario, senha_hash, status, criado_em, ultimo_acesso)
-                VALUES (?, ?, ?, ?, 'pendente', ?, ?)`).run(conta.id, nome, usuario, senhaHash, agoraIso, agoraIso);
-    const aparelho = garantirAparelho(ctx, conta, deviceId, deviceNome);
-    return abrirSessao(ctx, conta, aparelho);
-  });
+/**
+ * Abre a sessão de um LOGIN neste computador (já aprovado). Um computador = uma sessão: a sessão aberta agora, ao
+ * ser USADA pela primeira vez, encerra as anteriores DESTE computador (confirmarFamilia). Roda numa transação.
+ */
+function abrirSessaoLogin(ctx, conta, aparelho) {
+  // Sem isso, a pasta do app copiada para outros PCs (mesmo device_id) faria todos contarem como um só computador
+  // e furarem os limites de 5 cadastrados / 3 em uso — assim um derruba o outro. Só no primeiro uso (e não aqui)
+  // porque a resposta do login pode se perder na rede: o programa continua com a sessão antiga e não pode ser
+  // desconectado por uma sessão que nunca recebeu. A sessão pendente anterior (login nunca usado) é encerrada:
+  // senão um login jogado fora "tirava a vez" dela e ela ficava viva sem nunca derrubar as outras.
+  if (aparelho.familia_pendente) revogarFamilia(ctx, aparelho.familia_pendente);
+  const familia = crypto.randomUUID();
+  ctx.db.prepare('UPDATE aparelhos SET familia_pendente = ?, ultimo_acesso = ? WHERE id = ?').run(familia, ctx.agora().toISOString(), aparelho.id);
+  marcarAcesso(ctx, conta);
+  return abrirSessao(ctx, conta, aparelho, familia);
 }
 
-/** {usuario, senha, device_id, device_nome} → Sessão. Sempre com senha. */
+// ---------- rotas públicas ----------
+
+/**
+ * {usuario, senha, device_id, device_nome, device_so?} → Sessão. Sempre com senha, sempre na nuvem (não existe mais
+ * abrir a conta sem internet). Depois da senha certa, nesta ordem:
+ *  - conta sem e-mail confirmado → 403 EMAIL_PENDENTE {token_email, expira_em} (ver seguranca.emailPendente*);
+ *  - computador bloqueado → 403 APARELHO_BLOQUEADO;
+ *  - computador aprovado → Sessão;
+ *  - computador novo (ou de antes da aprovação por e-mail) → 403 LIMITE_APARELHOS (já há 5) ou
+ *    403 APARELHO_AGUARDANDO {pedido_id, pedido_segredo, email_mascarado, expira_em} (e-mail com Permitir/Bloquear).
+ */
 async function entrar(ctx, corpo) {
   const usuario = typeof corpo.usuario === 'string' ? corpo.usuario.trim() : '';
   const senha = typeof corpo.senha === 'string' ? corpo.senha : '';
-  const { deviceId, deviceNome } = validarDevice(corpo.device_id, corpo.device_nome);
+  const device = validarDevice(corpo.device_id, corpo.device_nome, corpo.device_so);
+  const { deviceId, deviceNome, deviceSo } = device;
   const conta = usuario.length <= 40 ? ctx.db.prepare('SELECT * FROM contas WHERE usuario = ?').get(usuario) : null;
   const ok = await cripto.conferirSenhaAsync(senha, conta ? conta.senha_hash : obterHashFalso());
   if (!conta || !ok) falha(401, 'Usuário ou senha incorretos.', 'SENHA_INCORRETA');
-  return transacao(ctx.db, () => {
+  const r = transacao(ctx.db, () => {
     // Relê a conta: a senha pode ter sido trocada enquanto esta era conferida (a antiga não abre mais).
     const atual = ctx.db.prepare('SELECT * FROM contas WHERE id = ?').get(conta.id);
     if (!atual || atual.senha_hash !== conta.senha_hash) falha(401, 'Usuário ou senha incorretos.', 'SENHA_INCORRETA');
-    const aparelho = garantirAparelho(ctx, atual, deviceId, deviceNome);
-    // Um computador = uma sessão: a sessão aberta agora, ao ser USADA pela primeira vez, encerra as anteriores
-    // DESTE computador (confirmarFamilia). Sem isso, a pasta do app copiada para outros PCs (mesmo device_id)
-    // faria todos contarem como um só computador e furarem os limites de 5 cadastrados / 3 em uso — assim um
-    // derruba o outro. Só no primeiro uso (e não aqui) porque a resposta do login pode se perder na rede: o
-    // programa continua com a sessão antiga e não pode ser desconectado por uma sessão que nunca recebeu.
-    // A sessão pendente anterior (login nunca usado) é encerrada: senão um login jogado fora "tirava a vez"
-    // dela e ela ficava viva sem nunca derrubar as outras (clone e original online juntos). Ela nunca foi
-    // usada, então não é a do programa — exceto se a resposta deste login também se perder (raro: entra de novo).
-    if (aparelho.familia_pendente) revogarFamilia(ctx, aparelho.familia_pendente);
-    const familia = crypto.randomUUID();
-    ctx.db.prepare('UPDATE aparelhos SET familia_pendente = ? WHERE id = ?').run(familia, aparelho.id);
-    marcarAcesso(ctx, atual);
-    return abrirSessao(ctx, atual, aparelho, familia);
+    if (!atual.email_verificado_em) return { emailPendente: atual };
+    if (aparelhoBloqueado(ctx, atual.id, deviceId)) falha(403, MSG_BLOQUEADO, 'APARELHO_BLOQUEADO');
+    const ap = ctx.db.prepare('SELECT * FROM aparelhos WHERE conta_id = ? AND device_id = ?').get(atual.id, deviceId);
+    if (!ap || !ap.aprovado_em) {
+      if (!ap && !atual.super_admin && contarAparelhos(ctx, atual.id) >= LIMITE_APARELHOS) falha(403, msgLimiteAparelhos(), 'LIMITE_APARELHOS');
+      return { aprovar: atual };
+    }
+    ctx.db.prepare('UPDATE aparelhos SET nome = ?, so = ? WHERE id = ?').run(deviceNome, deviceSo || ap.so || '', ap.id);
+    return { sessao: abrirSessaoLogin(ctx, atual, { ...ap, nome: deviceNome }) };
   });
+  if (r.sessao) return r.sessao;
+  if (r.emailPendente) return seguranca().exigirEmailPendente(ctx, r.emailPendente, device);
+  return require('./aparelhos').pedirAprovacao(ctx, r.aprovar, device);
+}
+
+/**
+ * POST /v1/aparelhos/remover-este {usuario, senha, device_id} → {ok: true}. "Remover a conta deste computador": a senha
+ * é conferida AQUI (não existe mais senha guardada no computador) e o computador sai da conta (sessões em cascata; para
+ * voltar, aprovação pelo e-mail de novo). Computador que já não estava na conta: só {ok: true}.
+ */
+async function removerEste(ctx, corpo) {
+  const usuario = typeof corpo.usuario === 'string' ? corpo.usuario.trim() : '';
+  const senha = typeof corpo.senha === 'string' ? corpo.senha : '';
+  const { deviceId } = validarDevice(corpo.device_id, 'x', '');
+  const conta = usuario.length <= 40 ? ctx.db.prepare('SELECT * FROM contas WHERE usuario = ?').get(usuario) : null;
+  const ok = await cripto.conferirSenhaAsync(senha, conta ? conta.senha_hash : obterHashFalso());
+  if (!conta || !ok) falha(401, 'Usuário ou senha incorretos.', 'SENHA_INCORRETA');
+  transacao(ctx.db, () => {
+    const atual = ctx.db.prepare('SELECT senha_hash FROM contas WHERE id = ?').get(conta.id);
+    if (!atual || atual.senha_hash !== conta.senha_hash) falha(401, 'Usuário ou senha incorretos.', 'SENHA_INCORRETA');
+    ctx.db.prepare('DELETE FROM aparelhos WHERE conta_id = ? AND device_id = ?').run(conta.id, deviceId);
+    ctx.db.prepare("UPDATE pedidos_aparelho SET situacao = 'concluido' WHERE conta_id = ? AND device_id = ? AND situacao IN ('pendente','aprovado')").run(conta.id, deviceId);
+  });
+  return { ok: true };
 }
 
 function renovar(ctx, corpo) {
@@ -245,7 +299,12 @@ function renovar(ctx, corpo) {
   const db = ctx.db;
   const r = transacao(db, () => {
     const s = db.prepare('SELECT * FROM sessoes WHERE token_hash = ?').get(cripto.hashToken(token));
-    if (!s || s.revogado) falha(401, 'Sessão encerrada. Entre novamente.', 'SESSAO_INVALIDA');
+    if (!s || s.revogado) {
+      // Computador bloqueado pelo principal: as sessões dele foram apagadas junto — diz o motivo (o app fecha a conta).
+      // (Só quando a sessão sumiu: sessão revogada que ainda existe é senha trocada/sair — "entre de novo".)
+      if (!s && db.prepare('SELECT 1 FROM aparelhos_bloqueados WHERE device_id = ? LIMIT 1').get(deviceId)) falha(401, MSG_BLOQUEADO, 'APARELHO_BLOQUEADO');
+      falha(401, 'Sessão encerrada. Entre novamente.', 'SESSAO_INVALIDA');
+    }
     const agoraMs = ctx.agora().getTime();
     if (s.substituido_em != null) {
       // Token antigo usado de novo. Logo após a rotação aceitamos (a resposta pode ter se perdido na rede).
@@ -267,7 +326,8 @@ function renovar(ctx, corpo) {
     }
     if (s.expira_em < agoraMs) falha(401, 'Sessão expirada. Entre novamente.', 'SESSAO_INVALIDA');
     const aparelho = db.prepare('SELECT * FROM aparelhos WHERE id = ?').get(s.aparelho_id);
-    if (!aparelho || aparelho.device_id !== deviceId) {
+    // Computador de antes da aprovação por e-mail (aprovado_em vazio): a sessão antiga não vale mais.
+    if (!aparelho || aparelho.device_id !== deviceId || !aparelho.aprovado_em) {
       revogarFamilia(ctx, s.familia);
       return { erroDepois: ['Sessão inválida. Entre novamente.', 'SESSAO_INVALIDA'] };
     }
@@ -345,7 +405,7 @@ function tentarAutenticar(ctx, req) {
   if (!viva) return null;
   const conta = db.prepare('SELECT * FROM contas WHERE id = ?').get(payload.c);
   const aparelho = db.prepare('SELECT * FROM aparelhos WHERE id = ? AND conta_id = ?').get(payload.a, payload.c);
-  if (!conta || !aparelho) return null;
+  if (!conta || !aparelho || !aparelho.aprovado_em) return null;
   confirmarFamilia(ctx, aparelho, payload.f);
   return { conta, aparelho, familia: payload.f };
 }
@@ -367,17 +427,21 @@ function exigirLicenca(ctx, eu) {
   }
 }
 
-/** Cria a conta do super admin se ainda não existir (com um perfil "Administrador"). */
-function criarSuperAdmin(ctx, usuario, senha) {
+/**
+ * Cria a conta do super admin se ainda não existir (com um perfil "Administrador"). `email` (ADMIN_EMAIL): já entra
+ * como confirmado (veio da configuração do servidor); sem ele, o admin confirma o e-mail no 1º login (EMAIL_PENDENTE),
+ * como qualquer conta antiga. O admin segue as mesmas regras de computador aprovado/principal (sem limite de 5).
+ */
+function criarSuperAdmin(ctx, usuario, senha, email = '') {
   const db = ctx.db;
   if (db.prepare('SELECT 1 FROM contas WHERE usuario = ?').get(usuario)) return false;
   const agoraIso = ctx.agora().toISOString();
   const hash = cripto.hashSenha(senha);
   transacao(db, () => {
     const contaId = crypto.randomUUID();
-    db.prepare(`INSERT INTO contas (id, nome, usuario, senha_hash, status, super_admin, observacao, criado_em)
-                VALUES (?, 'Administrador', ?, ?, 'ativa', 1, 'Conta do administrador do sistema', ?)`)
-      .run(contaId, usuario, hash, agoraIso);
+    db.prepare(`INSERT INTO contas (id, nome, usuario, senha_hash, status, super_admin, observacao, criado_em, email, email_verificado_em)
+                VALUES (?, 'Administrador', ?, ?, 'ativa', 1, 'Conta do administrador do sistema', ?, ?, ?)`)
+      .run(contaId, usuario, hash, agoraIso, email || null, email ? agoraIso : null);
     db.prepare('INSERT INTO perfis (id, conta_id, nome, nome_chave, criado_em) VALUES (?, ?, ?, ?, ?)')
       .run(crypto.randomUUID(), contaId, 'Administrador', 'administrador', agoraIso);
   });
@@ -385,8 +449,9 @@ function criarSuperAdmin(ctx, usuario, senha) {
 }
 
 module.exports = {
-  ACCESS_TTL_S, LIMITE_APARELHOS, LIMITE_EM_USO, USO_TTL_MS, OPCOES_TESTE_HORAS, MSG_TESTE_ACABOU, reservarUso, liberarUso,
+  removerEste, ACCESS_TTL_S, LIMITE_APARELHOS, LIMITE_EM_USO, USO_TTL_MS, OPCOES_TESTE_HORAS, MSG_TESTE_ACABOU, reservarUso, liberarUso,
   situacaoAcesso, licencaAtiva, camposTeste, statusEfetivo, diasRestantes, emitirLicencaPara, contaPublica, perfisDaConta,
-  registrar, entrar, renovar, sair, autenticar, tentarAutenticar, exigirLicenca,
-  abrirSessao, revogarFamilia, criarSuperAdmin, marcarAcesso,
+  entrar, renovar, sair, autenticar, tentarAutenticar, exigirLicenca,
+  abrirSessao, abrirSessaoLogin, revogarFamilia, criarSuperAdmin, marcarAcesso, obterHashFalso,
+  aprovarAparelho, aparelhoAprovado, aparelhoBloqueado, aparelhoPublico, contarAparelhos, msgLimiteAparelhos, MSG_BLOQUEADO,
 };

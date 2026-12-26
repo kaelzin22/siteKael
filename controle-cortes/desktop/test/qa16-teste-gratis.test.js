@@ -11,6 +11,7 @@ const { criarNucleo } = require('../lib/nucleo');
 const { criarApi } = require('../lib/api');
 const { criarNuvem } = require('../../nuvem/lib/app');
 const { pastaTemp, cofreFalso, redeControlavel, relogioFalso, esperar } = require('./ajuda');
+const { criarNucleoTeste, criarApiTeste, NUVEM_TESTE } = require('./ajuda'); // QA 17: etapas de e-mail automáticas
 
 const HORA = 3600_000;
 const MIN = 60_000;
@@ -24,7 +25,7 @@ async function montar(t) {
   console.log = () => {}; console.warn = () => {};
   let nuvem;
   try {
-    nuvem = criarNuvem({
+    nuvem = criarNuvem({ ...NUVEM_TESTE,
       dataDir, adminUsuario: 'admin.qa', adminSenha: 'senha-admin', adminPadrao: false, asaasWebhookToken: 'tok',
       limiteEntrar: 1e6, limiteRegistrar: 1e6, limiteRenovar: 1e6, limiteEntrarUsuario: 1e6, limitePagamento: 1e6, limiteSenhaAdmin: 1e6,
       agora: () => new Date(rel.agora),
@@ -36,9 +37,9 @@ async function montar(t) {
   function computador(nome) {
     const rede = redeControlavel();
     const eventos = [];
-    const nucleo = criarNucleo({
+    const nucleo = criarNucleoTeste({
       pastaDados: pastaTemp('cc-qa16-ud-'), pastaDocumentos: pastaTemp('cc-qa16-docs-'), cofre: cofreFalso,
-      api: criarApi({ baseUrl: base, fetch: rede.fetch, timeoutMs: 3000 }),
+      api: criarApiTeste({ baseUrl: base, fetch: rede.fetch, timeoutMs: 3000 }),
       chavePublicaPem, deviceId: crypto.randomUUID(), deviceNome: nome,
       relogio: rel.relogio, temporizador: rel.temporizador,
       emitir: (ev, d) => { if (ev === 'sync') eventos.push({ ...d, em: rel.agora }); },
@@ -128,10 +129,15 @@ test('sem internet: a licença do teste vale até teste_ate e depois trava (mens
   const A = m.computador('PC-A');
   await contaEmTeste(m, A, 'semnet', 48);
   const fim = T0 + 48 * HORA;
-  await A.nucleo.sairDaConta();
+  // QA 17: abrir é sempre pela nuvem — fechada e sem internet não abre; ABERTA, a internet cai e a licença do teste vale.
+  await A.nucleo.fecharConta();
+  A.rede.offline = true;
+  await recusa(A.nucleo.entrar({ usuario: 'semnet', senha: 'segredo1' }), 'SEM_INTERNET', 'Sem internet. Para abrir a conta é preciso estar conectado.');
+  A.rede.offline = false;
+  let est = await A.nucleo.entrar({ usuario: 'semnet', senha: 'segredo1' });
   A.rede.offline = true;
   await m.rel.avancar(30 * HORA);
-  let est = await A.nucleo.entrar({ usuario: 'semnet', senha: 'segredo1' });
+  est = await A.nucleo.estadoLogin();
   assert.equal(est.offline, true);
   assert.equal(est.precisaPagar, false);
   assert.equal(est.conta.em_teste, true);
@@ -144,7 +150,7 @@ test('sem internet: a licença do teste vale até teste_ate e depois trava (mens
   assert.equal(A.ultimo().conta.teste_acabou, true);
   await recusa(A.nucleo.cortes.criar(CORTE('OFF-3')), 'ASSINATURA_INATIVA', MSG);
   await A.nucleo.sairDaConta();
-  await recusa(A.nucleo.entrar({ usuario: 'semnet', senha: 'segredo1' }), 'SEM_INTERNET', MSG + ' Conecte-se à internet para assinar.');
+  await recusa(A.nucleo.entrar({ usuario: 'semnet', senha: 'segredo1' }), 'SEM_INTERNET', 'Sem internet. Para abrir a conta é preciso estar conectado.');
   // a internet volta: abre, vai para o pagamento (mesmo bloqueio), paga e o que foi feito sem internet sobe
   A.rede.offline = false;
   est = await A.nucleo.entrar({ usuario: 'semnet', senha: 'segredo1' });

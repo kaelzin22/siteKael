@@ -1,4 +1,4 @@
-// HOME: painel grande de registro de corte + últimos lançamentos e retiradas.
+// HOME: painel grande de registro de produto + últimos lançamentos e retiradas.
 'use strict';
 (function () {
   const UI = window.UI;
@@ -13,9 +13,9 @@
     const dataLonga = () => new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 
     // ----- Painel de registro -----
-    const { campos, ligar } = UI.corte.camposCorte({});
+    const { campos, ligar } = UI.corte.camposCorte({}, { claro: true });
     const totalEl = h('strong', { class: 'reg-total-valor', text: fmtReal(0) });
-    const totalDet = h('span', { class: 'reg-total-det', text: 'Preencha peças e valor por peça' });
+    const totalDet = h('span', { class: 'reg-total-det', text: 'Preencha itens e valor por item' });
     const aviso = h('p', { class: 'reg-aviso', hidden: true });
     const erro = caixaErro();
     const bReg = botao({ texto: 'Registrar entrada', icone: 'entrada', classe: 'btn-claro btn-grande', tipo: 'submit' });
@@ -25,15 +25,16 @@
         h('div', { class: 'reg-linha reg-linha-1' }, campos.cliente, campos.referencia),
         h('div', { class: 'reg-linha reg-linha-2' }, campos.total_pecas, campos.valor_peca, campos.data_entrada),
         h('div', { class: 'reg-linha reg-linha-3' }, campos.observacao),
+        h('div', { class: 'reg-linha reg-linha-validade' }, campos.data_validade),
         aviso, erro),
       h('div', { class: 'reg-total' },
-        h('span', { class: 'rotulo', text: 'Valor total do corte' }),
+        h('span', { class: 'rotulo', text: 'Valor total do produto' }),
         totalEl, totalDet,
         h('div', { class: 'reg-total-acoes' }, bReg, bLimpar)));
     const painel = h('section', { class: 'painel-registro' },
       h('div', { class: 'painel-registro-topo' },
-        h('div', { class: 'titulo-ic' }, h('span', { class: 'titulo-ic-bola' }, icone('tesoura', 20)),
-          h('div', null, h('h2', { text: 'Registrar corte' }), h('p', { text: 'Lance a entrada de um corte no estoque.' })))),
+        h('div', { class: 'titulo-ic' }, h('span', { class: 'titulo-ic-bola' }, icone('caixa', 20)),
+          h('div', null, h('h2', { text: 'Registrar produto' }), h('p', { text: 'Lance a entrada de um produto no estoque.' })))),
       form);
 
     // ----- Últimos movimentos -----
@@ -44,11 +45,11 @@
     const movCard = h('section', { class: 'cartao mov-cartao' },
       h('div', { class: 'cartao-topo' },
         h('div', { class: 'titulo-ic' }, h('span', { class: 'titulo-ic-bola claro' }, icone('relogio', 18)),
-          h('div', null, h('h2', { text: 'Últimos lançamentos e retiradas' }), h('p', { text: 'Entradas e saídas mais recentes. Clique numa linha para ver o corte.' }))),
+          h('div', null, h('h2', { text: 'Últimos lançamentos e retiradas' }), h('p', { text: 'Entradas e saídas mais recentes. Clique numa linha para ver o produto.' }))),
         h('div', { class: 'legenda' },
           h('span', { class: 'legenda-item' }, h('span', { class: 'mov-chip entrada' }, icone('entrada', 14)), 'Entrada'),
           h('span', { class: 'legenda-item' }, h('span', { class: 'mov-chip saida' }, icone('saida', 14)), 'Saída'))),
-      h('div', { class: 'mov-cab' }, ['Movimento', 'Data', 'Cliente', 'Referência', 'Peças', 'Valor', ''].map((t) => h('span', { text: t }))),
+      h('div', { class: 'mov-cab' }, ['Movimento', 'Data', 'Cliente', 'Referência', 'Itens', 'Valor', ''].map((t) => h('span', { text: t }))),
       lista, rodapeMov);
 
     const olaEl = h('h1', { text: `Olá, ${primeiroNome}` });
@@ -65,7 +66,7 @@
     ligar(form, (v) => {
       totalEl.textContent = fmtReal(v || 0);
       const p = Number(form.total_pecas.value), c = UI.paraCentavos(form.valor_peca.value);
-      totalDet.textContent = v == null ? 'Preencha peças e valor por peça' : `${UI.plural(p, 'peça')} × ${fmtReal(c)}`;
+      totalDet.textContent = v == null ? 'Preencha itens e valor por item' : `${UI.plural(p, 'item')} × ${fmtReal(c)}`;
       totalEl.classList.toggle('zerado', !v);
       totalEl.classList.toggle('longo', totalEl.textContent.length > 12); // ex.: R$ 152.344,70 não cabe em 34px a 1024 px
     });
@@ -79,14 +80,14 @@
         if (form.cliente.value.trim() !== cliente || form.referencia.value.trim() !== referencia) return;
         const igual = l.find((c) => norm(c.cliente) === norm(cliente) && norm(c.referencia) === norm(referencia));
         aviso.hidden = !igual;
-        if (igual) { limpar(aviso).append(icone('alerta', 16), h('span', { text: `Já existe um corte em estoque com este cliente e referência (entrada em ${fmtData(igual.data_entrada)}). Você pode registrar mesmo assim.` })); }
+        if (igual) { limpar(aviso).append(icone('alerta', 16), h('span', { text: `Já existe um produto em estoque com este cliente e referência (entrada em ${fmtData(igual.data_entrada)}). Você pode registrar mesmo assim.` })); }
       } catch { aviso.hidden = true; }
     }, 400);
     form.cliente.addEventListener('input', verDuplicado);
     form.referencia.addEventListener('input', verDuplicado);
 
     function limparForm() {
-      form.reset(); UI.definirData(form.data_entrada, hoje()); aviso.hidden = true; mostrarErro(erro, '');
+      form.reset(); UI.definirData(form.data_entrada, hoje()); campos.data_validade.esconder(); aviso.hidden = true; mostrarErro(erro, '');
       form.total_pecas.dispatchEvent(new Event('input'));
     }
     bLimpar.addEventListener('click', () => { limparForm(); form.cliente.focus(); });
@@ -101,6 +102,7 @@
         toast(`Entrada registrada: Ref. ${c.referencia} — ${c.cliente}`);
         limparForm(); form.cliente.focus();
         UI.corte.carregarClientes();
+        if (UI.app.atualizarAlertaValidade) UI.app.atualizarAlertaValidade();
         await carregarMovs(c.id);
       } catch (err) { mostrarErro(erro, err.message); UI.app.tratarErro(err, true); }
       finally { ocupado(bReg, false); }
@@ -121,12 +123,12 @@
       const devolverFoco = UI.guardarFocoLinha(lista);
       limpar(lista);
       if (!movs.length) {
-        lista.appendChild(estadoVazio({ icone: 'vazio', titulo: 'Nenhum lançamento ainda', texto: 'Registre o primeiro corte no painel acima. As entradas e saídas aparecem aqui.' }));
+        lista.appendChild(estadoVazio({ icone: 'vazio', titulo: 'Nenhum lançamento ainda', texto: 'Registre o primeiro produto no painel acima. As entradas e saídas aparecem aqui.' }));
         rodapeMov.hidden = true; return;
       }
       movs.forEach((m) => {
         const c = m.corte; const ent = m.tipo === 'entrada';
-        const linha = h('button', { class: ['mov-linha', destacarId && c.id === destacarId && ent && 'novo'], type: 'button', title: 'Abrir corte', data: { chave: m.tipo + ':' + c.id } },
+        const linha = h('button', { class: ['mov-linha', destacarId && c.id === destacarId && ent && 'novo'], type: 'button', title: 'Abrir produto', data: { chave: m.tipo + ':' + c.id } },
           h('span', { class: 'mov-tipo' }, h('span', { class: ['mov-chip', ent ? 'entrada' : 'saida'] }, icone(ent ? 'entrada' : 'saida', 15)), h('span', { text: ent ? 'Entrada' : 'Saída' })),
           h('span', { class: 'mov-data', text: fmtData(m.data) }),
           h('span', { class: 'mov-cliente', text: c.cliente }),
@@ -149,7 +151,7 @@
     // Perfil renomeado (aqui ou em outro computador): o formulário em andamento não é apagado.
     function perfilMudou(nome) { olaEl.textContent = `Olá, ${String(nome || '').split(' ')[0]}`; quemEl.textContent = nome; }
     // O dia virou com a Home aberta (meia-noite, computador que dormiu): a data de entrada que ainda era "hoje"
-    // passa para o dia novo (senão o corte lançado de manhã entrava com a data de ontem) e o calendário aceita hoje.
+    // passa para o dia novo (senão o produto lançado de manhã entrava com a data de ontem) e o calendário aceita hoje.
     let diaTela = hoje();
     function novoDia() {
       const d = hoje(); if (d === diaTela) return;

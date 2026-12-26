@@ -84,7 +84,7 @@ const nModais = (w) => w.$$eval('.modal-fundo', (l) => l.length);
     if (!fora.length) R.ok('Tab/Shift+Tab ficam dentro do modal de detalhe'); else R.bug('Tab sai do modal de detalhe para: ' + [...new Set(fora)].join(' | '));
     // Excluir → confirmação → Esc fecha só a confirmação
     await w.click('.modal button:has-text("Excluir")');
-    await w.waitForSelector('.modal:has-text("Excluir este corte?")');
+    await w.waitForSelector('.modal:has-text("Excluir este produto?")');
     await L.esperar(250);
     await w.keyboard.press('Escape');
     await L.esperar(300);

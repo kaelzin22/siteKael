@@ -4,8 +4,11 @@
 
 - **Quem decide se o cliente pagou é o nosso servidor (a nuvem), nunca o computador do cliente.**
   O app só abre os dados de verdade quando a nuvem diz que a mensalidade está em dia.
-- **Sem internet, o app continua funcionando até o fim do período pago**, usando uma "licença"
-  assinada digitalmente pela nuvem. Essa licença vence às 23:59:59 (Brasília) do último dia pago, sem
+- **Abrir a conta exige internet, sempre** (QA 17): a nuvem confere a senha (ou o "Manter conectado"), se o
+  computador foi aprovado pelo e-mail da empresa e se não foi bloqueado. Sem internet aparece "Sem internet. Para
+  abrir a conta é preciso estar conectado." — não existe mais senha guardada no computador.
+- **Com a conta já aberta, a internet pode cair**: o trabalho continua (fila de envio) até o fim do período pago,
+  usando uma "licença" assinada digitalmente pela nuvem. Essa licença vence às 23:59:59 (Brasília) do último dia pago, sem
   dias de tolerância — e, se o app estiver aberto nessa hora, ele trava na hora e mostra o pagamento.
   Não dá para falsificá-la nem esticar o prazo: qualquer alteração quebra a assinatura.
 - **Os dados ficam na nuvem.** Quem não paga não sincroniza, não acessa outros computadores e não
@@ -13,10 +16,19 @@
   cópia local que já tinha — e por pouco tempo.
 - **Uma empresa nunca vê os dados de outra.** Toda consulta no servidor é filtrada pela conta de
   quem está logado, e o servidor confere isso em cada pedido.
-- **A senha da conta é pedida toda vez que a conta é aberta** (não existe "manter conectado").
-  Os perfis (até 3 por conta) não têm senha: são só o nome de quem está usando.
+- **Computador novo só entra com "Permitir" no e-mail da empresa.** A senha certa não basta: um e-mail
+  "Um computador novo quer entrar na conta…" chega com os botões **Permitir** / **Bloquear**. O 1º computador
+  (o do cadastro) é o **principal**: só ele gerencia os outros (remover, bloquear, desbloquear).
+- **Trocou a senha, já era**: todos os outros computadores fecham a conta no primeiro contato com a nuvem
+  (inclusive os de "Manter conectado"); nada de prazo de 24 horas.
+- **"Manter conectado"** (opcional, por computador): abre sem digitar a senha, mas ainda conferido pela nuvem.
+  "Sair da conta" desliga.
+- Os perfis (até 3 por conta) podem ter um **PIN de 6 números** (opcional), conferido na nuvem; 5 erros travam o
+  perfil por 15 minutos; "Esqueci meu PIN" manda um código para o e-mail da empresa.
 - **Senhas não são guardadas**, só uma "impressão digital" (hash) que não pode ser revertida.
 - **Na aba Clientes, toda ação do administrador pede a senha dele de novo** (dar mais um mês, bloquear...).
+- **"Esqueci minha senha"**: código de 6 números no e-mail da empresa; a senha nova derruba a conta em TODOS os
+  computadores. A resposta é a mesma exista ou não o usuário (ninguém descobre quais contas existem).
 - **O backup no computador não tem senha nem token** de acesso, só os cortes.
 - **Antes de colocar no ar**: usar HTTPS, trocar a senha do admin `mickael2254`, definir as variáveis
   secretas e fazer backup do servidor (checklist no fim).
@@ -108,11 +120,13 @@ Riscos que continuam (conhecidos e aceitos por enquanto):
   de todos). Por isso os limites de senha errada contam a tentativa **antes** de conferir e devolvem se não
   era senha errada (contar depois deixaria N pedidos simultâneos passarem juntos).
 - Login com limite de tentativas por IP (20/15 min) e por usuário (20 senhas **erradas**/15 min, mesmo
-  vindo de IPs diferentes; o app, nas contas já abertas no computador, confere a senha localmente quando recebe 429,
-  para um atacante não trancar o dono para fora) e mensagem genérica ("usuário ou senha incorretos"). Gerar cobrança: 10 por conta/hora.
-- A senha é da **conta** (perfis não têm senha). Ela é exigida toda vez que a conta é aberta no app; online
-  é conferida na nuvem, offline contra o hash local (scrypt), e offline só abre conta que já foi aberta neste
-  computador com licença local válida. Trocar a senha revoga as outras sessões da conta.
+  vindo de IPs diferentes) e mensagem genérica ("usuário ou senha incorretos"). Para um atacante não trancar o dono
+  para fora, a senha errada vinda de um computador **já aprovado** da conta conta num limite separado (por
+  computador) — antes o app conferia a senha localmente nesse caso; desde a QA 17 não há mais senha no computador.
+  Gerar cobrança: 10 por conta/hora.
+- A senha é da **conta**. Abrir a conta é **sempre** conferido pela nuvem (senha, ou o token do "Manter conectado");
+  **não existe mais hash da senha no computador** (arquivos antigos têm o `senha_hash` apagado ao serem lidos).
+  Trocar a senha revoga as outras sessões da conta (o computador que trocou continua).
 
 ### 4. Tokens
 - **Access token**: 15 minutos, HMAC-SHA256 com segredo de 32 bytes (`SEGREDO_TOKENS`), contém
@@ -121,11 +135,12 @@ Riscos que continuam (conhecidos e aceitos por enquanto):
   a cada uso. Se um refresh antigo for reapresentado (sinal de roubo), a família inteira é revogada.
 - `POST /v1/sair` revoga o refresh; trocar senha revoga as demais sessões; remover aparelho revoga as
   sessões daquele aparelho.
-- No computador, o refresh token fica cifrado com `safeStorage` do Electron (DPAPI no Windows / Keychain
-  no macOS). Ele serve **só para sincronizar** depois de uma abertura offline (feita com a senha); **não existe
-  "manter conectado"** e nenhuma função abre a conta sem senha. Se o sistema não oferecer cofre (Linux sem
-  chaveiro), o refresh fica em texto no arquivo da conta, protegido só pelas permissões do usuário do sistema.
-  O access token fica só na memória.
+- No computador, o refresh token fica **só em memória**, a não ser com **"Manter conectado"**: aí vai para o
+  arquivo da conta cifrado com `safeStorage` do Electron (DPAPI no Windows / Keychain no macOS) e abre a conta sem
+  digitar a senha — mas sempre via `POST /v1/renovar`, conferido pela nuvem (senha trocada, computador bloqueado ou
+  removido → pede a senha / recusa). Sem "Manter conectado", fechar o programa encerra a sessão na nuvem
+  (`POST /v1/sair`). Se o sistema não oferecer cofre (Linux sem chaveiro), o refresh do "Manter conectado" fica em
+  texto no arquivo, protegido só pelas permissões do usuário do sistema. O access token fica só na memória.
 
 ### 5. Backup local
 - O arquivo `Documentos/BN Estoque/<usuario>/backup-bn-estoque.json` contém **só cortes**
@@ -173,6 +188,50 @@ Riscos que continuam (conhecidos e aceitos por enquanto):
   `/\/+$/` levava ~0,4 s por pedido de 16 KB, sem login).
 - Arquivos de chave com permissão `0600`; pasta `nuvem/dados/` fora do Git (`.gitignore`).
 
+### 9. Conta, e-mail e computadores (QA 17) — modelo de ameaça
+
+**O cenário que isto derrota:** um funcionário sabe a senha da conta e (a) instala o programa no computador de casa,
+ou (b) continua usando um computador antigo depois que o dono troca a senha.
+
+| Camada | O que protege | O que NÃO protege |
+|---|---|---|
+| **E-mail da empresa verificado** (cadastro só depois do código de 6 números; conta antiga informa e confirma no próximo login — `EMAIL_PENDENTE`) | Garante um canal só do dono para aprovar computadores, recuperar senha e PIN. Trocar o e-mail: só no computador principal, com a senha + código no e-mail NOVO, e aviso no antigo. | Quem tem acesso à caixa de e-mail do dono controla a conta (é a "chave mestra"). Proteja o e-mail com verificação em duas etapas. |
+| **Aprovação de computador por e-mail** (`APARELHO_AGUARDANDO`) | Senha certa num computador desconhecido NÃO abre a conta: o dono recebe "Um computador novo quer entrar…" com nome/sistema do computador e horário de Brasília, e decide **Permitir** ou **Bloquear**. Link de uso único, 32 bytes aleatórios, guardado só como SHA-256, vence em 30 min; GET só mostra a página (pré-visualização do e-mail/antivírus não aprova), POST age. Pedido feito com a senha antiga não vale depois de trocar a senha. Limite de e-mails por conta (6/h) e por computador (3/h). | O dono clicar em "Permitir" sem ler. O identificador do computador é um arquivo do programa (copiar a pasta do programa para outro PC copia a identidade — a regra "um computador = uma sessão" derruba a cópia antiga ao entrar de novo). |
+| **Computador principal** | Só ele lista/remove/bloqueia/desbloqueia os outros e troca o e-mail. Os outros veem só a si mesmos. Trocar o principal: senha + link de confirmação no e-mail. | Se o principal for roubado com a conta aberta, o ladrão age como principal até o dono trocar a senha (o que derruba todos) e bloquear o computador pelo e-mail/por outro principal. |
+| **Bloqueio** (`aparelhos_bloqueados`) | Bloqueado não entra nem com a senha certa; as sessões dele são apagadas na hora (o app fecha no próximo contato com `APARELHO_BLOQUEADO`); não conta nos 5; não gera mais e-mails. | Um computador bloqueado que nunca mais se conecta continua com a cópia local dos dados que já tinha (só até a licença vencer; nada novo chega). |
+| **Sem abrir sem internet** | Não existe mais hash de senha no computador: trocar a senha / bloquear / remover o computador tira o acesso **no primeiro contato**, e abrir de novo exige a nuvem. | Uma conta que JÁ ESTAVA aberta e fica sem internet de propósito continua funcionando até a licença vencer (veja abaixo). |
+| **"Manter conectado"** | Opcional e por computador. Mesmo assim cada abertura passa pela nuvem (`/v1/renovar`): senha trocada, bloqueio ou remoção → pede a senha/recusa. Token cifrado com o cofre do sistema. | Quem senta no computador da empresa com "Manter conectado" ligado abre a conta sem senha (é o objetivo da opção). Use PIN nos perfis. |
+| **PIN do perfil** (6 números, scrypt, conferido NA NUVEM; 5 erros → 15 min, contados na nuvem e também no app; "Esqueci meu PIN" pelo e-mail) | Separa quem usa cada perfil dentro de uma conta aberta (o nome que fica nos registros). **Decisão:** nenhum hash de PIN fica no computador (6 números são fáceis de quebrar por força bruta se o hash vazar); por isso perfil com PIN **não** é escolhido sem internet. Perfil sem PIN escolhe sem internet; a lista de quem tem PIN vem da nuvem a cada sincronização (≤ 30 s). | Não é uma senha forte: 10⁶ combinações, protegidas só pela trava de 5 tentativas na nuvem. Um PIN posto em outro computador só vale aqui depois da próxima sincronização. |
+| **Esqueci minha senha** | Código de 6 números (HMAC no banco, 15 min, 5 tentativas, uso único) no e-mail; a senha nova revoga TODAS as sessões (todos os computadores, inclusive "Manter conectado"). Resposta idêntica para usuário existente ou não (o e-mail mostrado para usuário inexistente é uma máscara falsa, sempre a mesma). Limites por IP e por usuário. | Quem controla o e-mail controla a conta. |
+
+**Códigos e links:** gerados com `crypto.randomInt`/`randomBytes`, guardados só como HMAC-SHA256 (códigos, com o
+segredo da nuvem) ou SHA-256 (links), comparados em tempo constante, uso único, com prazo e limite de tentativas
+(a tentativa é gravada antes de responder "código incorreto"). Rotas novas com limite por IP; e-mails com limite por
+endereço de destino (6/h — ninguém usa o cadastro para encher a caixa de outra pessoa) e por conta.
+
+**E-mails:** em pt-BR, curtos, **nunca com a senha**. O envio é por SMTP com TLS implícito (porta 465, certificado
+conferido, TLS ≥ 1.2), feito em `nuvem/lib/email.js` sem dependências. A senha de app do Gmail vem **só** de variável
+de ambiente (`EMAIL_SENHA_APP`) e nunca aparece em log; em produção o log de falha de envio leva só o código SMTP
+(sem destinatário, sem mensagem do servidor). Em produção a nuvem **se recusa a subir** sem `EMAIL_USUARIO` +
+`EMAIL_SENHA_APP`, com `EMAIL_MODO` diferente de `smtp`, ou sem `URL_PUBLICA` em `https://` (os links dos e-mails).
+Fora de produção o modo `arquivo` grava os e-mails em `DATA_DIR/emails-saida.jsonl` (0600) e a rota
+`GET /v1/dev/emails` os lista — essa rota **não existe** em produção nem no modo `smtp`.
+
+**Páginas dos links** (`/link/:token`): HTML com tudo escapado, `Content-Security-Policy: default-src 'none'`,
+`form-action 'self'`, `frame-ancestors 'none'`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` (o token não
+vaza para outros sites), `Cache-Control: no-store`.
+
+**O que a licença offline ainda protege (reavaliado):** como abrir a conta agora sempre passa pela nuvem, a licença
+assinada serve para (1) a conta **já aberta** que fica sem internet: trava no instante do vencimento, com proteção
+contra relógio voltado; (2) impedir que um servidor falso (`CC_NUVEM_URL` apontando para outro lugar) ou o arquivo
+local editado liberem o uso — só a assinatura Ed25519 da nuvem decide "precisa pagar"; (3) prender a licença ao
+computador (`device_id`). Ela **não** serve mais para abrir a conta sem internet. O limite de 3 em uso continua
+gravado: o computador sem vaga continua travado mesmo se a internet cair com a conta aberta.
+
+**Senha de app do Gmail:** foi compartilhada numa conversa — **gere uma nova** em myaccount.google.com → Segurança →
+Senhas de app, revogue a antiga e coloque a nova só como variável de ambiente no servidor (`EMAIL_SENHA_APP`).
+Nunca no código, no Git, no app instalado ou em documentos.
+
 ---
 
 ## Checklist de produção
@@ -187,6 +246,11 @@ Riscos que continuam (conhecidos e aceitos por enquanto):
 - [ ] Variáveis secretas definidas no servidor (nunca no Git):
       `SEGREDO_TOKENS` (64 hex: `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`),
       `LICENCA_CHAVE_PRIVADA` (PEM Ed25519), `ASAAS_API_KEY`, `ASAAS_WEBHOOK_TOKEN` (longo e aleatório).
+- [ ] **E-mail (QA 17)**: `EMAIL_MODO=smtp` (padrão em produção), `EMAIL_USUARIO` (ex.: o Gmail da empresa),
+      `EMAIL_SENHA_APP` (senha de app de 16 letras; os espaços são ignorados — **só como variável de ambiente**),
+      `EMAIL_REMETENTE_NOME` (padrão "BN ESTOQUE"), `SMTP_HOST`/`SMTP_PORTA` (padrão `smtp.gmail.com`/465),
+      `URL_PUBLICA=https://...` (endereço público da nuvem, usado nos links Permitir/Bloquear) e `ADMIN_EMAIL`
+      (e-mail do super admin — senão ele mesmo informa e confirma no primeiro login). Sem isso a nuvem não sobe em produção.
 - [ ] Copiar a **chave pública** da licença para dentro do app antes de gerar o instalador.
 - [ ] Usar a URL de produção do Asaas (`https://api.asaas.com/v3`) só quando tudo estiver testado no sandbox.
 - [ ] **Backup diário do banco SQLite** do servidor (cópia para outro lugar, ex.: outro provedor),

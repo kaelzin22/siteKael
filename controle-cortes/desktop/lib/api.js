@@ -1,11 +1,16 @@
 'use strict';
 // Cliente HTTP da nuvem (roda no processo main). Falha de rede/timeout => codigo SEM_INTERNET.
 
+/**
+ * Erro com código para a tela. `dados`: campos extras da resposta de erro da nuvem (ex.: tentativas_restantes,
+ * travado_ate, email_mascarado) — só JSON simples; chega à tela como `erro.dados`.
+ */
 class ErroApp extends Error {
-  constructor(mensagem, codigo, status) {
+  constructor(mensagem, codigo, status, dados) {
     super(mensagem);
     this.codigo = codigo || 'ERRO';
     if (status) this.status = status;
+    if (dados && typeof dados === 'object' && Object.keys(dados).length) this.dados = dados;
   }
 }
 
@@ -50,10 +55,12 @@ function criarApi({ baseUrl, fetch = globalThis.fetch, timeoutMs = 8000, timeout
     }
     if (!resp.ok) {
       const servidorFora = resp.status === 502 || resp.status === 503 || resp.status === 504;
+      const { erro, codigo, ...resto } = dados && typeof dados === 'object' && !Array.isArray(dados) ? dados : {};
       throw new ErroApp(
-        (dados && dados.erro) || 'Erro ao falar com o servidor.',
-        servidorFora && !(dados && dados.codigo) ? 'SEM_INTERNET' : (dados && dados.codigo) || 'ERRO',
+        (typeof erro === 'string' && erro) || 'Erro ao falar com o servidor.',
+        servidorFora && !codigo ? 'SEM_INTERNET' : (typeof codigo === 'string' && codigo) || 'ERRO',
         resp.status,
+        codigo ? resto : undefined,
       );
     }
     return dados;

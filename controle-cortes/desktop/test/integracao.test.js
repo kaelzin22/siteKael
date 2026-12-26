@@ -10,6 +10,7 @@ const { criarNucleo } = require('../lib/nucleo');
 const { criarApi } = require('../lib/api');
 const { hojeLocal } = require('../lib/corte');
 const { pastaTemp, cofreFalso, subirNuvemProcesso, redeControlavel, esperar } = require('./ajuda');
+const { criarNucleoTeste, criarApiTeste } = require('./ajuda'); // QA 17: etapas de e-mail automáticas
 
 function computador(nuvem, nome, extra = {}) {
   const rede = redeControlavel();
@@ -17,11 +18,11 @@ function computador(nuvem, nome, extra = {}) {
   const docs = pastaTemp('cc-docs-');
   const pastaDados = extra.pastaDados || pastaTemp('cc-userdata-');
   const deviceId = extra.deviceId || crypto.randomUUID();
-  const nucleo = criarNucleo({
+  const nucleo = criarNucleoTeste({
     pastaDados,
     pastaDocumentos: docs,
     cofre: cofreFalso,
-    api: criarApi({ baseUrl: nuvem.base, fetch: rede.fetch, timeoutMs: 3000 }),
+    api: criarApiTeste({ baseUrl: nuvem.base, fetch: rede.fetch, timeoutMs: 3000 }),
     chavePublicaPem: nuvem.chavePublicaPem,
     deviceId,
     deviceNome: nome,
@@ -52,14 +53,14 @@ test('dois computadores, mesma conta, perfis diferentes, sincronizando pela nuve
   t.after(() => { A.nucleo.encerrar(); B.nucleo.encerrar(); });
   const usuario = 'lavanderia_' + crypto.randomBytes(3).toString('hex');
   const senha = 'segredo123';
-  const api = criarApi({ baseUrl: nuvem.base });
+  const api = criarApiTeste({ baseUrl: nuvem.base });
   let corteId;
   const perfil = {};
 
   await t.test('registro: conta nova (sem perfis) precisa pagar e não mexe em cortes nem perfis', async () => {
     assert.deepEqual(await A.nucleo.contasSalvas(), []);
     const est = await A.nucleo.registrar({ nome: 'Lavanderia Boa Esperança', usuario, senha });
-    assert.deepEqual(Object.keys(est).sort(), ['conta', 'licencaValida', 'limiteEmUso', 'offline', 'perfilAtual', 'perfis', 'precisaPagar', 'ultimoPerfilId']);
+    assert.deepEqual(Object.keys(est).sort(), ['aparelho', 'conta', 'licencaValida', 'limiteEmUso', 'manterConectado', 'offline', 'perfilAtual', 'perfis', 'precisaPagar', 'ultimoPerfilId']);
     assert.equal(est.conta.nome, 'Lavanderia Boa Esperança');
     assert.equal(est.conta.usuario, usuario);
     assert.equal(est.conta.super_admin, false);
@@ -75,7 +76,9 @@ test('dois computadores, mesma conta, perfis diferentes, sincronizando pela nuve
     assert.equal(pg.modo_teste, true);
     const cob = await A.nucleo.pagamento.gerar({ forma: 'PIX', cpf_cnpj: '52998224725', nome: 'Maria' });
     assert.equal(cob.modo_teste, true);
-    assert.deepEqual(await A.nucleo.contasSalvas(), [{ usuario, nome: 'Lavanderia Boa Esperança' }]);
+    assert.deepEqual(await A.nucleo.contasSalvas(), [{ usuario, nome: 'Lavanderia Boa Esperança', manterConectado: false }]);
+    assert.equal(est.aparelho.principal, true, 'quem cria a conta é o computador principal');
+    assert.equal(est.manterConectado, false);
   });
 
   await t.test('pagamento confirmado fora do app: a consulta periódica libera sozinha (sem nenhuma ação)', async () => {
@@ -99,7 +102,8 @@ test('dois computadores, mesma conta, perfis diferentes, sincronizando pela nuve
     perfil.moacir = await A.nucleo.perfis.criar('Moacir');
     perfil.mikael = await A.nucleo.perfis.criar('Mikael');
     perfil.katia = await A.nucleo.perfis.criar('Kátia');
-    assert.deepEqual(Object.keys(perfil.moacir).sort(), ['id', 'nome']);
+    assert.deepEqual(Object.keys(perfil.moacir).sort(), ['id', 'nome', 'tem_pin']);
+    for (const k of Object.keys(perfil)) perfil[k] = { id: perfil[k].id, nome: perfil[k].nome }; // perfilAtual: {id, nome}
     await rejeita(A.nucleo.perfis.criar('Quarto'), 'LIMITE_PERFIS');
     await rejeita(A.nucleo.perfis.renomear(perfil.mikael.id, 'moacir'), 'PERFIL_EXISTE');
     await rejeita(A.nucleo.perfis.criar(''), 'DADOS_INVALIDOS');
@@ -236,24 +240,31 @@ test('dois computadores, mesma conta, perfis diferentes, sincronizando pela nuve
     B2.nucleo.encerrar();
   });
 
-  await t.test('sair da conta e entrar de novo: sempre com senha (também sem internet)', async () => {
+  await t.test('sair da conta e entrar de novo: sempre pela nuvem (QA 17: sem internet não abre)', async () => {
     await A.nucleo.sairDaConta();
     await rejeita(A.nucleo.cortes.pesquisar({}), 'NAO_AUTENTICADO');
     await rejeita(A.nucleo.entrar({ usuario }), 'DADOS_INVALIDOS');
     await rejeita(A.nucleo.entrar({ usuario, senha: 'errada' }), 'SENHA_INCORRETA');
     A.rede.offline = true;
-    await rejeita(A.nucleo.entrar({ usuario, senha: 'errada' }), 'SENHA_INCORRETA');
-    const est = await A.nucleo.entrar({ usuario, senha });
-    assert.equal(est.offline, true);
-    assert.equal(est.licencaValida, true);
-    assert.deepEqual(est.perfis.map((p) => p.nome), ['Moacir', 'Ana'], 'perfis em cache');
-    await A.nucleo.perfis.escolher(perfil.moacir.id);
-    assert.equal((await A.nucleo.cortes.pesquisar({})).length, 2);
-    await rejeita(A.nucleo.conta.mudarNome('Outro'), 'SEM_INTERNET');
-    // conta que nunca foi aberta aqui não entra offline
+    await rejeita(A.nucleo.entrar({ usuario, senha: 'errada' }), 'SEM_INTERNET');
+    await assert.rejects(A.nucleo.entrar({ usuario, senha }), (e) => {
+      assert.equal(e.codigo, 'SEM_INTERNET');
+      assert.equal(e.message, 'Sem internet. Para abrir a conta é preciso estar conectado.');
+      return true;
+    });
     await rejeita(A.nucleo.entrar({ usuario: 'nunca_entrou', senha }), 'SEM_INTERNET');
     A.rede.offline = false;
-    await A.nucleo.sync.agora(); // volta a sincronizar com o refresh token guardado
+    const est = await A.nucleo.entrar({ usuario, senha });
+    assert.equal(est.offline, false);
+    assert.equal(est.licencaValida, true);
+    assert.deepEqual(est.perfis.map((p) => p.nome), ['Moacir', 'Ana']);
+    await A.nucleo.perfis.escolher(perfil.moacir.id);
+    // Conta ABERTA e a internet cai: o trabalho continua (fila de envio); só o que precisa da nuvem recusa.
+    A.rede.offline = true;
+    assert.equal((await A.nucleo.cortes.pesquisar({})).length, 2);
+    await rejeita(A.nucleo.conta.mudarNome('Outro'), 'SEM_INTERNET');
+    A.rede.offline = false;
+    await A.nucleo.sync.agora();
     assert.equal((await A.nucleo.sync.estado()).online, true);
   });
 

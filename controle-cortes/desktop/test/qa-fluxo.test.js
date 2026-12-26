@@ -8,6 +8,7 @@ const crypto = require('node:crypto');
 const { criarNucleo } = require('../lib/nucleo');
 const { criarApi } = require('../lib/api');
 const { pastaTemp, cofreFalso, subirNuvemProcesso } = require('./ajuda');
+const { criarNucleoTeste, criarApiTeste } = require('./ajuda'); // QA 17: etapas de e-mail automáticas
 
 // Bug: na tela de pagamento aparecia o texto "null" (em produção, sempre: modo_teste=false), porque
 // Element.append(null) escreve "null". O h() do UI ignora null, o append nativo não.
@@ -41,9 +42,9 @@ test('evento sync traz a conta atualizada (pago_ate/nome mudados em outro lugar)
   const nuvem = await subirNuvemProcesso();
   t.after(() => nuvem.parar());
   const eventos = [];
-  const nucleo = criarNucleo({
+  const nucleo = criarNucleoTeste({
     pastaDados: pastaTemp(), pastaDocumentos: pastaTemp(), cofre: cofreFalso,
-    api: criarApi({ baseUrl: nuvem.base }), chavePublicaPem: nuvem.chavePublicaPem,
+    api: criarApiTeste({ baseUrl: nuvem.base }), chavePublicaPem: nuvem.chavePublicaPem,
     deviceId: crypto.randomUUID(), intervaloSyncMs: 3600_000, esperaBackupMs: 60_000,
     emitir: (ev, d) => { if (ev === 'sync') eventos.push(d); },
   });
@@ -59,12 +60,14 @@ test('evento sync traz a conta atualizada (pago_ate/nome mudados em outro lugar)
   const pagoAntes = est.conta.pago_ate;
 
   // "outro computador": admin dá +1 mês e alguém renomeia a conta
-  const adm = await chamar('POST', '/v1/entrar', { usuario: 'admin.int', senha: 'senha-admin-int', device_id: crypto.randomUUID(), device_nome: 'adm' });
+  // QA 17: computador novo só entra com "Permitir" no e-mail (criarApiTeste clica sozinho).
+  const apiT = criarApiTeste({ baseUrl: nuvem.base });
+  const adm = await apiT.chamar('POST', '/v1/entrar', { corpo: { usuario: 'admin.int', senha: 'senha-admin-int', device_id: crypto.randomUUID(), device_nome: 'adm' } });
   const lista = await chamar('GET', '/v1/admin/clientes', null, adm.access_token);
   const cli = lista.find((c) => c.usuario === 'lavqa');
   const r = await chamar('PUT', '/v1/admin/clientes/' + cli.conta_id, { acao: 'mais_um_mes', senha: 'senha-admin-int' }, adm.access_token);
   assert.notEqual(r.pago_ate, pagoAntes);
-  const outro = await chamar('POST', '/v1/entrar', { usuario: 'lavqa', senha: 'senha123', device_id: crypto.randomUUID(), device_nome: 'pc2' });
+  const outro = await apiT.chamar('POST', '/v1/entrar', { corpo: { usuario: 'lavqa', senha: 'senha123', device_id: crypto.randomUUID(), device_nome: 'pc2' } });
   await chamar('PUT', '/v1/conta', { nome: 'Lavanderia Renomeada' }, outro.access_token);
 
   eventos.length = 0;

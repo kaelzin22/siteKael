@@ -37,6 +37,8 @@ function montarCliente(ctx, c, hoje) {
     criado_em: c.criado_em,
     ultimo_acesso: c.ultimo_acesso,
     observacao: c.observacao,
+    email: c.email || null,             // para o suporte (só o super admin vê o e-mail inteiro)
+    email_verificado: !!c.email_verificado_em,
   };
 }
 

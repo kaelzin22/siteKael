@@ -79,8 +79,8 @@ async function registrarCorteUI(pc, cliente, ref, pecas, valor) {
     await B.w.waitForSelector('.mov-linha:has-text("Cliente Um")');
     await B.w.click('.mov-linha:has-text("Cliente Um")');
     await B.w.click('.modal button:has-text("Excluir")');
-    await B.w.click('.modal button:has-text("Excluir corte")');
-    await B.w.waitForSelector('.toast:has-text("Corte excluído")', { timeout: 8000 });
+    await B.w.click('.modal button:has-text("Excluir produto")');
+    await B.w.waitForSelector('.toast:has-text("Produto excluído")', { timeout: 8000 });
     await L.esperar(1200);
     await syncAgora(A);
     c = await pesquisar(A, { cliente: 'Cliente Um' });

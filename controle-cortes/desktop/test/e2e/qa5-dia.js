@@ -61,7 +61,7 @@ async function overflow(w) {
     await w.waitForSelector('.stat .stat-valor');
     await L.esperar(400);
     const vaz = await w.$$eval('.stat', (l) => l.map((s) => s.textContent.replace(/\u00a0/g, ' ')));
-    if (vaz[0].includes('nenhum cliente com corte') && /Estoque vazio/.test(await w.textContent('.tab-estoque'))) R.ok('Estoque vazio: ' + vaz.join(' | ')); else R.bug('Estoque vazio: ' + vaz.join(' | '));
+    if (vaz[0].includes('nenhum cliente com produto') && /Estoque vazio/.test(await w.textContent('.tab-estoque'))) R.ok('Estoque vazio: ' + vaz.join(' | ')); else R.bug('Estoque vazio: ' + vaz.join(' | '));
     const subVazio = limpo(await w.textContent('.tabela-cartao .cartao-topo p'));
     R.info('Estoque vazio, subtítulo: ' + subVazio);
     await k.press('Control+2');
@@ -156,11 +156,11 @@ async function overflow(w) {
     // excluir pela tela
     await w.click('.mov-linha:has-text("AC-Ate")');
     await w.click('.modal button:has-text("Excluir")');
-    await w.waitForSelector('.modal:has-text("Excluir este corte?")');
+    await w.waitForSelector('.modal:has-text("Excluir este produto?")');
     const conf = limpo(await w.textContent('.modal-perigo .texto-modal'));
-    if (/\(1 peça\)/.test(conf)) R.ok('confirmação de exclusão: "(1 peça)"'); else R.bug('confirmação: ' + conf);
-    await w.click('.modal button:has-text("Excluir corte")');
-    await w.waitForSelector('.toast:has-text("Corte excluído")');
+    if (/\(1 item\)/.test(conf)) R.ok('confirmação de exclusão: "(1 peça)"'); else R.bug('confirmação: ' + conf);
+    await w.click('.modal button:has-text("Excluir produto")');
+    await w.waitForSelector('.toast:has-text("Produto excluído")');
     await L.esperar(300);
     if (!(await w.$('.mov-linha:has-text("AC-Ate")'))) R.ok('excluído some da Home'); else R.bug('excluído continua na Home');
 

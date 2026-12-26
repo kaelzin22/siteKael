@@ -341,6 +341,16 @@ select { appearance: none; padding-right: 38px; cursor: pointer; background-imag
 .faixa:focus-visible { outline: 2px solid #c0392b; outline-offset: 2px; }
 /* Com o aviso na tela, o fim da página tem espaço para ele não cobrir a última linha ou o "Mostrar mais". */
 .faixa:not([hidden]) + .rolagem .conteudo { padding-bottom: 72px; }
+/* Alerta de vencimento de produtos: canto de baixo, à ESQUERDA (o aviso da assinatura e os avisos ficam à direita). */
+.alerta-validade { position: fixed; left: 18px; bottom: 18px; z-index: 15; display: inline-flex; align-items: center; gap: 7px; padding: 8px 12px 8px 11px; border-radius: 20px; border: 1px solid #f3c4c4; background: #fde8e8; color: #a82a2a; font: inherit; font-size: 13px; font-weight: 650; cursor: pointer; box-shadow: 0 6px 18px rgba(168, 42, 42, .16); transition: .15s; max-width: calc(50vw - 40px); white-space: nowrap; }
+.alerta-validade > span { overflow: hidden; text-overflow: ellipsis; }
+.alerta-validade:hover { background: #fbdada; border-color: #eaa9a9; transform: translateY(-1px); }
+.alerta-validade:focus-visible { outline: 2px solid #c0392b; outline-offset: 2px; }
+.alerta-validade[hidden] { display: none; }
+.alerta-validade:not([hidden]) ~ .rolagem .conteudo { padding-bottom: 72px; }
+/* Demonstração no navegador: o botão "Demonstração" fica no mesmo canto; o alerta sobe para cima dele. */
+html.com-demo .alerta-validade { bottom: 62px; }
+html.com-demo .alerta-validade:not([hidden]) ~ .rolagem .conteudo { padding-bottom: 116px; }
 .rolagem { position: fixed; top: var(--barra-h); left: 0; right: 0; bottom: 0; overflow-y: auto; overflow-x: hidden; }
 .conteudo { max-width: 1240px; margin: 0 auto; padding: 28px 32px 56px; display: flex; flex-direction: column; gap: 20px; }
 
@@ -447,6 +457,15 @@ button.tabela-linha:hover .mov-seta { color: var(--noite); transform: translateX
 .tab-pesquisa .tabela-cab span:nth-child(n+5):nth-child(-n+7) { text-align: right; }
 .tab-estoque .tabela-cab, .tab-estoque .tabela-linha { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) 100px 160px 80px 130px 130px 20px; }
 .tab-estoque .tabela-cab span:nth-child(n+5):nth-child(-n+7) { text-align: right; }
+/* Estoque → Vencimentos: Cliente, Referência, Entrada, Validade, Situação, Itens, Valor por item, Valor total, seta */
+.tab-validade .tabela-cab, .tab-validade .tabela-linha { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) 96px 96px 160px 70px 120px 124px 20px; }
+.tab-validade .tabela-cab span:nth-child(n+6):nth-child(-n+8) { text-align: right; }
+.tab-validade .linha-vencida { background: #fffafa; }
+.venc-contadores { margin: 0; padding: 10px 22px; border-bottom: 1px solid var(--borda-2); font-size: 13.5px; color: var(--texto-2); background: #fbfcfe; }
+.venc-cont { font-weight: 650; }
+.venc-cont-vencido { color: var(--vermelho); }
+.venc-cont-perto { color: var(--ambar); }
+.seg-vista { flex-shrink: 0; }
 .tab-clientes .tabela-cab, .tab-clientes .tabela-linha { grid-template-columns: minmax(0, 1.8fr) 100px 118px 124px 176px 300px; }
 .tab-clientes .tabela-cab span:last-child { text-align: right; }
 .tab-clientes .tabela-linha { min-height: 74px; padding-top: 10px; padding-bottom: 10px; align-items: center; }
@@ -493,6 +512,18 @@ button.tabela-linha:hover .mov-seta { color: var(--noite); transform: translateX
 .info-destaque strong { color: #fff; }
 .info-grade .info-destaque { grid-column: span 2; }
 .detalhe-obs { padding: 12px 14px; border-radius: 12px; border: 1px dashed var(--borda); }
+.detalhe-validade { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-radius: 12px; background: #f5f7fb; border: 1px solid var(--borda-2); color: var(--texto-2); }
+.detalhe-validade strong { color: var(--texto); margin-left: 4px; }
+/* Data de validade (opcional) nos formulários: link discreto que mostra o campo */
+.validade { display: flex; align-items: flex-end; min-height: 0; }
+.validade-caixa { display: flex; align-items: flex-end; gap: 14px; }
+.validade-caixa[hidden], .link-validade[hidden] { display: none; }
+.validade-caixa .campo-validade { width: 220px; }
+.link-validade { font-size: 13.5px; }
+.link-validade-tirar { font-size: 13px; margin-bottom: 12px; white-space: nowrap; }
+.validade-ed { display: flex; align-items: flex-end; }
+.validade-ed .validade { min-height: 44px; }
+.reg-linha-validade { margin-top: -4px; }
 .detalhe-obs p { margin-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .caixa-baixa { display: flex; align-items: flex-end; gap: 16px; padding: 16px; border-radius: 14px; background: var(--fundo); border: 1px solid var(--borda); }
 .caixa-baixa-txt { flex: 1; display: flex; flex-direction: column; align-self: center; }
@@ -785,6 +816,8 @@ button.tabela-linha:hover .mov-seta { color: var(--noite); transform: translateX
   .mov-cab, .mov-linha { grid-template-columns: 120px 96px minmax(0, 1.5fr) minmax(0, 1fr) 70px 115px 18px; gap: 10px; padding: 0 18px; }
   .tab-pesquisa .tabela-cab, .tab-pesquisa .tabela-linha { grid-template-columns: 170px minmax(0, 1.5fr) minmax(0, 1fr) 96px 50px 70px 112px 16px; gap: 10px; padding: 0 18px; }
   .tab-estoque .tabela-cab, .tab-estoque .tabela-linha { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) 92px 150px 64px 122px 112px 16px; gap: 10px; padding: 0 18px; }
+  .tab-validade .tabela-cab, .tab-validade .tabela-linha { grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) 84px 88px 138px 44px 112px 108px 14px; gap: 10px; padding: 0 18px; }
+  .venc-contadores { padding: 10px 18px; }
   .tab-clientes .tabela-cab, .tab-clientes .tabela-linha { grid-template-columns: minmax(0, 1.6fr) 92px 110px 116px 160px 288px; gap: 10px; padding-left: 18px; padding-right: 18px; }
   .stats-claros { gap: 10px; }
   .busca-admin { width: 240px; }

@@ -10,36 +10,47 @@ const { pastaTemp, cofreFalso } = require('./ajuda');
 
 const base = { cliente: 'Ateliê São João', referencia: 'REF-10', total_pecas: 100, valor_peca_centavos: 150, data_entrada: '2026-12-01', observacao: '' };
 
-test('contas no disco (uma pasta por conta), senha local e refresh cifrado', () => {
+test('contas no disco (uma pasta por conta), sem senha local; refresh cifrado só com "Manter conectado"', () => {
   const pasta = pastaTemp();
   const store = criarStore({ pastaBase: pasta, cofre: cofreFalso });
   assert.deepEqual(store.listarContas(), []);
   const p = store.criar('Maria.Silva');
   p.dados.conta.nome = 'Lavanderia Boa Esperança';
-  p.definirSenha('segredo123');
+  assert.equal(p.definirSenha, undefined, 'não existe senha guardada no computador (QA 17)');
+  // Sem "Manter conectado": o token fica só em memória.
   p.guardarRefresh('a'.repeat(64));
+  assert.equal(p.lerRefresh(), 'a'.repeat(64));
   p.salvar();
   const arquivo = path.join(pasta, 'contas', 'maria.silva', 'dados.json');
   assert.ok(fs.existsSync(arquivo));
+  assert.equal(JSON.parse(fs.readFileSync(arquivo, 'utf8')).sessao, null);
+  // Com "Manter conectado": vai para o disco, cifrado.
+  p.definirManterConectado(true);
+  p.salvar();
   const bruto = fs.readFileSync(arquivo, 'utf8');
+  assert.ok(JSON.parse(bruto).sessao.cifrado);
   assert.ok(!bruto.includes('a'.repeat(64)), 'refresh token não pode ficar em texto puro');
-  assert.ok(!bruto.includes('segredo123'));
   assert.equal(fs.readdirSync(path.dirname(arquivo)).filter((f) => f.endsWith('.tmp')).length, 0);
 
-  const p2 = store.abrir('MARIA.SILVA');
-  assert.ok(p2.conferirSenha('segredo123'));
-  assert.ok(!p2.conferirSenha('outra'));
+  const store2 = criarStore({ pastaBase: pasta, cofre: cofreFalso });
+  const p2 = store2.abrir('MARIA.SILVA');
   assert.equal(p2.lerRefresh(), 'a'.repeat(64));
-  assert.deepEqual(store.listarContas(), [{ usuario: 'Maria.Silva', nome: 'Lavanderia Boa Esperança' }]);
-  assert.ok(!('manterConectado' in p2.dados), 'v3 não tem "manter conectado"');
+  assert.deepEqual(store2.listarContas(), [{ usuario: 'Maria.Silva', nome: 'Lavanderia Boa Esperança', manterConectado: true }]);
+  // Desligar: some do disco (a sessão aberta continua em memória).
+  p2.definirManterConectado(false);
+  p2.salvar();
+  assert.equal(JSON.parse(fs.readFileSync(arquivo, 'utf8')).sessao, null);
+  assert.equal(p2.lerRefresh(), 'a'.repeat(64));
+  assert.deepEqual(store2.listarContas(), [{ usuario: 'Maria.Silva', nome: 'Lavanderia Boa Esperança', manterConectado: false }]);
   assert.throws(() => store.abrir('../etc'), /Usuário inválido/);
   store.remover('maria.silva');
   assert.deepEqual(store.listarContas(), []);
 });
 
-test('sem safeStorage o refresh fica marcado como não cifrado', () => {
+test('sem safeStorage o refresh ("Manter conectado") fica marcado como não cifrado', () => {
   const store = criarStore({ pastaBase: pastaTemp(), cofre: { disponivel: () => false } });
   const p = store.criar('joao');
+  p.dados.manterConectado = true;
   p.guardarRefresh('b'.repeat(64));
   assert.equal(p.dados.sessao.cifrado, false);
   assert.equal(p.lerRefresh(), 'b'.repeat(64));

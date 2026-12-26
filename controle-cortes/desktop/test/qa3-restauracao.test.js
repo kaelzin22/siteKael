@@ -10,6 +10,7 @@ const { criarNucleo } = require('../lib/nucleo');
 const { criarApi } = require('../lib/api');
 const { criarNuvem } = require('../../nuvem/lib/app');
 const { pastaTemp, cofreFalso } = require('./ajuda');
+const { criarNucleoTeste, criarApiTeste, NUVEM_TESTE } = require('./ajuda'); // QA 17: etapas de e-mail automáticas
 
 async function subir() {
   const dataDir = pastaTemp('cc-qa3-nuvem-');
@@ -17,14 +18,14 @@ async function subir() {
   console.log = () => {}; console.warn = () => {};
   let nuvem;
   try {
-    nuvem = criarNuvem({
+    nuvem = criarNuvem({ ...NUVEM_TESTE,
       dataDir, adminUsuario: 'admin.qa3', adminSenha: 'senha-admin', adminPadrao: false, asaasWebhookToken: 'tok',
       limiteEntrar: 1e6, limiteRegistrar: 1e6, limiteRenovar: 1e6, limiteEntrarUsuario: 1e6, limitePagamento: 1e6,
       limiteSenhaAdmin: 1e6, limiteEntrarErrosIp: 1e6,
     });
   } finally { console.log = log; console.warn = aviso; }
   const base = `http://127.0.0.1:${await nuvem.escutar(0)}`;
-  const api = criarApi({ baseUrl: base });
+  const api = criarApiTeste({ baseUrl: base });
   const adm = await api.chamar('POST', '/v1/entrar', { corpo: { usuario: 'admin.qa3', senha: 'senha-admin', device_id: crypto.randomUUID() } });
   return {
     base, db: nuvem.ctx.db,
@@ -35,9 +36,9 @@ async function subir() {
 }
 
 function computador(nuvem, nome) {
-  const nucleo = criarNucleo({
+  const nucleo = criarNucleoTeste({
     pastaDados: pastaTemp('cc-qa3-ud-'), pastaDocumentos: pastaTemp('cc-qa3-docs-'), cofre: cofreFalso,
-    api: criarApi({ baseUrl: nuvem.base, timeoutMs: 3000 }),
+    api: criarApiTeste({ baseUrl: nuvem.base, timeoutMs: 3000 }),
     chavePublicaPem: nuvem.chavePublicaPem, deviceId: crypto.randomUUID(), deviceNome: nome,
     intervaloSyncMs: 3600_000, intervaloPagamentoMs: 3600_000, esperaBackupMs: 20,
   });

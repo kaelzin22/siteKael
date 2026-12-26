@@ -1,5 +1,5 @@
 'use strict';
-// Sincronização de cortes (GET/POST /v1/sync) e retenção (limpeza de cortes antigos).
+// Sincronização de cortes ("produtos" na tela) (GET/POST /v1/sync) e retenção (limpeza de cortes antigos).
 // Tudo filtrado por conta_id: uma conta nunca vê cortes de outra.
 
 const { transacao } = require('./db');
@@ -13,8 +13,23 @@ const FUTURO_TOLERADO_MS = 5 * 60 * 1000;
 const NOME_PERFIL_MAX = 40;
 const MAX_ENVIADOS = 20;
 
-const COLUNAS = `id, cliente, referencia, total_pecas, valor_peca_centavos, data_entrada, data_saida, observacao,
+const COLUNAS = `id, cliente, referencia, total_pecas, valor_peca_centavos, data_entrada, data_saida, data_validade, observacao,
   entrada_por, saida_por, alterado_por, criado_em, alterado_em, excluido, rev`;
+
+// Validade do produto (opcional): data real entre 2000 e 2100. Pode ser antes da entrada ou já vencida (o mercado
+// registra produto vencido); não segue a regra dos 12 meses da entrada. Vazio = sem validade (null).
+const VALIDADE_MIN = '2000-01-01';
+const VALIDADE_MAX = '2100-12-31';
+const lerValidade = (v) => {
+  if (v == null || v === '') return null;
+  if (!dataValida(v) || v < VALIDADE_MIN || v > VALIDADE_MAX) throw new ErroHttp(400, 'Data de validade inválida.', 'DADOS_INVALIDOS');
+  return v;
+};
+// Campos que um app antigo não conhece: AUSENTES no envio = "não mexeu" (fica o que a nuvem tem). Só `null`
+// enviado de propósito apaga — senão um computador com o programa antigo apagava a validade dada por um novo.
+const CAMPOS_NOVOS = ['data_validade'];
+// Campos que ficam null (e não '') quando vazios.
+const NULOS = new Set(['data_saida', 'data_validade']);
 
 const textoCorte = (v, campo, max, obrigatorio) => {
   if (v == null) v = '';
@@ -47,11 +62,14 @@ function lerBase(b, comEnviados = true) {
   try {
     const saida = b.data_saida == null || b.data_saida === '' ? null : b.data_saida;
     if (!dataValida(b.data_entrada) || (saida !== null && !dataValida(saida))) return null;
+    // Base de um app antigo não tem a validade: fica ausente (vale como null na comparação).
+    const extra = Object.hasOwn(b, 'data_validade') ? { data_validade: lerValidade(b.data_validade) } : {};
     return {
+      ...extra,
       cliente: textoCorte(b.cliente, 'o cliente', 120, true),
       referencia: textoCorte(b.referencia, 'a referência', 60, true),
-      total_pecas: inteiro(b.total_pecas, 'total de peças', 1, 10_000_000),
-      valor_peca_centavos: inteiro(b.valor_peca_centavos ?? 0, 'valor por peça', 0, 100_000_000),
+      total_pecas: inteiro(b.total_pecas, 'total de itens', 1, 10_000_000),
+      valor_peca_centavos: inteiro(b.valor_peca_centavos ?? 0, 'valor por item', 0, 100_000_000),
       data_entrada: b.data_entrada,
       data_saida: saida,
       saida_por: saida ? textoCorte(b.saida_por, 'saída por', NOME_PERFIL_MAX, false) : '',
@@ -64,9 +82,10 @@ function lerBase(b, comEnviados = true) {
   }
 }
 
-// Grupos mesclados juntos (data de saída e quem deu baixa andam juntos).
+// Grupos mesclados juntos (data de saída e quem deu baixa andam juntos). A validade é um grupo só dela: um computador
+// muda a validade e outro muda outro campo (ou dá baixa) → as duas alterações ficam.
 const GRUPOS_MESCLA = [['cliente'], ['referencia'], ['total_pecas'], ['valor_peca_centavos'], ['data_entrada'],
-  ['data_saida', 'saida_por'], ['observacao'], ['entrada_por']];
+  ['data_saida', 'saida_por'], ['observacao'], ['entrada_por'], ['data_validade']];
 const igual = (a, b, g) => g.every((k) => (a[k] ?? null) === (b[k] ?? null));
 
 /**
@@ -82,10 +101,12 @@ function mesclar(atual, c) {
     // A nuvem tem o que este computador mesmo mandou antes (resposta perdida): não é alteração do outro lado —
     // senão a correção feita aqui depois perdia para a própria versão antiga dele (ou para nada, se voltou ao valor base).
     const daqui = !igual(atual, c.base, g) && c.base.enviados.some((e) => igual(atual, e, g));
-    const mudouCliente = daqui || !igual(c, c.base, g);
+    // App antigo (sem o campo no envio): não mexeu nele.
+    const ausente = g.some((k) => CAMPOS_NOVOS.includes(k) && c[k] === undefined);
+    const mudouCliente = !ausente && (daqui || !igual(c, c.base, g));
     const mudouNuvem = !daqui && !igual(atual, c.base, g);
     const fonte = mudouCliente && (!mudouNuvem || clienteMaisNovo) ? c : atual;
-    for (const k of g) m[k] = fonte[k] ?? (k === 'data_saida' ? null : '');
+    for (const k of g) m[k] = fonte[k] ?? (NULOS.has(k) ? null : '');
   }
   if (!m.data_saida) m.saida_por = '';
   // Combinação impossível (ex.: entrada mudada para depois da baixa feita no outro): vale a versão mais nova inteira.
@@ -100,8 +121,8 @@ function mesclar(atual, c) {
 }
 
 function validarCorte(c, agora) {
-  if (!c || typeof c !== 'object' || Array.isArray(c)) throw new ErroHttp(400, 'Corte inválido.', 'DADOS_INVALIDOS');
-  if (typeof c.id !== 'string' || !REGEX_UUID.test(c.id)) throw new ErroHttp(400, 'Identificador do corte inválido.', 'DADOS_INVALIDOS');
+  if (!c || typeof c !== 'object' || Array.isArray(c)) throw new ErroHttp(400, 'Produto inválido.', 'DADOS_INVALIDOS');
+  if (typeof c.id !== 'string' || !REGEX_UUID.test(c.id)) throw new ErroHttp(400, 'Identificador do produto inválido.', 'DADOS_INVALIDOS');
   if (!isoValido(c.alterado_em)) throw new ErroHttp(400, 'Data de alteração inválida.', 'DADOS_INVALIDOS');
   // Relógio do computador adiantado não pode "ganhar" para sempre: limita ao agora do servidor.
   let alterado = new Date(c.alterado_em);
@@ -125,10 +146,12 @@ function validarCorte(c, agora) {
     rev_base: Number.isSafeInteger(c.rev) && c.rev > 0 ? c.rev : null,
     cliente: textoCorte(c.cliente, 'o cliente', 120, true),
     referencia: textoCorte(c.referencia, 'a referência', 60, true),
-    total_pecas: inteiro(c.total_pecas, 'total de peças', 1, 10_000_000),
-    valor_peca_centavos: inteiro(c.valor_peca_centavos ?? 0, 'valor por peça', 0, 100_000_000),
+    total_pecas: inteiro(c.total_pecas, 'total de itens', 1, 10_000_000),
+    valor_peca_centavos: inteiro(c.valor_peca_centavos ?? 0, 'valor por item', 0, 100_000_000),
     data_entrada: dataEntrada,
     data_saida: dataSaida,
+    // Ausente (app antigo) = undefined: na gravação fica a validade que a nuvem já tem.
+    data_validade: Object.hasOwn(c, 'data_validade') ? lerValidade(c.data_validade) : undefined,
     observacao: textoCorte(c.observacao, 'a observação', 500, false),
     // Nome do perfil (até 40) que lançou / deu baixa / alterou por último.
     entrada_por: textoCorte(c.entrada_por, 'entrada por', NOME_PERFIL_MAX, false),
@@ -187,12 +210,13 @@ function enviar(ctx, euAuth, corpo) {
     const proximoRev = db.prepare('UPDATE contas SET rev_atual = rev_atual + 1 WHERE id = ? RETURNING rev_atual');
     const gravarCompleto = db.prepare(`
       INSERT INTO cortes (conta_id, id, cliente, referencia, total_pecas, valor_peca_centavos, data_entrada, data_saida,
-                          observacao, entrada_por, saida_por, alterado_por, criado_em, alterado_em, excluido, rev)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+                          data_validade, observacao, entrada_por, saida_por, alterado_por, criado_em, alterado_em, excluido, rev)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
       ON CONFLICT (conta_id, id) DO UPDATE SET
         cliente = excluded.cliente, referencia = excluded.referencia, total_pecas = excluded.total_pecas,
         valor_peca_centavos = excluded.valor_peca_centavos, data_entrada = excluded.data_entrada,
-        data_saida = excluded.data_saida, observacao = excluded.observacao, entrada_por = excluded.entrada_por,
+        data_saida = excluded.data_saida, data_validade = excluded.data_validade, observacao = excluded.observacao,
+        entrada_por = excluded.entrada_por,
         saida_por = excluded.saida_por, alterado_por = excluded.alterado_por, alterado_em = excluded.alterado_em,
         excluido = 0, rev = excluded.rev`);
     // Lápide: limpa os dados (não guardamos o que foi excluído), mantém só o necessário para sincronizar.
@@ -200,18 +224,20 @@ function enviar(ctx, euAuth, corpo) {
       INSERT INTO cortes (conta_id, id, criado_em, alterado_em, excluido, rev) VALUES (?, ?, ?, ?, 1, ?)
       ON CONFLICT (conta_id, id) DO UPDATE SET
         cliente = '', referencia = '', total_pecas = 0, valor_peca_centavos = 0, data_entrada = '', data_saida = NULL,
-        observacao = '', entrada_por = '', saida_por = '', alterado_por = '', alterado_em = excluded.alterado_em,
+        data_validade = NULL, observacao = '', entrada_por = '', saida_por = '', alterado_por = '', alterado_em = excluded.alterado_em,
         excluido = 1, rev = excluded.rev`);
 
     for (const c of validas) {
       const atual = buscar.get(contaId, c.id);
+      // Validade ausente no envio (app antigo): fica a que a nuvem tem.
+      const validade = (x) => (x.data_validade !== undefined ? x.data_validade : (atual && !atual.excluido ? atual.data_validade ?? null : null));
       // Base que a nuvem não conhece (rev dela maior que o do corte aqui: banco voltou para um backup) = regra antiga.
       if (atual && !atual.excluido && !c.excluido && c.base && !(c.rev_base > atual.rev)) {
         const m = mesclar(atual, c);
         if (!m) { aplicadas.push({ id: c.id, rev: atual.rev, ignorada: true, atual }); continue; }
         const rev = proximoRev.get(contaId).rev_atual;
         gravarCompleto.run(contaId, c.id, m.cliente, m.referencia, m.total_pecas, m.valor_peca_centavos, m.data_entrada,
-          m.data_saida, m.observacao, m.entrada_por, m.saida_por, m.alterado_por, atual.criado_em, m.alterado_em, rev);
+          m.data_saida, validade(m), m.observacao, m.entrada_por, m.saida_por, m.alterado_por, atual.criado_em, m.alterado_em, rev);
         aplicadas.push({ id: c.id, rev, mesclada: true, atual: buscar.get(contaId, c.id) });
         continue;
       }
@@ -226,7 +252,7 @@ function enviar(ctx, euAuth, corpo) {
         gravarLapide.run(contaId, c.id, c.criado_em, c.alterado_em, rev);
       } else {
         gravarCompleto.run(contaId, c.id, c.cliente, c.referencia, c.total_pecas, c.valor_peca_centavos, c.data_entrada,
-          c.data_saida, c.observacao, c.entrada_por, c.saida_por, c.alterado_por, c.criado_em, c.alterado_em, rev);
+          c.data_saida, validade(c), c.observacao, c.entrada_por, c.saida_por, c.alterado_por, c.criado_em, c.alterado_em, rev);
       }
       aplicadas.push({ id: c.id, rev });
     }
@@ -262,4 +288,4 @@ function aplicarRetencao(ctx) {
   });
 }
 
-module.exports = { MAX_MUDANCAS, RETENCAO_MESES, validarCorte, baixar, enviar, aplicarRetencao };
+module.exports = { MAX_MUDANCAS, RETENCAO_MESES, GRUPOS_MESCLA, validarCorte, mesclar, baixar, enviar, aplicarRetencao };

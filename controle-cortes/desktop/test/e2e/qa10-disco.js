@@ -108,7 +108,7 @@ async function lerLocal(ud, usuario) {
     await w.click('.modal button:has-text("Cancelar")');
     await L.esperar(300);
     // o detalhe reaberto (Cancelar volta ao detalhe) mostra o valor antigo
-    const pecas = await w.evaluate(() => { const i = [...document.querySelectorAll('.modal .info')].find((x) => /Total de peças/.test(x.textContent)); return i ? i.querySelector('strong').textContent : null; });
+    const pecas = await w.evaluate(() => { const i = [...document.querySelectorAll('.modal .info')].find((x) => /Total de itens/.test(x.textContent)); return i ? i.querySelector('strong').textContent : null; });
     R[pecas === '10' ? 'ok' : 'bug'](`depois do erro, o detalhe mostra ${pecas} peças (antes: 10)`);
 
     // 3) Dar baixa (no detalhe aberto de D-1)
@@ -122,7 +122,7 @@ async function lerLocal(ud, usuario) {
     await limparToasts(w);
     await abrirCorte(w, 'D-1');
     await w.click('.modal button:has-text("Excluir")');
-    await w.click('.modal button:has-text("Excluir corte")');
+    await w.click('.modal button:has-text("Excluir produto")');
     await L.esperar(1200);
     let t = await toasts(w);
     R[t.some((x) => MSG_DISCO.test(x)) ? 'ok' : 'bug'](`excluir com disco só leitura: avisos ${JSON.stringify(t).slice(0, 160)}`);

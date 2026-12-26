@@ -12,6 +12,10 @@ Lista combinada com o dono do produto. Quando começarmos a parte do servidor, s
    - **Gerar uma senha de app NOVA no dia** e apagar a antiga, que foi escrita numa conversa.
    - A senha vai **só no painel da hospedagem** (variável de ambiente), nunca no código nem no GitHub.
    - Testar o primeiro envio de verdade (o ambiente de desenvolvimento não alcança o servidor de e-mail do Google).
+   - Variáveis (já suportadas pela nuvem, QA 17): `EMAIL_MODO=smtp`, `EMAIL_USUARIO=<o Gmail do sistema>`,
+     `EMAIL_SENHA_APP=<a senha de app nova>`, `EMAIL_REMETENTE_NOME=BN ESTOQUE` (opcional), `SMTP_HOST`/`SMTP_PORTA`
+     (padrão `smtp.gmail.com`/465 — só mudar para outro provedor), `URL_PUBLICA=https://<endereço da nuvem>` (links
+     Permitir/Bloquear dos e-mails) e `ADMIN_EMAIL=<e-mail do administrador>`. Sem elas a nuvem não sobe em produção.
    - Futuro opcional: domínio próprio (ex.: `bnestoque.com.br`, ~R$ 40/ano) para enviar de `nao-responda@...`.
 3. **Pagamento: Asaas** — ligar Pix e boleto reais (`ASAAS_API_KEY`).
    - **Não criar cobranças nem clientes à mão no painel do Asaas**: a nuvem cadastra o cliente e gera a cobrança

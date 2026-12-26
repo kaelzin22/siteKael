@@ -59,7 +59,7 @@ const syncAgora = (pc) => pc.w.evaluate(() => window.cc.sync.agora().catch((e) =
     await a.click('.modal button:has-text("Editar")');
     await a.fill('.modal [name=referencia]', 'REF-NOVA');
     await a.click('.modal button:has-text("Salvar alterações")');
-    await a.waitForSelector('.modal .modal-titulos h2:has-text("Editar corte")', { state: 'detached' });
+    await a.waitForSelector('.modal .modal-titulos h2:has-text("Editar produto")', { state: 'detached' });
     await a.waitForSelector('.modal h2:has-text("Ref. REF-NOVA")');
     // Detalhe fica aberto em A.
 
@@ -143,7 +143,7 @@ const syncAgora = (pc) => pc.w.evaluate(() => window.cc.sync.agora().catch((e) =
     R.info('A: formulário de edição aberto do detalhe velho mostra referência "' + refForm + '"');
     await a.fill('.modal [name=total_pecas]', '7');
     await a.click('.modal button:has-text("Salvar alterações")');
-    await a.waitForSelector('.modal h2:has-text("Editar corte")', { state: 'detached' });
+    await a.waitForSelector('.modal h2:has-text("Editar produto")', { state: 'detached' });
     await a.keyboard.press('Escape');
     await syncAgora(A); await syncAgora(B); await L.esperar(500);
     const finA = (await a.evaluate(() => window.cc.cortes.pesquisar({ cliente: 'Cliente Mescla', status: 'estoque' }))).find((x) => x.total_pecas === 7 || /R3/.test(x.referencia));

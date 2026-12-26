@@ -20,7 +20,7 @@ test('painel do super admin (aba Clientes)', async (t) => {
     assert.equal(r.status, 200);
     assert.equal(r.dados.length, 1);
     const c = r.dados[0];
-    assert.deepEqual(Object.keys(c).sort(), ['aparelhos', 'aparelhos_em_uso', 'conta_id', 'cortes', 'criado_em', 'dias_restantes', 'em_teste', 'licenca_ativa', 'nome',
+    assert.deepEqual(Object.keys(c).sort(), ['aparelhos', 'aparelhos_em_uso', 'conta_id', 'cortes', 'criado_em', 'dias_restantes', 'em_teste', 'email', 'email_verificado', 'licenca_ativa', 'nome',
       'observacao', 'pago_ate', 'perfis', 'status', 'teste_acabou', 'teste_ate', 'ultimo_acesso', 'ultimo_pagamento', 'usuario'].sort());
     assert.equal(c.nome, 'Confecção Maria');
     assert.equal(c.usuario, s.conta.usuario);

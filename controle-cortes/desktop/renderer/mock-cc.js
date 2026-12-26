@@ -110,6 +110,8 @@
         observacao: i % 4 === 0 ? 'Conferir manchas antes de devolver.' : '',
         entrada_por: pe, saida_por: ps, alterado_por: ps || pe,
         criado_em: isoEm(de, hE), alterado_em: ds ? isoEm(ds, hS) : isoEm(de, hE), excluido: 0, rev: i + 1,
+        // Alguns com validade (bem longe: o alerta de vencimento só aparece pelo painel Demonstração).
+        data_validade: i % 4 === 0 ? diasAtras(-(40 + i * 3)) : null,
       });
     }
     for (let i = 0; i < 5; i++) {
@@ -232,8 +234,15 @@
     const o = {};
     if (!parcial || 'cliente' in d) { o.cliente = textoNucleo(d.cliente); if (!o.cliente) throw falha('Informe o cliente.', 'DADOS_INVALIDOS'); }
     if (!parcial || 'referencia' in d) { o.referencia = textoNucleo(d.referencia); if (!o.referencia) throw falha('Informe a referência.', 'DADOS_INVALIDOS'); }
-    if (!parcial || 'total_pecas' in d) { o.total_pecas = Number(d.total_pecas); if (!Number.isInteger(o.total_pecas) || o.total_pecas <= 0) throw falha('Total de peças inválido.', 'DADOS_INVALIDOS'); }
-    if (!parcial || 'valor_peca_centavos' in d) { o.valor_peca_centavos = Number(d.valor_peca_centavos); if (!Number.isInteger(o.valor_peca_centavos) || o.valor_peca_centavos < 0) throw falha('Valor por peça inválido.', 'DADOS_INVALIDOS'); }
+    if (!parcial || 'total_pecas' in d) { o.total_pecas = Number(d.total_pecas); if (!Number.isInteger(o.total_pecas) || o.total_pecas <= 0) throw falha('Total de itens inválido.', 'DADOS_INVALIDOS'); }
+    if (!parcial || 'valor_peca_centavos' in d) { o.valor_peca_centavos = Number(d.valor_peca_centavos); if (!Number.isInteger(o.valor_peca_centavos) || o.valor_peca_centavos < 0) throw falha('Valor por item inválido.', 'DADOS_INVALIDOS'); }
+    // Validade (opcional), como o núcleo: data real entre 2000 e 2100; vazio = sem validade. Pode já ter vencido.
+    if (!parcial || 'data_validade' in d) {
+      const v = d.data_validade == null || d.data_validade === '' ? null : d.data_validade;
+      const ok = v === null || (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v + 'T00:00:00Z')) && new Date(v + 'T00:00:00Z').toISOString().slice(0, 10) === v && v >= '2000-01-01' && v <= '2100-12-31');
+      if (!ok) throw falha('Data de validade inválida.', 'DADOS_INVALIDOS');
+      o.data_validade = v;
+    }
     if (!parcial || 'data_entrada' in d) { o.data_entrada = d.data_entrada; if (!/^\d{4}-\d{2}-\d{2}$/.test(o.data_entrada || '')) throw falha('Data de entrada inválida.', 'DADOS_INVALIDOS'); }
     if ('data_saida' in d) o.data_saida = d.data_saida || null;
     if (!parcial || 'observacao' in d) o.observacao = textoNucleo(d.observacao).slice(0, 500);
@@ -250,7 +259,7 @@
   }
   const comTotal = (c) => ({ ...copia(c), valor_total_centavos: c.total_pecas * c.valor_peca_centavos });
   const vivos = () => contaAtual().cortes.filter((c) => !c.excluido);
-  function achar(id) { const c = vivos().find((x) => x.id === id); if (!c) throw falha('Corte não encontrado.', 'NAO_ENCONTRADO'); return c; }
+  function achar(id) { const c = vivos().find((x) => x.id === id); if (!c) throw falha('Produto não encontrado.', 'NAO_ENCONTRADO'); return c; }
   // Ordenação do contrato v3 (sempre do mais recente para o mais antigo).
   const desc = (a, b) => (a < b ? 1 : a > b ? -1 : 0);
   const ultimoMov = (c) => (c.data_saida && c.data_saida > c.data_entrada ? c.data_saida : c.data_entrada);
@@ -374,7 +383,7 @@
       async darBaixa(id) {
         await latencia(); const p = exigirPerfil();
         const c = achar(id);
-        if (c.data_saida) throw falha('Esse corte já saiu.', 'JA_SAIU');
+        if (c.data_saida) throw falha('Esse produto já saiu.', 'JA_SAIU');
         const data_saida = c.data_entrada > hoje() ? c.data_entrada : hoje(); // sempre o dia do clique
         Object.assign(c, { data_saida, saida_por: p.nome, alterado_por: p.nome, alterado_em: agoraIso() }); mudou(); return comTotal(c);
       },
@@ -640,11 +649,22 @@
       // Teste grátis (dado pelo admin na aba Clientes): a conta fica sem pagamento e só com o teste.
       item('Teste grátis: faltam 5 horas', () => { if (testeDemo(5 * 3600e3)) avisoDemo('Veja o aviso no canto de baixo, à direita.'); }),
       item('Teste grátis: acabar em 10 segundos', () => { if (testeDemo(10e3)) avisoDemo('O teste acaba em 10 s… continue usando o programa.'); }),
+      // Validade: põe datas de validade perto de vencer em produtos em estoque (o alerta aparece embaixo, à esquerda).
+      item('Validade: produtos vencendo', () => {
+        if (!sessao) { avisoDemo('Abra uma conta primeiro.'); return; }
+        const est = contaAtual().cortes.filter((c) => !c.excluido && !c.data_saida);
+        if (!est.length) { avisoDemo('Registre um produto primeiro.'); return; }
+        [-3, 0, 2, 5].forEach((d, i) => { if (est[i]) Object.assign(est[i], { data_validade: diasAtras(-d), alterado_em: agoraIso() }); });
+        sync.recebidos = 1; emitirSync(); sync.recebidos = 0;
+        avisoDemo('Veja o alerta vermelho no canto de baixo, à esquerda.');
+      }),
       item('Recomeçar a demonstração', () => location.reload()),
       estadoDemo);
     botao.addEventListener('click', () => { menu.style.display = menu.style.display === 'none' ? 'block' : 'none'; });
     caixa.append(menu, botao);
     document.body.appendChild(caixa);
+    // O alerta de vencimento (canto de baixo, à esquerda) sobe para cima deste botão (ver style.css).
+    document.documentElement.classList.add('com-demo');
   }
   if (document.body) montarPainel(); else document.addEventListener('DOMContentLoaded', montarPainel);
 })();

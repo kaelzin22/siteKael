@@ -56,6 +56,16 @@ function inteiro(v, campo, min, max) {
   return n;
 }
 
+// Validade do produto (opcional; mercado): data real entre 2000 e 2100. Pode ser antes da entrada ou já vencida
+// (dá para registrar produto que já venceu) e NÃO segue a regra dos 12 meses da entrada. Vazio = sem validade (null).
+const VALIDADE_MIN = '2000-01-01';
+const VALIDADE_MAX = '2100-12-31';
+function validade(v) {
+  if (v == null || v === '') return null;
+  if (!dataValida(v) || v < VALIDADE_MIN || v > VALIDADE_MAX) throw erro('Data de validade inválida.');
+  return v;
+}
+
 /** Valida os campos editáveis de um corte (criar/editar/backup). */
 function validarCampos(c) {
   const dataEntrada = c.data_entrada;
@@ -66,10 +76,11 @@ function validarCampos(c) {
   return {
     cliente: texto(c.cliente, 'o cliente', 120, true),
     referencia: texto(c.referencia, 'a referência', 60, true),
-    total_pecas: inteiro(c.total_pecas, 'total de peças', 1, 10_000_000),
-    valor_peca_centavos: inteiro(c.valor_peca_centavos ?? 0, 'valor por peça', 0, 100_000_000),
+    total_pecas: inteiro(c.total_pecas, 'total de itens', 1, 10_000_000),
+    valor_peca_centavos: inteiro(c.valor_peca_centavos ?? 0, 'valor por item', 0, 100_000_000),
     data_entrada: dataEntrada,
     data_saida: dataSaida,
+    data_validade: validade(c.data_validade),
     observacao: texto(c.observacao, 'a observação', 500, false),
   };
 }
@@ -80,4 +91,4 @@ const novoId = () => crypto.randomUUID();
 // `base` (versão da nuvem antes da alteração local, para a mescla) é interno: não vai para a tela nem para o backup.
 const paraTela = ({ base, ...c }) => ({ ...c, valor_total_centavos: c.total_pecas * c.valor_peca_centavos });
 
-module.exports = { REGEX_UUID, RETENCAO_MESES, normalizar, dataValida, hojeLocal, hojeBrasil, diasEntre, somarMeses, texto, validarCampos, novoId, paraTela };
+module.exports = { REGEX_UUID, RETENCAO_MESES, VALIDADE_MIN, VALIDADE_MAX, normalizar, dataValida, hojeLocal, hojeBrasil, diasEntre, somarMeses, texto, validarCampos, novoId, paraTela };

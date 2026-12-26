@@ -12,7 +12,7 @@ const { RETENCAO_MESES, normalizar, hojeLocal, somarMeses, validarCampos, novoId
 
 const VERSAO = 2; // v3 do sistema: arquivo por conta (a v2 guardava por perfil em <userData>/perfis)
 const CAMPOS_CORTE = ['id', 'cliente', 'referencia', 'total_pecas', 'valor_peca_centavos', 'data_entrada', 'data_saida',
-  'observacao', 'entrada_por', 'saida_por', 'alterado_por', 'criado_em', 'alterado_em', 'excluido', 'rev'];
+  'data_validade', 'observacao', 'entrada_por', 'saida_por', 'alterado_por', 'criado_em', 'alterado_em', 'excluido', 'rev'];
 
 // Nomes que o Windows não aceita como pasta (CON, NUL, COM1...) ou que ele "encurta" (ponto no fim:
 // "ana." viraria a mesma pasta de "ana"). Esses casos viram um nome codificado que não colide.
@@ -74,24 +74,8 @@ function gravarAtomico(arquivo, conteudo) {
   }
 }
 
-// ---------- senha local (login offline) ----------
-const SCRYPT = { N: 1 << 15, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
-function hashSenhaLocal(senha) {
-  const sal = crypto.randomBytes(16);
-  const hash = crypto.scryptSync(String(senha).normalize('NFC'), sal, 32, SCRYPT);
-  return `scrypt$${SCRYPT.N}$${sal.toString('base64url')}$${hash.toString('base64url')}`;
-}
-function conferirSenhaLocal(senha, guardado) {
-  try {
-    const [tipo, n, salTxt, hashTxt] = String(guardado).split('$');
-    if (tipo !== 'scrypt' || Number(n) !== SCRYPT.N || typeof senha !== 'string' || !senha) return false;
-    const esperado = Buffer.from(hashTxt, 'base64url');
-    const calc = crypto.scryptSync(senha.normalize('NFC'), Buffer.from(salTxt, 'base64url'), esperado.length, SCRYPT);
-    return crypto.timingSafeEqual(calc, esperado);
-  } catch {
-    return false;
-  }
-}
+// (QA 17) Não existe mais senha guardada no computador: abrir a conta é SEMPRE conferido pela nuvem. Arquivos de
+// versões antigas têm `senha_hash` — é apagado ao ler (ver ler()).
 
 /** Avança alterado_em sempre para frente, mesmo se o relógio voltar. */
 function proximoCarimbo(anterior, agora) {
@@ -106,8 +90,9 @@ function dadosVazios(usuario) {
     conta: { id: null, nome: usuario, usuario, status: 'pendente', pago_ate: null, super_admin: false },
     perfis: [],            // cache da lista de perfis da nuvem [{id, nome}] (para abrir sem internet)
     ultimoPerfilId: null,  // último perfil escolhido neste computador (só para pré-selecionar)
-    senha_hash: null,      // scrypt da senha da conta (para abrir sem internet)
-    sessao: null,          // refresh token (cifrado com safeStorage quando possível)
+    manterConectado: false, // "Manter conectado" neste computador: só então o refresh token fica gravado no disco
+    sessao: null,          // refresh token (cifrado com safeStorage quando possível) — só com manterConectado
+    aparelho: null,        // este computador na conta: {id, nome, principal} (da nuvem)
     licenca: null,
     maiorHorarioVisto: null,
     ultimo_rev: 0,
@@ -121,10 +106,12 @@ function dadosVazios(usuario) {
 }
 
 // Campos mesclados pela nuvem quando dois computadores mexem no mesmo corte (ver nuvem/lib/sync.js).
-const CAMPOS_MESCLA = ['cliente', 'referencia', 'total_pecas', 'valor_peca_centavos', 'data_entrada', 'data_saida', 'saida_por', 'observacao', 'entrada_por'];
-// Mesmos grupos da nuvem: data de saída e quem deu baixa andam juntos.
+const CAMPOS_MESCLA = ['cliente', 'referencia', 'total_pecas', 'valor_peca_centavos', 'data_entrada', 'data_saida', 'saida_por', 'observacao', 'entrada_por', 'data_validade'];
+// Mesmos grupos da nuvem: data de saída e quem deu baixa andam juntos; a validade é um grupo só dela.
 const GRUPOS_MESCLA = [['cliente'], ['referencia'], ['total_pecas'], ['valor_peca_centavos'], ['data_entrada'],
-  ['data_saida', 'saida_por'], ['observacao'], ['entrada_por']];
+  ['data_saida', 'saida_por'], ['observacao'], ['entrada_por'], ['data_validade']];
+// Campos que ficam null (e não '') quando vazios.
+const NULOS = new Set(['data_saida', 'data_validade']);
 
 const carimboOk = (s) => typeof s === 'string' && !Number.isNaN(Date.parse(s));
 /**
@@ -150,16 +137,25 @@ class ContaLocal {
 
   salvar() { if (!this.removida) gravarAtomico(this.arquivo, JSON.stringify(this.dados)); }
 
-  // ---- identidade / sessão ----
-  definirSenha(senha) { this.dados.senha_hash = hashSenhaLocal(senha); }
-  conferirSenha(senha) { return !!this.dados.senha_hash && conferirSenhaLocal(senha, this.dados.senha_hash); }
-
+  // ---- sessão ----
+  /**
+   * Refresh token da sessão aberta. Fica SEMPRE em memória; vai para o disco (cifrado com safeStorage quando possível)
+   * só com "Manter conectado" — sem isso, fechar o programa é perder a sessão (a senha é pedida de novo).
+   */
   guardarRefresh(token) {
-    if (!token) { this.dados.sessao = null; return; }
+    this._refreshMem = token || null;
+    if (!token || !this.dados.manterConectado) { this.dados.sessao = null; return; }
     if (this.cofre && this.cofre.disponivel()) this.dados.sessao = { cifrado: true, valor: this.cofre.cifrar(token) };
     else this.dados.sessao = { cifrado: false, valor: token };
   }
+  /** Liga/desliga o "Manter conectado" (grava ou apaga o refresh token do disco; o da memória continua). */
+  definirManterConectado(sim) {
+    this.dados.manterConectado = !!sim;
+    const atual = this.lerRefresh();
+    this.guardarRefresh(atual);
+  }
   lerRefresh() {
+    if (this._refreshMem) return this._refreshMem;
     const s = this.dados.sessao;
     if (!s || !s.valor) return null;
     if (!s.cifrado) return s.valor;
@@ -171,7 +167,7 @@ class ContaLocal {
     // Só chaves próprias: "__proto__"/"constructor" vindos da tela não podem virar um "corte" (poluiria Object.prototype).
     const chave = typeof id === 'string' ? id.toLowerCase() : null;
     const c = chave !== null && Object.hasOwn(this.dados.cortes, chave) ? this.dados.cortes[chave] : null;
-    if (!c || c.excluido) throw new ErroApp('Corte não encontrado.', 'NAO_ENCONTRADO');
+    if (!c || c.excluido) throw new ErroApp('Produto não encontrado.', 'NAO_ENCONTRADO');
     return c;
   }
   /**
@@ -219,7 +215,7 @@ class ContaLocal {
     if (!s || s.excluido || typeof s.id !== 'string' || s.id.toLowerCase() !== atual.id || !camposDaNuvem(s)) return;
     const novo = { ...atual };
     for (const g of GRUPOS_MESCLA) {
-      if (g.every((k) => (atual[k] ?? null) === (enviado[k] ?? null))) for (const k of g) novo[k] = s[k] ?? (k === 'data_saida' ? null : '');
+      if (g.every((k) => (atual[k] ?? null) === (enviado[k] ?? null))) for (const k of g) novo[k] = s[k] ?? (NULOS.has(k) ? null : '');
     }
     // Combinação impossível (saída antes da entrada): fica a versão local inteira, que é a mais nova.
     if (!(novo.data_saida && novo.data_saida < novo.data_entrada)) Object.assign(atual, novo);
@@ -250,7 +246,8 @@ class ContaLocal {
     const c = this._vivo(id);
     const anterior = { ...c };
     this._guardarBase(c);
-    const permitido = ['cliente', 'referencia', 'total_pecas', 'valor_peca_centavos', 'data_entrada', 'observacao'];
+    // data_validade: opcional; null ou '' apaga.
+    const permitido = ['cliente', 'referencia', 'total_pecas', 'valor_peca_centavos', 'data_entrada', 'observacao', 'data_validade'];
     const mesclado = { ...c };
     for (const k of permitido) if (campos && campos[k] !== undefined) mesclado[k] = campos[k];
     // Data de saída só é editável em corte que já saiu (dar/desfazer baixa têm funções próprias).
@@ -265,7 +262,7 @@ class ContaLocal {
     const c = this._vivo(id);
     const anterior = { ...c };
     this._guardarBase(c);
-    if (c.data_saida) throw new ErroApp('Este corte já saiu (baixa em ' + c.data_saida.split('-').reverse().join('/') + ').', 'JA_SAIU');
+    if (c.data_saida) throw new ErroApp('Este produto já saiu (baixa em ' + c.data_saida.split('-').reverse().join('/') + ').', 'JA_SAIU');
     if (!dataValida(dataSaida)) throw new ErroApp('Data de saída inválida.', 'DADOS_INVALIDOS');
     if (dataSaida < c.data_entrada) throw new ErroApp('A data de saída não pode ser antes da entrada.', 'DADOS_INVALIDOS');
     Object.assign(c, { data_saida: dataSaida, saida_por: nomePerfil, alterado_por: nomePerfil, alterado_em: proximoCarimbo(c.alterado_em, this.agora()) });
@@ -568,6 +565,13 @@ function criarStore({ pastaBase, cofre = null, relogio = () => new Date() }) {
       const dados = JSON.parse(texto);
       if (!dados || dados.versao !== VERSAO || !dados.conta || typeof dados.conta.usuario !== 'string') return null;
       if (!Array.isArray(dados.perfis)) dados.perfis = [];
+      // Versão antiga: apaga a senha guardada (não existe mais abrir sem internet) e a sessão gravada sem "Manter
+      // conectado" (ela nem vale mais: computadores de antes da aprovação por e-mail precisam ser aprovados).
+      if (Object.hasOwn(dados, 'senha_hash') || (dados.sessao && dados.manterConectado !== true)) {
+        delete dados.senha_hash;
+        if (dados.manterConectado !== true) { dados.manterConectado = false; dados.sessao = null; }
+        try { gravarAtomico(arquivo, JSON.stringify(dados)); } catch { /* grava na próxima */ }
+      }
       if (!dados.excluidos || typeof dados.excluidos !== 'object' || Array.isArray(dados.excluidos)) dados.excluidos = {};
       return dados;
     } catch {
@@ -577,7 +581,7 @@ function criarStore({ pastaBase, cofre = null, relogio = () => new Date() }) {
 
   return {
     pastaContas,
-    /** Contas já abertas neste computador: [{usuario, nome}] (círculos da tela inicial). */
+    /** Contas já abertas neste computador: [{usuario, nome, manterConectado}] (círculos da tela inicial). */
     listarContas() {
       let nomes = [];
       try { nomes = fs.readdirSync(pastaContas); } catch { return []; }
@@ -591,10 +595,10 @@ function criarStore({ pastaBase, cofre = null, relogio = () => new Date() }) {
           // senão entrar/remover recusam "~636f6e" como "Usuário inválido".
           const cod = /^~((?:[0-9a-f]{2})+)$/.exec(n);
           const u = cod ? Buffer.from(cod[1], 'hex').toString('utf8') : n;
-          lista.push({ usuario: u, nome: u });
+          lista.push({ usuario: u, nome: u, manterConectado: false });
           continue;
         }
-        if (d) lista.push({ usuario: d.conta.usuario, nome: String(d.conta.nome || d.conta.usuario) });
+        if (d) lista.push({ usuario: d.conta.usuario, nome: String(d.conta.nome || d.conta.usuario), manterConectado: !!(d.manterConectado && d.sessao && d.sessao.valor) });
       }
       return lista.sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
     },
@@ -624,4 +628,4 @@ function criarStore({ pastaBase, cofre = null, relogio = () => new Date() }) {
   };
 }
 
-module.exports = { criarStore, ContaLocal, hashSenhaLocal, conferirSenhaLocal, gravarAtomico, nomeSeguro, nomePasta };
+module.exports = { criarStore, ContaLocal, gravarAtomico, nomeSeguro, nomePasta, CAMPOS_MESCLA, GRUPOS_MESCLA };

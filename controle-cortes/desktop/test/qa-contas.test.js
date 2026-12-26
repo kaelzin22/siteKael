@@ -9,6 +9,7 @@ const { criarNucleo } = require('../lib/nucleo');
 const { criarApi } = require('../lib/api');
 const { criarNuvem } = require('../../nuvem/lib/app');
 const { pastaTemp, cofreFalso, redeControlavel, esperar } = require('./ajuda');
+const { criarNucleoTeste, criarApiTeste, NUVEM_TESTE } = require('./ajuda'); // QA 17: etapas de e-mail automáticas
 
 async function subir(opcoes = {}) {
   const dataDir = pastaTemp('cc-qa-contas-nuvem-');
@@ -16,7 +17,7 @@ async function subir(opcoes = {}) {
   console.log = () => {}; console.warn = () => {};
   let nuvem;
   try {
-    nuvem = criarNuvem({
+    nuvem = criarNuvem({ ...NUVEM_TESTE,
       dataDir, adminUsuario: 'admin.qa', adminSenha: 'senha-admin', adminPadrao: false, asaasWebhookToken: 'tok',
       limiteEntrar: 1e6, limiteRegistrar: 1e6, limiteRenovar: 1e6, limiteEntrarUsuario: 1e6, limitePagamento: 1e6, limiteSenhaAdmin: 1e6,
       ...opcoes,
@@ -24,7 +25,7 @@ async function subir(opcoes = {}) {
   } finally { console.log = log; console.warn = aviso; }
   const porta = await nuvem.escutar(0);
   const base = `http://127.0.0.1:${porta}`;
-  const api = criarApi({ baseUrl: base });
+  const api = criarApiTeste({ baseUrl: base });
   const adm = await api.chamar('POST', '/v1/entrar', { corpo: { usuario: 'admin.qa', senha: 'senha-admin', device_id: crypto.randomUUID() } });
   return {
     base,
@@ -40,9 +41,9 @@ function computador(nuvem, nome, extra = {}) {
   const eventos = [];
   const pastaDados = extra.pastaDados || pastaTemp('cc-qa-ud-');
   const docs = pastaTemp('cc-qa-docs-');
-  const nucleo = criarNucleo({
+  const nucleo = criarNucleoTeste({
     pastaDados, pastaDocumentos: docs, cofre: cofreFalso,
-    api: criarApi({ baseUrl: nuvem.base, fetch: rede.fetch, timeoutMs: 3000 }),
+    api: criarApiTeste({ baseUrl: nuvem.base, fetch: rede.fetch, timeoutMs: 3000 }),
     chavePublicaPem: nuvem.chavePublicaPem, deviceId: extra.deviceId || crypto.randomUUID(), deviceNome: nome,
     emitir: (ev, d) => eventos.push([ev, d]), intervaloSyncMs: 3600_000, intervaloPagamentoMs: 3600_000, esperaBackupMs: 20,
   });
@@ -113,12 +114,14 @@ test('senha trocada em um computador: o outro é fechado e não abre sem interne
   await rejeita(B.nucleo.entrar({ usuario: 'contasenha', senha: 'segredo1' }), 'SENHA_INCORRETA');
   await B.nucleo.entrar({ usuario: 'contasenha', senha: 'novaSenha1' });
   await B.nucleo.sairDaConta();
+  // QA 17: sem internet não abre nem com a senha nova (não existe senha guardada no computador).
   B.rede.offline = true;
-  await rejeita(B.nucleo.entrar({ usuario: 'contasenha', senha: 'segredo1' }), 'SENHA_INCORRETA');
-  await B.nucleo.entrar({ usuario: 'contasenha', senha: 'novaSenha1' });
+  await rejeita(B.nucleo.entrar({ usuario: 'contasenha', senha: 'segredo1' }), 'SEM_INTERNET');
+  await rejeita(B.nucleo.entrar({ usuario: 'contasenha', senha: 'novaSenha1' }), 'SEM_INTERNET');
+  assert.ok(!('senha_hash' in JSON.parse(fs.readFileSync(path.join(B.pastaDados, 'contas', 'contasenha', 'dados.json'), 'utf8'))));
 });
 
-test('muitas senhas erradas de outra pessoa não trancam o dono neste computador', async (t) => {
+test('muitas senhas erradas de outra pessoa não trancam o dono no computador aprovado (a nuvem conta por computador)', async (t) => {
   const nuvem = await subir({ limiteEntrarUsuario: 3 });
   t.after(() => nuvem.fechar());
   const A = computador(nuvem, 'A'), Novo = computador(nuvem, 'Novo');
@@ -131,7 +134,7 @@ test('muitas senhas erradas de outra pessoa não trancam o dono neste computador
   await rejeita(A.nucleo.entrar({ usuario: 'contaalvo', senha: 'errada' }), 'SENHA_INCORRETA');
   const est = await A.nucleo.entrar({ usuario: 'contaalvo', senha: 'segredo1' });
   assert.equal(est.precisaPagar, false);
-  assert.equal(est.offline, true, 'conferida com a senha guardada neste computador');
+  assert.equal(est.offline, false, 'conferida pela nuvem (não existe mais senha guardada no computador)');
   // num computador onde a conta nunca foi aberta não há como conferir: continua o 429
   await rejeita(Novo.nucleo.entrar({ usuario: 'contaalvo', senha: 'segredo1' }), 'MUITAS_TENTATIVAS');
 });
@@ -261,13 +264,15 @@ test('3 computadores usando ao mesmo tempo: o 4º trava, fica travado mesmo sem 
   // a lista de computadores mostra quem está usando
   const lista = await A.nucleo.aparelhos.listar();
   assert.deepEqual(lista.filter((x) => x.em_uso).map((x) => x.nome).sort(), ['A', 'B', 'C']);
-  // D fecha e abre sem internet: continua travado (a última palavra da nuvem foi "sem vaga")
+  // D fecha: sem internet não abre mais (QA 17: abrir a conta é sempre pela nuvem); com internet continua sem vaga
   await D.nucleo.sairDaConta();
   D.rede.offline = true;
-  const off = await D.nucleo.entrar({ usuario: 'contauso', senha: 'segredo1' });
-  assert.equal(off.offline, true);
-  assert.equal(off.limiteEmUso, true);
+  await rejeita(D.nucleo.entrar({ usuario: 'contauso', senha: 'segredo1' }), 'SEM_INTERNET');
+  D.rede.offline = false;
+  await D.nucleo.entrar({ usuario: 'contauso', senha: 'segredo1' });
   await D.nucleo.perfis.escolher(p.id);
+  assert.equal((await D.nucleo.sync.agora()).limiteEmUso, true);
+  D.rede.offline = true; // com a conta aberta, sem internet: continua travado (a última palavra da nuvem foi "sem vaga")
   await rejeita(D.nucleo.cortes.criar(CORTE('D-2')), 'LIMITE_EM_USO');
   D.rede.offline = false;
   // B fecha o programa (libera a vaga na nuvem) → D consegue na próxima sincronização

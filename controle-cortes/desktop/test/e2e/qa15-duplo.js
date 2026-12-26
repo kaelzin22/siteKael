@@ -1,7 +1,7 @@
 'use strict';
 // QA15 — clique duplo (costume do Windows) em botões que MUDAM a tela debaixo do ponteiro:
 //  1) Home → "Mostrar mais": a lista cresce, o botão desce e o 2º clique caía numa linha nova (abria um corte).
-//  2) Confirmação "Excluir corte" com clique duplo mais lento (~250 ms): a confirmação e o detalhe fecham e o 2º clique
+//  2) Confirmação "Excluir produto" com clique duplo mais lento (~250 ms): a confirmação e o detalhe fecham e o 2º clique
 //     caía na lista por trás (abria OUTRO corte).
 //  3) Escolher perfil: dois cliques no círculo do perfil → o app abre e o 2º clique cai no que estiver ali.
 // Rodar: cd desktop && xvfb-run -a -s "-screen 0 1400x900x24" node test/e2e/qa15-duplo.js
@@ -53,26 +53,26 @@ const DEV = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
       await fecharModais();
     }
 
-    // ---------- 2) Confirmação "Excluir corte" com clique duplo lento ----------
+    // ---------- 2) Confirmação "Excluir produto" com clique duplo lento ----------
     await w.click('.aba[data-aba=pesquisa]');
     await w.waitForSelector('.tab-pesquisa .tabela-linha:has-text("DQ-10")');
-    // Uma linha da lista que fica debaixo do botão "Excluir corte" da confirmação.
+    // Uma linha da lista que fica debaixo do botão "Excluir produto" da confirmação.
     await w.click('.tab-pesquisa .tabela-linha >> nth=0');
     await w.waitForSelector('.modal button:has-text("Excluir")');
     await L.esperar(250);
     await w.click('.modal button:has-text("Excluir")');
-    await w.waitForSelector('.modal-perigo button:has-text("Excluir corte")');
+    await w.waitForSelector('.modal-perigo button:has-text("Excluir produto")');
     await L.esperar(250);
-    const pc = await w.$eval('.modal-perigo button:has-text("Excluir corte")', (b) => { const r = b.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
+    const pc = await w.$eval('.modal-perigo button:has-text("Excluir produto")', (b) => { const r = b.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
     const debaixo = await w.evaluate(({ x, y }) => {
       const fundos = [...document.querySelectorAll('.modal-fundo')]; fundos.forEach((f) => { f.style.visibility = 'hidden'; });
       const el = document.elementFromPoint(x, y); fundos.forEach((f) => { f.style.visibility = ''; });
       const l = el && el.closest('.tabela-linha'); return l ? l.textContent.slice(0, 40) : null;
     }, pc);
-    R.info('linha debaixo do "Excluir corte": ' + debaixo);
+    R.info('linha debaixo do "Excluir produto": ' + debaixo);
     await duplo(pc.x, pc.y, 260);
     const m2 = await modal();
-    R[!m2 ? 'ok' : 'bug'](`Confirmação: dois cliques (260 ms) em "Excluir corte" → ${m2 ? 'ABRIU outro corte "' + m2 + '"' : 'nada abriu por trás'}`);
+    R[!m2 ? 'ok' : 'bug'](`Confirmação: dois cliques (260 ms) em "Excluir produto" → ${m2 ? 'ABRIU outro corte "' + m2 + '"' : 'nada abriu por trás'}`);
     await fecharModais();
 
     // ---------- 2b) Estoque: dois cliques no "Por cliente" (abre/fecha o painel) ----------

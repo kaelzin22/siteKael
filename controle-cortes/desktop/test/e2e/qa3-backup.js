@@ -98,7 +98,7 @@ const syncAgora = (pc) => pc.w.evaluate(() => window.cc.sync.agora().catch((e) =
     const arqNovo = path.join(amb.dir, 'novo.json');
     fs.writeFileSync(arqNovo, JSON.stringify({ ...base, cortes: [corte(novoId, 'NOVO-1')] }));
     t = await carregarUI(A, arqNovo);
-    if (/1 corte/.test(t)) R.ok('arquivo com corte novo: "' + t + '"'); else R.bug('arquivo com corte novo: "' + t + '"');
+    if (/1 produto/.test(t)) R.ok('arquivo com corte novo: "' + t + '"'); else R.bug('arquivo com corte novo: "' + t + '"');
     await L.esperar(1500); await syncAgora(A); await syncAgora(B);
     const emB = await pesquisar(B, { referencia: 'NOVO-1' });
     if (emB.length === 1) R.ok('corte restaurado em A chegou em B'); else R.bug('corte restaurado em A não chegou em B');

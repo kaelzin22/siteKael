@@ -10,38 +10,48 @@ const { contextBridge, ipcRenderer } = require('electron');
 // Nomes das funções, na forma "grupo.funcao" ou "funcao" (mesma lista que o main aceita).
 const FUNCOES = [
   // antes de abrir a conta
-  'contasSalvas', 'registrar', 'entrar', 'removerContaDoComputador',
+  'contasSalvas', 'registrar', 'confirmarCadastro', 'reenviarCodigoCadastro', 'entrar', 'entrarAutomatico',
+  'desligarManterConectado', 'removerContaDoComputador',
+  'email.informarPendente', 'email.confirmarPendente',
+  'aprovacao.consultar', 'aprovacao.reenviar', 'aprovacao.cancelar',
+  'senha.esqueci', 'senha.redefinir',
   // conta aberta
-  'estadoLogin', 'sairDaConta', 'clientes', 'abrirExterno',
+  'estadoLogin', 'fecharConta', 'sairDaConta', 'clientes', 'abrirExterno',
   'perfis.listar', 'perfis.criar', 'perfis.renomear', 'perfis.excluir', 'perfis.escolher', 'perfis.atual',
-  'conta.mudarNome', 'conta.mudarSenha',
+  'perfis.definirPin', 'perfis.esqueciPin', 'perfis.redefinirPin',
+  'conta.mudarNome', 'conta.mudarSenha', 'conta.mudarEmail', 'conta.confirmarEmail',
   'cortes.criar', 'cortes.editar', 'cortes.darBaixa', 'cortes.desfazerBaixa', 'cortes.excluir', 'cortes.pesquisar', 'cortes.ultimosMovimentos',
   'estoque.resumo', 'estoque.listar',
   'backup.info', 'backup.baixar', 'backup.carregar', 'backup.abrirPasta',
   'sync.estado', 'sync.agora',
   'pagamento.estado', 'pagamento.gerar', 'pagamento.simular',
-  'aparelhos.listar', 'aparelhos.remover',
-  'admin.clientes', 'admin.acao',
+  'aparelhos.listar', 'aparelhos.remover', 'aparelhos.bloquear', 'aparelhos.bloqueados', 'aparelhos.desbloquear', 'aparelhos.pedirPrincipal',
+  'admin.clientes', 'admin.acao', 'admin.aparelhos',
 ];
+// Eventos que o main manda para a tela (cc.on).
+const EVENTOS = ['sync', 'aprovacao'];
 
 contextBridge.exposeInMainWorld('__ccPonte', {
   chamar: (nome, args) => ipcRenderer.invoke('cc', String(nome), Array.isArray(args) ? args : []),
-  ouvirSync: (fn) => {
+  ouvir: (evento, fn) => {
+    if (!EVENTOS.includes(evento)) throw new Error('Evento desconhecido: ' + evento);
     const ouvinte = (_e, dados) => fn(dados);
-    ipcRenderer.on('sync', ouvinte);
-    return () => ipcRenderer.removeListener('sync', ouvinte);
+    ipcRenderer.on(evento, ouvinte);
+    return () => ipcRenderer.removeListener(evento, ouvinte);
   },
 });
 
 contextBridge.executeInMainWorld({
-  args: [FUNCOES],
-  func: (nomes) => {
+  args: [FUNCOES, EVENTOS],
+  func: (nomes, eventos) => {
     const ponte = window.__ccPonte;
     const chamar = async (nome, args) => {
       const r = await ponte.chamar(nome, args);
       if (r && r.ok) return r.valor;
       const erro = new Error((r && r.erro && r.erro.message) || 'Erro inesperado.');
       erro.codigo = (r && r.erro && r.erro.codigo) || 'ERRO';
+      // Detalhes do erro (tentativas_restantes, travado_ate, email_mascarado, expira_em...): só JSON simples.
+      if (r && r.erro && r.erro.dados && typeof r.erro.dados === 'object') erro.dados = Object.freeze({ ...r.erro.dados });
       throw erro;
     };
     const cc = {};
@@ -50,10 +60,10 @@ contextBridge.executeInMainWorld({
       const alvo = partes.length === 2 ? (cc[partes[0]] ||= {}) : cc;
       alvo[partes[partes.length - 1]] = (...args) => chamar(nome, args);
     }
-    /** cc.on('sync', fn) → devolve função para cancelar. */
+    /** cc.on('sync' | 'aprovacao', fn) → devolve função para cancelar. */
     cc.on = (evento, fn) => {
-      if (evento !== 'sync' || typeof fn !== 'function') throw new Error('Evento desconhecido: ' + evento);
-      return ponte.ouvirSync(fn);
+      if (!eventos.includes(evento) || typeof fn !== 'function') throw new Error('Evento desconhecido: ' + evento);
+      return ponte.ouvir(evento, fn);
     };
     for (const v of Object.values(cc)) if (v && typeof v === 'object') Object.freeze(v);
     Object.defineProperty(window, 'cc', { value: Object.freeze(cc), writable: false, configurable: false, enumerable: true });

@@ -190,7 +190,9 @@
     if (mudouPerfis && estado.tela && estado.tela.perfisMudaram) estado.tela.perfisMudaram(); // Configurações → Perfis aberta
     if (!s.sincronizando && s.online && estado.tela && estado.tela.sincronizou) estado.tela.sincronizou(); // ex.: Computadores aberta
     desenharSync();
-    // Com um modal aberto (ex.: detalhe de um corte) a lista não é redesenhada agora: fica para quando ele fechar.
+    // Produtos que chegaram de outro computador podem entrar (ou sair) do alerta de vencimento.
+    if (s.recebidos > 0 || s.recebidas > 0) atualizarAlertaValidade();
+    // Com um modal aberto (ex.: detalhe de um produto) a lista não é redesenhada agora: fica para quando ele fechar.
     if ((s.recebidos > 0 || s.recebidas > 0) && estado.tela && estado.tela.atualizar) {
       if (UI.temModalAberto()) estado.atualizarAoFecharModal = true; else estado.tela.atualizar();
     }
@@ -214,6 +216,7 @@
     els.sync = h('button', { class: 'sync', type: 'button', title: 'Sincronizar agora' });
     els.config = h('button', { class: 'aba aba-config', type: 'button', data: { aba: 'configuracoes' }, title: 'Configurações', on: { click: () => irPara('configuracoes') } }, icone('engrenagem', 18), h('span', { text: 'Configurações' }));
     els.faixa = h('button', { class: 'faixa', type: 'button', hidden: true, on: { click: () => mostrarPagamento({ podeVoltar: true }) } });
+    els.alertaValidade = h('button', { class: 'alerta-validade', type: 'button', hidden: true, on: { click: abrirVencimentos } });
     els.conteudo = h('main', { class: 'conteudo', id: 'conteudo' });
 
     limpar(raiz).append(
@@ -221,6 +224,7 @@
         h('div', { class: 'barra-esq' }, els.perfilBtn, els.menu),
         h('nav', { class: 'abas', attrs: { 'aria-label': 'Abas' } }, els.abas),
         h('div', { class: 'barra-dir' }, h('span', { class: 'barra-marca', title: UI.NOME_APP }, UI.logo(15), h('span', { class: 'barra-nome', text: UI.NOME_APP })), els.sync, els.config)),
+      els.alertaValidade,
       els.faixa,
       h('div', { class: 'rolagem' }, els.conteudo));
 
@@ -229,6 +233,7 @@
     els.perfilBtn.addEventListener('click', (e) => { e.stopPropagation(); if (!UI.cliqueRepetido(e)) alternarMenu(); });
     els.sync.addEventListener('click', sincronizarAgora);
     desenharFaixa();
+    atualizarAlertaValidade();
     if (estado.sync) desenharSync();
     cc().sync.estado().then((s) => {
       estado.sync = s;
@@ -296,6 +301,37 @@
   }
 
   // Faixa de aviso quando faltam poucos dias para vencer (ou quanto falta do teste grátis).
+  // ---------- Alerta de vencimento de produtos (canto de baixo, à esquerda) ----------
+  // Aparece quando há produto EM ESTOQUE com validade até daqui a 7 dias (inclui vencidos e "vence hoje"). Clicar
+  // abre o Estoque em "Vencimentos" (vencidos primeiro, depois os mais perto). Atualiza depois de registrar, editar,
+  // dar baixa, excluir, restaurar backup, quando chegam produtos de outro computador e quando o dia vira.
+  let seqAlerta = 0, timerAlerta = null;
+  function atualizarAlertaValidade() {
+    clearTimeout(timerAlerta);
+    timerAlerta = setTimeout(desenharAlertaValidade, 150); // várias alterações seguidas: uma consulta só
+  }
+  async function desenharAlertaValidade() {
+    const b = els.alertaValidade;
+    if (!b || estado.fase !== 'app') return;
+    const meu = ++seqAlerta;
+    let lista;
+    try { lista = await cc().estoque.listar({}); } catch { lista = null; } // sem licença/perfil: sem alerta
+    if (meu !== seqAlerta || b !== els.alertaValidade) return;
+    const r = lista ? UI.resumoValidade(lista) : { emAlerta: 0 };
+    limpar(b);
+    b.hidden = !r.emAlerta;
+    if (!r.emAlerta) return;
+    const det = [r.vencidos ? UI.textoVencidos(r) : null, r.ate7 ? UI.textoAte7(r) : null].filter(Boolean).join(' · ');
+    b.append(icone('alerta', 15), h('span', { text: UI.plural(r.emAlerta, 'produto em vencimento', 'produtos em vencimento') }));
+    b.title = det + '. Clique para ver no Estoque.';
+    b.setAttribute('aria-label', `${UI.plural(r.emAlerta, 'produto em vencimento', 'produtos em vencimento')}: ${det}. Abrir os vencimentos no Estoque.`);
+  }
+  function abrirVencimentos() {
+    fecharTodosModais();
+    UI.telas.estoque.abrirVencimentos();
+    irPara('estoque');
+  }
+
   function desenharFaixa() {
     const l = estado.login; const f = els.faixa;
     if (!f) return;
@@ -388,6 +424,7 @@
     diaAberto = d;
     const t = estado.tela;
     if (estado.fase !== 'app' || !t) return;
+    atualizarAlertaValidade(); // "vence em 8 dias" virou "vence em 7 dias" (ou venceu)
     if (t.novoDia) t.novoDia();
     else if (t.atualizar) { if (UI.temModalAberto()) estado.atualizarAoFecharModal = true; else t.atualizar(); }
   }, 30_000);
@@ -415,7 +452,7 @@
 
   UI.app = {
     aposAbrirConta, mostrarEscolherPerfil, entrarComPerfil, mostrarApp, mostrarPagamento, aposPagamento, mostrarInicial, liberouUso,
-    sairDaConta, trocarPerfil, tratarErro, atualizarBarra, atualizarLogin, irPara, venceu, estado, textoTeste, desenharFaixa,
+    sairDaConta, trocarPerfil, tratarErro, atualizarBarra, atualizarLogin, irPara, venceu, estado, textoTeste, desenharFaixa, atualizarAlertaValidade,
   };
 
   if (!window.cc) {

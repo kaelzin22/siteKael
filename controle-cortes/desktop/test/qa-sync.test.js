@@ -12,6 +12,7 @@ const { criarSincronizador } = require('../lib/sync');
 const { criarBackup } = require('../lib/backup');
 const { hojeLocal, somarMeses } = require('../lib/corte');
 const { pastaTemp, cofreFalso, subirNuvemProcesso, redeControlavel, esperar } = require('./ajuda');
+const { criarNucleoTeste, criarApiTeste } = require('./ajuda'); // QA 17: etapas de e-mail automáticas
 
 const base = { cliente: 'Cliente', referencia: 'REF', total_pecas: 10, valor_peca_centavos: 100, data_entrada: '2026-12-01' };
 
@@ -139,9 +140,9 @@ function computador(nuvem, nome, extra = {}) {
   const docs = extra.docs || pastaTemp('cc-qa-docs-');
   const deviceId = extra.deviceId || crypto.randomUUID();
   const dialogos = extra.dialogos || {};
-  const nucleo = criarNucleo({
+  const nucleo = criarNucleoTeste({
     pastaDados, pastaDocumentos: docs, cofre: cofreFalso,
-    api: criarApi({ baseUrl: nuvem.base, fetch: fetchLento, timeoutMs: 5000 }),
+    api: criarApiTeste({ baseUrl: nuvem.base, fetch: fetchLento, timeoutMs: 5000 }),
     chavePublicaPem: nuvem.chavePublicaPem, deviceId, deviceNome: nome,
     intervaloSyncMs: 3600_000, intervaloPagamentoMs: 100, esperaBackupMs: 20,
     dialogos,
@@ -169,7 +170,8 @@ test('integração: sincronização, sem internet, retenção e backup', async (
     X.nucleo.encerrar();
     const Y = computador(nuvem, nome, { pastaDados: X.pastaDados, docs: X.docs, deviceId: X.deviceId, dialogos: X.dialogos });
     abertos.push(Y);
-    Y.rede.offline = offline;
+    // QA 17: abrir a conta é sempre pela nuvem. "offline" aqui = a sincronização não chega à nuvem (fica presa).
+    Y.rede.travarSync = offline;
     await Y.nucleo.entrar({ usuario, senha });
     await Y.nucleo.perfis.escolher(perfil.id);
     return Y;
@@ -188,7 +190,9 @@ test('integração: sincronização, sem internet, retenção e backup', async (
     fs.writeFileSync(arquivoDados(A) + '.123.abc.tmp', '{"lixo'); // .tmp sobrando de um crash
     const A2 = await reabrir(A, 'A', true);
     assert.equal(A2.nucleo._ativo().conta.dados.outbox.length, 101);
-    A2.rede.offline = false;
+    A2.rede.travarSync = false;
+    A2.rede.soltar();
+    await esperar(50);
     const st = await A2.nucleo.sync.agora();
     assert.equal(st.pendentes, 0);
     await A2.nucleo.sync.agora(); // de novo: nada duplica

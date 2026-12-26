@@ -171,7 +171,7 @@
         bExc.addEventListener('click', async () => {
           const ok = await confirmar({
             titulo: `Excluir o perfil "${p.nome}"?`, perigo: true, textoOk: 'Excluir perfil',
-            mensagem: `O perfil sai da lista de perfis. Nenhum registro é apagado: os cortes lançados ou baixados por ${p.nome} continuam mostrando o nome.`,
+            mensagem: `O perfil sai da lista de perfis. Nenhum registro é apagado: os produtos lançados ou baixados por ${p.nome} continuam mostrando o nome.`,
           });
           if (!ok) return;
           try { await cc().perfis.excluir(p.id); toast('Perfil excluído.'); carregar(); }
@@ -228,18 +228,19 @@
       finally { ocupado(bBaixar, false); }
     });
     bCarregar.addEventListener('click', async () => {
-      const ok = await confirmar({ titulo: 'Carregar um backup?', mensagem: 'Os cortes do arquivo escolhido que não existem aqui (ou que são mais novos) serão restaurados e enviados para a nuvem. Faça isso só se tiver certeza.', textoOk: 'Escolher arquivo', icone: 'carregar' });
+      const ok = await confirmar({ titulo: 'Carregar um backup?', mensagem: 'Os produtos do arquivo escolhido que não existem aqui (ou que são mais novos) serão restaurados e enviados para a nuvem. Faça isso só se tiver certeza.', textoOk: 'Escolher arquivo', icone: 'carregar' });
       if (!ok) return;
       ocupado(bCarregar, true);
       try {
         const r = await cc().backup.carregar();
         if (r && !r.cancelado) {
           // "ignorados" inclui os que já estão iguais ou mais novos aqui, os excluídos e as baixas de mais de 12 meses.
-          const partes = r.importados == null ? [] : [r.importados ? `${UI.plural(r.importados, 'corte restaurado', 'cortes restaurados')}` : 'nenhum corte precisou ser restaurado'];
+          const partes = r.importados == null ? [] : [r.importados ? `${UI.plural(r.importados, 'produto restaurado', 'produtos restaurados')}` : 'nenhum produto precisou ser restaurado'];
           if (r.ignorados) partes.push(`${UI.plural(r.ignorados, 'ignorado')} (já atualizados aqui, excluídos ou com saída há mais de 12 meses)`);
           if (r.invalidos) partes.push((r.invalidos === 1 ? '1 com dados inválidos não pôde ser lido' : `${UI.fmtNum(r.invalidos)} com dados inválidos não puderam ser lidos`));
           toast(partes.length ? `Backup carregado: ${partes.join('; ')}.` : 'Backup carregado.', r.invalidos ? 'info' : 'ok');
           atualizarInfo();
+          UI.app.atualizarAlertaValidade(); // produtos restaurados podem estar vencendo
         }
       } catch (err) { if (!UI.app.tratarErro(err, true)) toast(err.message, 'erro'); }
       finally { ocupado(bCarregar, false); }

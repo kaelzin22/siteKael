@@ -65,8 +65,9 @@
     return d.toLocaleDateString('pt-BR') + ' às ' + d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
   };
   const fmtNum = (n) => Number(n || 0).toLocaleString('pt-BR');
-  // "1 corte" / "2 cortes" (plural opcional: "1 peça" / "3 peças").
-  const plural = (n, um, varios = um + 's') => `${fmtNum(n)} ${Number(n) === 1 ? um : varios}`;
+  // "1 produto" / "2 produtos"; palavra terminada em "m" faz o plural em "ns" ("1 item" / "3 itens", nunca "items").
+  // Frases ("produto restaurado") passam o plural pronto.
+  const plural = (n, um, varios = /m$/.test(um) ? um.slice(0, -1) + 'ns' : um + 's') => `${fmtNum(n)} ${Number(n) === 1 ? um : varios}`;
   const fmtReal = (c) => (Number(c || 0) / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
   const lerValor = (s) => {
     const t = String(s ?? '').trim().replace(/\s|R\$/gi, '');
@@ -89,6 +90,38 @@
   const diasEntre = (a, b) => Math.round((Date.parse(b + 'T12:00:00') - Date.parse(a + 'T12:00:00')) / 86400000);
   const diasEmEstoque = (c) => Math.max(0, diasEntre(c.data_entrada, c.data_saida || hoje()));
   const totalCorte = (c) => (c.valor_total_centavos != null ? c.valor_total_centavos : c.total_pecas * c.valor_peca_centavos);
+
+  // ---------- Validade do produto (opcional) ----------
+  // Mesmos limites do núcleo (lib/corte.js). Os dias contam no dia DESTE computador, como "dias em estoque".
+  const VALIDADE_MIN = '2000-01-01', VALIDADE_MAX = '2100-12-31';
+  const VALIDADE_ALERTA_DIAS = 7; // "vence em até 7 dias" (inclui hoje): laranja na lista e entra no alerta
+  /** {dias, texto, classe} da validade de um produto (null se não tem). dias < 0 = já venceu. */
+  function situacaoValidade(c) {
+    if (!c || !c.data_validade) return null;
+    const dias = diasEntre(hoje(), c.data_validade);
+    const texto = dias < 0 ? `Vencido há ${plural(-dias, 'dia')}` : dias === 0 ? 'Vence hoje' : `Vence em ${plural(dias, 'dia')}`;
+    return { dias, texto, classe: ['dias', 'dias-validade', dias < 0 && 'dias-muito', dias >= 0 && dias <= VALIDADE_ALERTA_DIAS && 'dias-medio'] };
+  }
+  /**
+   * Resumo da validade dos produtos EM ESTOQUE: os que têm validade em ordem (vencidos primeiro, o mais antigo
+   * antes; depois "vence hoje"; depois os próximos, o mais perto antes) e os contadores.
+   */
+  function resumoValidade(lista) {
+    let vencidos = 0, ate7 = 0, semValidade = 0;
+    const comValidade = [];
+    for (const c of lista || []) {
+      if (c.data_saida) continue;
+      if (!c.data_validade) { semValidade++; continue; }
+      comValidade.push(c);
+      const d = diasEntre(hoje(), c.data_validade);
+      if (d < 0) vencidos++; else if (d <= VALIDADE_ALERTA_DIAS) ate7++;
+    }
+    comValidade.sort((a, b) => a.data_validade.localeCompare(b.data_validade) || String(a.cliente).localeCompare(String(b.cliente), 'pt-BR')
+      || String(a.referencia).localeCompare(String(b.referencia), 'pt-BR') || String(a.criado_em || '').localeCompare(String(b.criado_em || '')));
+    return { vencidos, ate7, semValidade, comValidade, emAlerta: vencidos + ate7 };
+  }
+  const textoVencidos = (r) => plural(r.vencidos, 'vencido');
+  const textoAte7 = (r) => `${fmtNum(r.ate7)} ${r.ate7 === 1 ? 'vence' : 'vencem'} em até ${VALIDADE_ALERTA_DIAS} dias`;
   // Letras por "caractere que a pessoa vê": nome com emoji ("😀 Zé") ou acento decomposto não pode virar meio
   // caractere (um "�" no círculo do perfil).
   const segmentador = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter('pt-BR', { granularity: 'grapheme' }) : null;
@@ -450,7 +483,7 @@
 
   Object.assign(UI, {
     h, anexar, $, $$, limpar, esc, hoje, hojeBrasil, fmtData, fmtDataHora, fmtDataHoraBrasil, fmtNum, plural, fmtReal, lerValor, temTexto, paraCentavos, valorParaCampo,
-    diasEntre, diasEmEstoque, totalCorte, iniciais, somarMeses, tempoAtras, debounce, botao, ocupado, campo, campoSenha,
+    diasEntre, diasEmEstoque, totalCorte, VALIDADE_MIN, VALIDADE_MAX, VALIDADE_ALERTA_DIAS, situacaoValidade, resumoValidade, textoVencidos, textoAte7, iniciais, somarMeses, tempoAtras, debounce, botao, ocupado, campo, campoSenha,
     campoData, definirData, focar, caixaErro, mostrarErro, selo, seloCorte, avatar, estadoVazio, carregando, chave, toast, abrirModal, fecharTodosModais, aoFecharModais, temModalAberto, guardarFocoLinha,
     confirmar, pedirSenha, autocompletar, copiarTexto, norm, cliqueRepetido,
   });

@@ -121,7 +121,7 @@ const CLIENTES = ['José', 'Jose', 'JOSÉ LTDA', 'Confecções Ária', 'Maria da
     // erro 1: letras nas peças (são filtradas → vazio) → erro peças
     await lancarTeclado({ cliente: 'José', ref: 'CAM-01', pecas: 'abc', valor: '2,50', data: br(diasAtras(30)) });
     msg = await w.textContent('.reg-form .msg-erro');
-    if (/total de peças/.test(msg)) R.ok('Home: peças com letras recusadas'); else R.bug('Home peças: ' + msg);
+    if (/total de itens/.test(msg)) R.ok('Home: peças com letras recusadas'); else R.bug('Home peças: ' + msg);
     await w.fill('.reg-form [name=total_pecas]', '');
     await w.focus('.reg-form [name=total_pecas]'); await k.type('120');
     // data no futuro
@@ -157,7 +157,7 @@ const CLIENTES = ['José', 'Jose', 'JOSÉ LTDA', 'Confecções Ária', 'Maria da
     await w.focus('.reg-form [name=cliente]'); await k.type('jose'); await k.press('Tab'); await k.type('cam-02');
     await L.esperar(900);
     const dup = await w.$eval('.reg-aviso', (e) => !e.hidden && e.textContent);
-    if (dup && /Já existe um corte em estoque/.test(dup)) R.ok('Home: aviso de duplicado (sem acento/maiúsc.)'); else R.bug('Home: sem aviso de duplicado');
+    if (dup && /Já existe um produto em estoque/.test(dup)) R.ok('Home: aviso de duplicado (sem acento/maiúsc.)'); else R.bug('Home: sem aviso de duplicado');
     await w.click('.reg-form .link-claro');
 
     // Lê o que foi lançado pela tela para o modelo
@@ -331,7 +331,7 @@ const CLIENTES = ['José', 'Jose', 'JOSÉ LTDA', 'Confecções Ária', 'Maria da
     await w.focus('input[name=referencia]'); await k.type('XYZ-NADA');
     await w.waitForSelector('.tab-pesquisa .vazio');
     const vz = limpo(await w.textContent('.tab-pesquisa .vazio'));
-    if (/Nenhum corte encontrado/.test(vz) && (await w.textContent('.res-info')) === '') R.ok('Pesquisa vazia: ' + vz.slice(0, 40)); else R.bug('Pesquisa vazia: ' + vz);
+    if (/Nenhum produto encontrado/.test(vz) && (await w.textContent('.res-info')) === '') R.ok('Pesquisa vazia: ' + vz.slice(0, 40)); else R.bug('Pesquisa vazia: ' + vz);
     await w.click('button:has-text("Limpar")');
     await w.click('.seg-btn[data-v=todos]');
 

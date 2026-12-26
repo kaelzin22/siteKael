@@ -49,7 +49,7 @@ const diaRel = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return
     await w.waitForSelector('text=Crie o primeiro perfil', { timeout: 15000 });
     await w.fill('[name=nome]', 'Moacir'); await w.click('button:has-text("Criar perfil")');
     await w.click('.perfil-nome:has-text("Moacir")'); // espera a lista de perfis (em vez de 1,2 s fixos)
-    await w.waitForSelector('text=Registrar corte');
+    await w.waitForSelector('text=Registrar produto');
 
     // ---------- Registro ----------
     const n = async () => (await w.evaluate(() => window.cc.cortes.pesquisar({ limite: 5000 }))).length;
@@ -69,12 +69,12 @@ const diaRel = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return
       return { criou: (await n()) - antes, erro: await erroReg(), total };
     }
     const recusa = async (nome, d, trecho) => { const r = await registrar(d); assert.equal(r.criou, 0, `${nome}: criou ${r.criou} (erro "${r.erro}")`); assert.match(r.erro, trecho, `${nome}: erro "${r.erro}"`); ok('recusa ' + nome); };
-    await recusa('peças 0', { pecas: '0' }, /total de peças/);
-    await recusa('peças letras', { pecas: 'abc' }, /total de peças/);
-    await recusa('valor letras', { valor: 'abc' }, /Valor por peça/);
-    await recusa('valor 1e3', { valor: '1e3' }, /Valor por peça/);
-    await recusa('valor negativo', { valor: '-3' }, /Valor por peça/);
-    await recusa('valor enorme', { valor: '999999999,99' }, /valor por peça/i);
+    await recusa('peças 0', { pecas: '0' }, /total de itens/);
+    await recusa('peças letras', { pecas: 'abc' }, /total de itens/);
+    await recusa('valor letras', { valor: 'abc' }, /Valor por item/);
+    await recusa('valor 1e3', { valor: '1e3' }, /Valor por item/);
+    await recusa('valor negativo', { valor: '-3' }, /Valor por item/);
+    await recusa('valor enorme', { valor: '999999999,99' }, /valor por item/i);
     await recusa('29/02/2026', { data: '29022026' }, /Data de entrada inválida/);
     await recusa('31/04/2026', { data: '31042026' }, /Data de entrada inválida/);
     await recusa('data incompleta', { data: '122026' }, /Data de entrada inválida/);
@@ -141,7 +141,7 @@ const diaRel = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return
     await w.evaluate((id) => window.cc.perfis.escolher(id), p2.id);
     await w.click('.tabela-linha:has-text("OF")'); await w.waitForTimeout(300);
     await w.click('.modal button:has-text("Editar")'); await w.waitForTimeout(300);
-    assert.equal(await w.$$eval('.modal .data-txt', (l) => l.length), 1, 'só a data de entrada no editar'); ok('editar sem data de saída');
+    assert.equal(await w.$$eval('.modal .data-txt', (l) => l.filter((e) => !e.closest('.validade')).length), 1, 'só a data de entrada no editar (a validade opcional é outro campo)'); ok('editar sem data de saída');
     await w.fill('.modal [name=observacao]', 'editado pela Kátia');
     await w.click('.modal button:has-text("Salvar alterações")'); await w.waitForTimeout(600);
     let c = await corte();

@@ -82,6 +82,7 @@ const ESQUEMA = `
       valor_peca_centavos INTEGER NOT NULL DEFAULT 0,
       data_entrada TEXT NOT NULL DEFAULT '',
       data_saida TEXT,
+      data_validade TEXT,                -- validade do produto (opcional, 'YYYY-MM-DD'); NULL = sem validade
       observacao TEXT NOT NULL DEFAULT '',
       entrada_por TEXT NOT NULL DEFAULT '',
       saida_por TEXT NOT NULL DEFAULT '',
@@ -124,6 +125,75 @@ const ESQUEMA = `
       modo_teste INTEGER NOT NULL DEFAULT 0
     );
     CREATE INDEX IF NOT EXISTS idx_pagamentos_conta ON pagamentos(conta_id, pago_em);
+
+    -- ---------- segurança da conta (QA 17) ----------
+    -- Cadastro esperando o código do e-mail: a conta só é criada quando o código é confirmado.
+    CREATE TABLE IF NOT EXISTS cadastros_pendentes (
+      id TEXT PRIMARY KEY,
+      nome TEXT NOT NULL,
+      usuario TEXT NOT NULL,
+      senha_hash TEXT NOT NULL,
+      email TEXT NOT NULL,
+      device_id TEXT NOT NULL,
+      device_nome TEXT NOT NULL,
+      device_so TEXT NOT NULL DEFAULT '',
+      codigo_hash TEXT NOT NULL,        -- HMAC(segredo, id + código): 6 dígitos em SHA puro sairiam do banco em 1 s
+      tentativas INTEGER NOT NULL DEFAULT 0,
+      envios INTEGER NOT NULL DEFAULT 1,
+      expira_em INTEGER NOT NULL,       -- ms Unix
+      criado_em TEXT NOT NULL
+    );
+    -- Códigos de 6 dígitos de uma conta (finalidade: email_pendente, email_novo, senha, pin). Um por (conta, finalidade, alvo).
+    CREATE TABLE IF NOT EXISTS codigos (
+      id TEXT PRIMARY KEY,
+      conta_id TEXT NOT NULL REFERENCES contas(id) ON DELETE CASCADE,
+      finalidade TEXT NOT NULL,
+      alvo TEXT NOT NULL DEFAULT '',     -- id do perfil (pin) ou hash do token de "e-mail pendente"
+      codigo_hash TEXT NOT NULL DEFAULT '',
+      tentativas INTEGER NOT NULL DEFAULT 0,
+      envios INTEGER NOT NULL DEFAULT 0,
+      expira_em INTEGER NOT NULL,
+      dados TEXT,                        -- JSON (ex.: e-mail novo, computador que pediu)
+      criado_em TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_codigos_conta ON codigos(conta_id, finalidade, alvo);
+    -- Pedidos de um computador novo esperando o "Permitir" do e-mail.
+    CREATE TABLE IF NOT EXISTS pedidos_aparelho (
+      id TEXT PRIMARY KEY,
+      conta_id TEXT NOT NULL REFERENCES contas(id) ON DELETE CASCADE,
+      device_id TEXT NOT NULL,
+      device_nome TEXT NOT NULL,
+      device_so TEXT NOT NULL DEFAULT '',
+      segredo_hash TEXT NOT NULL,        -- só o computador que digitou a senha certa tem o segredo (consulta o pedido)
+      senha_ref TEXT NOT NULL,           -- senha_hash da conta no pedido: senha trocada antes de aprovar = pedido não vale
+      situacao TEXT NOT NULL DEFAULT 'pendente' CHECK (situacao IN ('pendente','aprovado','bloqueado','concluido')),
+      expira_em INTEGER NOT NULL,
+      criado_em TEXT NOT NULL,
+      decidido_em TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_pedidos_conta ON pedidos_aparelho(conta_id, device_id);
+    -- Computadores bloqueados pelo principal (ou pelo "Bloquear" do e-mail). Não contam no limite de 5.
+    CREATE TABLE IF NOT EXISTS aparelhos_bloqueados (
+      id TEXT PRIMARY KEY,
+      conta_id TEXT NOT NULL REFERENCES contas(id) ON DELETE CASCADE,
+      device_id TEXT NOT NULL,
+      nome TEXT NOT NULL,
+      so TEXT NOT NULL DEFAULT '',
+      bloqueado_em TEXT NOT NULL,
+      UNIQUE (conta_id, device_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_bloqueados_device ON aparelhos_bloqueados(device_id);
+    -- Links de uso único mandados por e-mail (aprovar/bloquear computador, trocar o principal). Só o hash do token.
+    CREATE TABLE IF NOT EXISTS links_email (
+      token_hash TEXT PRIMARY KEY,
+      conta_id TEXT NOT NULL REFERENCES contas(id) ON DELETE CASCADE,
+      tipo TEXT NOT NULL CHECK (tipo IN ('aparelho','principal')),
+      ref_id TEXT NOT NULL,              -- pedido (aparelho) ou aparelho que pediu (principal)
+      expira_em INTEGER NOT NULL,
+      usado_em TEXT,
+      criado_em TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_links_ref ON links_email(tipo, ref_id);
 `;
 
 /**
@@ -167,6 +237,21 @@ function migrar(db) {
   if (!colSessoes.includes('pai')) db.exec('ALTER TABLE sessoes ADD COLUMN pai TEXT');
   const colContas = db.prepare("SELECT name FROM pragma_table_info('contas')").all().map((c) => c.name);
   if (!colContas.includes('teste_ate')) db.exec('ALTER TABLE contas ADD COLUMN teste_ate TEXT');
+  // QA 17: e-mail da conta, computador aprovado/principal, PIN dos perfis.
+  if (!colContas.includes('email')) db.exec('ALTER TABLE contas ADD COLUMN email TEXT');
+  if (!colContas.includes('email_verificado_em')) db.exec('ALTER TABLE contas ADD COLUMN email_verificado_em TEXT');
+  // Computadores que já existiam antes desta versão ficam SEM aprovação (aprovado_em NULL): na próxima vez que
+  // abrirem a conta passam pela aprovação por e-mail (o primeiro a confirmar o e-mail vira o principal).
+  if (!colunas.includes('aprovado_em')) db.exec('ALTER TABLE aparelhos ADD COLUMN aprovado_em TEXT');
+  if (!colunas.includes('principal')) db.exec('ALTER TABLE aparelhos ADD COLUMN principal INTEGER NOT NULL DEFAULT 0');
+  if (!colunas.includes('so')) db.exec("ALTER TABLE aparelhos ADD COLUMN so TEXT NOT NULL DEFAULT ''");
+  const colPerfis = db.prepare("SELECT name FROM pragma_table_info('perfis')").all().map((c) => c.name);
+  if (!colPerfis.includes('pin_hash')) db.exec('ALTER TABLE perfis ADD COLUMN pin_hash TEXT');
+  if (!colPerfis.includes('pin_erros')) db.exec('ALTER TABLE perfis ADD COLUMN pin_erros INTEGER NOT NULL DEFAULT 0');
+  if (!colPerfis.includes('pin_travado_ate')) db.exec('ALTER TABLE perfis ADD COLUMN pin_travado_ate INTEGER');
+  // Validade do produto (opcional). Produtos que já existiam ficam sem validade (NULL).
+  const colCortes = db.prepare("SELECT name FROM pragma_table_info('cortes')").all().map((c) => c.name);
+  if (!colCortes.includes('data_validade')) db.exec('ALTER TABLE cortes ADD COLUMN data_validade TEXT');
 }
 
 /** Executa fn dentro de uma transação (BEGIN IMMEDIATE), com rollback em caso de erro. */

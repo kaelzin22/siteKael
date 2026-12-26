@@ -45,7 +45,7 @@
     return h('aside', { class: 'auth-lado' },
       h('div', { class: 'marca' }, h('span', { class: 'marca-ic' }, UI.logo(34)), h('span', { class: 'marca-nome', text: UI.NOME_APP })),
       h('div', { class: 'auth-lado-meio' },
-        h('h1', { text: 'Seus cortes organizados, do lançamento à retirada.' }),
+        h('h1', { text: 'Seus produtos organizados, do lançamento à retirada.' }),
         h('ul', { class: 'marca-lista' },
           item('pessoas', 'Até 3 pessoas na mesma conta', 'Cada uma com seu perfil. Fica registrado quem lançou e quem deu baixa.'),
           item('nuvem', 'Salvo na nuvem', 'Os mesmos registros em até 5 computadores (3 usando ao mesmo tempo).'),

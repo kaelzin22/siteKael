@@ -72,6 +72,8 @@ if (!app.requestSingleInstanceLock()) {
       chavePublicaPem,
       deviceId: config.idDoAparelho(app.getPath('userData')),
       deviceNome: os.hostname().slice(0, 80) || 'Computador',
+      // Sistema do computador (vai no e-mail "Um computador novo quer entrar"): ex.: "Windows 11 Pro".
+      deviceSo: String((typeof os.version === 'function' && os.version()) || os.type() || '').slice(0, 80),
       emitir: (evento, dados) => { if (janela && !janela.isDestroyed()) janela.webContents.send(evento, dados); },
       dialogos: {
         async salvar(sugestao) {
@@ -131,7 +133,10 @@ if (!app.requestSingleInstanceLock()) {
           return { ok: false, erro: { message: 'Não foi possível gravar neste computador (disco cheio, arquivo em uso por outro programa ou sem permissão). Libere espaço ou feche outros programas e tente de novo.', codigo: 'ERRO_DISCO' } };
         }
         if (!e || !e.codigo) console.error(`Erro em ${nome}:`, e);
-        return { ok: false, erro: { message: (e && e.codigo && e.message) || 'Erro inesperado.', codigo: (e && e.codigo) || 'ERRO' } };
+        // `dados` (detalhes vindos da nuvem: tentativas_restantes, travado_ate, email_mascarado...): só JSON simples.
+        let dados;
+        if (e && e.codigo && e.dados && typeof e.dados === 'object') { try { dados = JSON.parse(JSON.stringify(e.dados)); } catch { dados = undefined; } }
+        return { ok: false, erro: { message: (e && e.codigo && e.message) || 'Erro inesperado.', codigo: (e && e.codigo) || 'ERRO', ...(dados ? { dados } : {}) } };
       }
     });
 

@@ -6,9 +6,14 @@ const path = require('node:path');
 const cripto = require('./cripto');
 const licenca = require('./licenca');
 const { abrirBanco } = require('./db');
-const { ErroHttp, falha, enviarJson, lerCorpo, criarLimitador } = require('./util');
+const { ErroHttp, falha, enviarJson, enviarHtml, lerCorpo, lerFormulario, criarLimitador } = require('./util');
 const auth = require('./auth');
 const contas = require('./contas');
+const seguranca = require('./seguranca');
+const aparelhos = require('./aparelhos');
+const pin = require('./pin');
+const codigos = require('./codigos');
+const { criarEmail } = require('./email');
 const sync = require('./sync');
 const pagamento = require('./pagamento');
 const admin = require('./admin');
@@ -44,6 +49,29 @@ function lerConfig(sobrescrever = {}) {
     limitePagamento: 10,   // cobranças geradas por conta a cada hora
     limiteSenhaAdmin: 5,   // senhas erradas nas ações da aba Clientes, por conta admin, a cada 15 min
     limiteSenhaConta: 10,  // senhas atuais erradas ao trocar a senha, por sessão (família), a cada 15 min
+    // ---- e-mail (QA 17): só por variáveis de ambiente ----
+    emailModo: (env.EMAIL_MODO || '').trim().toLowerCase(), // vazio = "smtp" em produção, "arquivo" fora dela
+    smtpHost: env.SMTP_HOST || 'smtp.gmail.com',
+    smtpPorta: Number.parseInt(env.SMTP_PORTA, 10) || 465,
+    emailUsuario: (env.EMAIL_USUARIO || '').trim(),
+    // A senha de app do Gmail aparece em grupos ("abcd efgh ..."): os espaços não fazem parte dela.
+    emailSenhaApp: (env.EMAIL_SENHA_APP || '').replace(/\s+/g, ''),
+    emailRemetenteNome: env.EMAIL_REMETENTE_NOME || 'BN ESTOQUE',
+    emailTimeoutMs: 15_000,
+    adminEmail: (env.ADMIN_EMAIL || '').trim(),
+    // Endereço público da nuvem (links dos e-mails). Produção: obrigatório e https://. Fora: http://localhost:<porta>.
+    urlPublica: (env.URL_PUBLICA || '').trim().replace(/\/+$/, ''),
+    // ---- limites dos fluxos novos (por IP ou por conta) ----
+    limiteCodigoIp: 30,         // conferir códigos (cadastro, e-mail, senha) por IP a cada 15 min
+    limiteEsqueciIp: 10,        // "Esqueci minha senha" por IP a cada 15 min
+    limiteEsqueciUsuario: 5,    // "Esqueci minha senha" por usuário a cada hora
+    limiteEmailDestino: 6,      // e-mails para o MESMO endereço a cada hora
+    limiteEmailConta: 6,        // códigos (senha, PIN) por conta a cada hora
+    limiteAprovacaoConta: 6,    // e-mails de aprovação de computador por conta a cada hora
+    limiteAprovacaoAparelho: 3, // e-mails de aprovação para o MESMO computador a cada hora
+    limitePedidoIp: 600,        // consultas do computador esperando aprovação, por IP a cada 15 min
+    limiteLinkIp: 60,           // páginas dos links dos e-mails, por IP a cada 15 min
+    limitePinIp: 60,            // conferências de PIN por IP a cada 15 min (o perfil trava sozinho em 5)
     // Atrás de proxy reverso (Caddy/Nginx) o IP real vem no X-Forwarded-For. Só ligue se o Node
     // NÃO estiver exposto direto na internet (senão o cliente forja o cabeçalho).
     confiarProxy: env.CONFIAR_PROXY === '1',
@@ -52,7 +80,7 @@ function lerConfig(sobrescrever = {}) {
 }
 
 function criarNuvem(sobrescrever = {}) {
-  const { agora, fetch, ...resto } = sobrescrever;
+  const { agora, fetch, email: emailInjetado, ...resto } = sobrescrever;
   const config = lerConfig(resto);
   // Produção = NODE_ENV=production OU cobrança de verdade ligada (ASAAS_API_KEY). Só o NODE_ENV não basta: esquecido
   // no servidor de verdade, ele subia com o super admin de senha pública (painel de todos os clientes, "mais um mês").
@@ -60,8 +88,10 @@ function criarNuvem(sobrescrever = {}) {
   if (producao && config.adminPadrao) {
     throw new Error('Em produção (NODE_ENV=production ou ASAAS_API_KEY definida) defina ADMIN_USUARIO e ADMIN_SENHA (a senha padrão do super admin é pública).');
   }
+  if (!config.emailModo) config.emailModo = producao ? 'smtp' : 'arquivo';
   const ctx = {
     config,
+    producao,
     db: abrirBanco(config.dataDir),
     segredo: cripto.carregarSegredo(config.dataDir),
     chaves: licenca.carregarChaves(config.dataDir),
@@ -70,8 +100,12 @@ function criarNuvem(sobrescrever = {}) {
   };
   // Modo teste: sem ASAAS_API_KEY e fora de produção. Só nele existe POST /v1/pagamento/simular.
   ctx.modoTeste = ctx.asaas.modoTeste && process.env.NODE_ENV !== 'production';
+  ctx.email = criarEmail({ config, producao, injetado: emailInjetado || null });
+  // Caixa de saída de desenvolvimento (GET /v1/dev/emails): só no modo arquivo e nunca em produção.
+  const devEmails = ctx.email.modo === 'arquivo' && !producao;
+  if (ctx.email.modo === 'arquivo') console.warn(`AVISO: EMAIL_MODO=arquivo — os e-mails não saem; ficam em ${path.join(config.dataDir, 'emails-saida.jsonl')}.`);
 
-  if (auth.criarSuperAdmin(ctx, config.adminUsuario, config.adminSenha)) {
+  if (auth.criarSuperAdmin(ctx, config.adminUsuario, config.adminSenha, config.adminEmail)) {
     console.log(`Super admin "${config.adminUsuario}" criado.`);
   }
   if (config.adminPadrao) {
@@ -91,6 +125,21 @@ function criarNuvem(sobrescrever = {}) {
       console.warn('AVISO: ' + msg);
     }
   }
+  // E-mail em produção: sem SMTP configurado a nuvem NÃO sobe (cadastro, aprovação de computador e "esqueci a senha"
+  // dependem do e-mail; subir "meio funcionando" deixaria clientes presos sem saber por quê). Também não aceita o modo
+  // arquivo (os códigos ficariam num arquivo no servidor). Links: URL_PUBLICA com https://.
+  const recusar = (msg) => { try { ctx.db.close(); } catch { /* já fechado */ } throw new Error(msg); };
+  if (producao && !emailInjetado) {
+    if (config.emailModo !== 'smtp') recusar('Em produção EMAIL_MODO tem de ser "smtp" (os códigos não podem ficar num arquivo do servidor).');
+    if (!config.emailUsuario || !config.emailSenhaApp) recusar('Em produção defina EMAIL_USUARIO e EMAIL_SENHA_APP (e, se não for Gmail, SMTP_HOST/SMTP_PORTA): sem e-mail ninguém consegue criar conta nem aprovar computador.');
+  }
+  if (producao && !/^https:\/\/[^/\s]+$/.test(config.urlPublica)) {
+    recusar('Em produção defina URL_PUBLICA com o endereço https:// da nuvem (ex.: https://nuvem.bnestoque.com.br): os links dos e-mails usam esse endereço.');
+  }
+  if (!['arquivo', 'smtp'].includes(config.emailModo) && !emailInjetado) recusar('EMAIL_MODO deve ser "arquivo" ou "smtp".');
+  if (config.emailModo === 'smtp' && !emailInjetado && (!config.emailUsuario || !config.emailSenhaApp)) {
+    console.warn('AVISO: EMAIL_MODO=smtp sem EMAIL_USUARIO/EMAIL_SENHA_APP — nenhum e-mail vai sair.');
+  }
   if (ctx.modoTeste) console.warn('AVISO: ASAAS_API_KEY não definida — pagamentos em MODO TESTE (rota de simular pagamento ligada).');
   else if (ctx.asaas.modoTeste) console.warn('AVISO: produção sem ASAAS_API_KEY — as cobranças geradas são falsas e só o admin consegue liberar contas.');
   if (!config.asaasWebhookToken) console.warn('AVISO: ASAAS_WEBHOOK_TOKEN não definido — webhook do Asaas recusará tudo.');
@@ -104,7 +153,18 @@ function criarNuvem(sobrescrever = {}) {
     pagamento: criarLimitador({ maximo: config.limitePagamento, janelaMs: 60 * 60_000 }),
     senhaAdmin: criarLimitador({ maximo: config.limiteSenhaAdmin, janelaMs: 15 * 60_000 }),
     senhaConta: criarLimitador({ maximo: config.limiteSenhaConta, janelaMs: 15 * 60_000 }),
+    codigoIp: criarLimitador({ maximo: config.limiteCodigoIp, janelaMs: 15 * 60_000 }),
+    esqueciIp: criarLimitador({ maximo: config.limiteEsqueciIp, janelaMs: 15 * 60_000 }),
+    esqueciUsuario: criarLimitador({ maximo: config.limiteEsqueciUsuario, janelaMs: 60 * 60_000 }),
+    emailDestino: criarLimitador({ maximo: config.limiteEmailDestino, janelaMs: 60 * 60_000 }),
+    emailConta: criarLimitador({ maximo: config.limiteEmailConta, janelaMs: 60 * 60_000 }),
+    aprovacaoConta: criarLimitador({ maximo: config.limiteAprovacaoConta, janelaMs: 60 * 60_000 }),
+    aprovacaoAparelho: criarLimitador({ maximo: config.limiteAprovacaoAparelho, janelaMs: 60 * 60_000 }),
+    pedidoIp: criarLimitador({ maximo: config.limitePedidoIp, janelaMs: 15 * 60_000 }),
+    linkIp: criarLimitador({ maximo: config.limiteLinkIp, janelaMs: 15 * 60_000 }),
+    pinIp: criarLimitador({ maximo: config.limitePinIp, janelaMs: 15 * 60_000 }),
   };
+  ctx.limites = limites;
 
   // Cada rota: [método, regex, handler(req, params, url) -> dados, opções]
   const corpo = (req, limite = LIMITE_CORPO) => lerCorpo(req, limite);
@@ -122,30 +182,73 @@ function criarNuvem(sobrescrever = {}) {
   };
   const chaveUsuario = (c) => 'u:' + (typeof c.usuario === 'string' ? c.usuario.trim().toLowerCase().slice(0, 40) : '');
 
+  /**
+   * Senha da conta conferida numa sessão (trocar e-mail, pedir o principal, trocar PIN com a senha): conta a tentativa
+   * ANTES (conferência assíncrona) e devolve se estava certa — mesmo limite da troca de senha, por sessão.
+   */
+  const limitarSenhaSessao = (eu) => async (conferir, aoErrar) => {
+    const chave = 'cs:' + eu.familia;
+    limites.senhaConta.conferir(chave);
+    const ficha = limites.senhaConta(chave);
+    if (await conferir()) limites.senhaConta.devolver(chave, ficha);
+    else aoErrar();
+  };
+  const codigoIp = (req) => limites.codigoIp('k:' + ip(req));
+
+  /**
+   * Senha da conta conferida sem sessão (entrar, remover este computador): por IP e por usuário só contam as senhas
+   * ERRADAS — quem acerta a senha várias vezes (3 computadores abrindo e fechando a conta) não fica bloqueado.
+   * Senha errada no computador JÁ APROVADO da empresa conta separado (por computador): quem tenta adivinhar a senha de
+   * fora não tranca o dono — e o dono não tem mais o "abrir sem internet" para escapar do bloqueio.
+   * A senha é conferida de forma assíncrona: conta ANTES (senão N pedidos juntos passariam todos) e devolve se não errou.
+   */
+  async function comLimiteDeSenha(req, c, fn) {
+    const chaveU = auth.aparelhoAprovado(ctx, c.usuario, c.device_id) ? chaveUsuario(c) + ':' + c.device_id : chaveUsuario(c);
+    const chaveIp = 'x:' + ip(req);
+    limites.entrarErrosIp.conferir(chaveIp);
+    limites.entrarUsuario.conferir(chaveU);
+    const fichaIp = limites.entrarErrosIp(chaveIp);
+    const fichaU = limites.entrarUsuario(chaveU);
+    let errou = false;
+    try {
+      return await fn();
+    } catch (e) {
+      errou = !!e && e.codigo === 'SENHA_INCORRETA';
+      throw e;
+    } finally {
+      if (!errou) { limites.entrarErrosIp.devolver(chaveIp, fichaIp); limites.entrarUsuario.devolver(chaveU, fichaU); }
+    }
+  }
+
   const rotas = [
-    ['POST', /^\/v1\/registrar$/, async (req) => { limites.registrar('r:' + ip(req)); return auth.registrar(ctx, await corpo(req)); }],
+    // ---- cadastro com código no e-mail ----
+    ['POST', /^\/v1\/registrar$/, async (req) => { limites.registrar('r:' + ip(req)); return seguranca.registrar(ctx, await corpo(req)); }],
+    ['POST', /^\/v1\/registrar\/confirmar$/, async (req) => { codigoIp(req); return seguranca.confirmarCadastro(ctx, await corpo(req)); }],
+    ['POST', /^\/v1\/registrar\/reenviar$/, async (req) => { limites.registrar('r:' + ip(req)); return seguranca.reenviarCadastro(ctx, await corpo(req)); }],
+    // ---- conta antiga sem e-mail (login respondeu EMAIL_PENDENTE) ----
+    ['POST', /^\/v1\/email\/pendente$/, async (req) => { codigoIp(req); return seguranca.informarEmailPendente(ctx, await corpo(req)); }],
+    ['POST', /^\/v1\/email\/pendente\/confirmar$/, async (req) => { codigoIp(req); return seguranca.confirmarEmailPendente(ctx, await corpo(req)); }],
+    // ---- esqueci minha senha ----
+    ['POST', /^\/v1\/senha\/esqueci$/, async (req) => {
+      limites.esqueciIp('q:' + ip(req));
+      const c = await corpo(req);
+      limites.esqueciUsuario(chaveUsuario(c));
+      return seguranca.esqueciSenha(ctx, c);
+    }],
+    ['POST', /^\/v1\/senha\/redefinir$/, async (req) => { codigoIp(req); return seguranca.redefinirSenha(ctx, await corpo(req)); }],
+    // ---- computador esperando a aprovação por e-mail ----
+    ['POST', /^\/v1\/aparelhos\/pedido$/, async (req) => { limites.pedidoIp('pd:' + ip(req)); return aparelhos.consultarPedido(ctx, await corpo(req)); }],
+    ['POST', /^\/v1\/aparelhos\/pedido\/reenviar$/, async (req) => { limites.registrar('r:' + ip(req)); return aparelhos.reenviarPedido(ctx, await corpo(req)); }],
     ['POST', /^\/v1\/entrar$/, async (req) => {
       limites.entrar('e:' + ip(req));
       const c = await corpo(req);
-      // Por usuário só contam as senhas erradas: quem acerta a senha várias vezes (3 computadores
-      // abrindo e fechando a conta) não pode ficar bloqueado.
-      const chaveU = chaveUsuario(c);
-      const chaveIp = 'x:' + ip(req);
-      limites.entrarErrosIp.conferir(chaveIp);
-      limites.entrarUsuario.conferir(chaveU);
-      // A senha é conferida de forma assíncrona: conta ANTES (senão N pedidos simultâneos passariam todos pelo
-      // conferir) e devolve se não era senha errada.
-      const fichaIp = limites.entrarErrosIp(chaveIp);
-      const fichaU = limites.entrarUsuario(chaveU);
-      let errou = false;
-      try {
-        return await auth.entrar(ctx, c);
-      } catch (e) {
-        errou = !!e && e.codigo === 'SENHA_INCORRETA';
-        throw e;
-      } finally {
-        if (!errou) { limites.entrarErrosIp.devolver(chaveIp, fichaIp); limites.entrarUsuario.devolver(chaveU, fichaU); }
-      }
+      return comLimiteDeSenha(req, c, () => auth.entrar(ctx, c));
+    }],
+    // "Remover a conta deste computador": confere a senha (mesmos limites do login) e tira o computador da conta.
+    ['POST', /^\/v1\/aparelhos\/remover-este$/, async (req) => {
+      limites.entrar('e:' + ip(req));
+      const c = await corpo(req);
+      return comLimiteDeSenha(req, c, () => auth.removerEste(ctx, c));
     }],
     ['POST', /^\/v1\/renovar$/, async (req) => { limites.renovar('n:' + ip(req)); return auth.renovar(ctx, await corpo(req)); }],
     ['POST', /^\/v1\/sair$/, async (req) => auth.sair(ctx, req, await corpo(req))],
@@ -176,8 +279,26 @@ function criarNuvem(sobrescrever = {}) {
     ['POST', /^\/v1\/perfis$/, async (req) => { const c = await corpo(req); return contas.criarPerfil(ctx, emUso(req), c); }],
     ['PUT', /^\/v1\/perfis\/([0-9a-fA-F-]{36})$/, async (req, p) => { const c = await corpo(req); return contas.renomearPerfil(ctx, emUso(req), p[1], c); }],
     ['DELETE', /^\/v1\/perfis\/([0-9a-fA-F-]{36})$/, async (req, p) => contas.excluirPerfil(ctx, emUso(req), p[1])],
-    ['GET', /^\/v1\/aparelhos$/, async (req) => contas.listarAparelhos(ctx, logado(req))],
-    ['DELETE', /^\/v1\/aparelhos\/([0-9a-fA-F-]{36})$/, async (req, p) => contas.removerAparelho(ctx, logado(req), p[1])],
+    // ---- e-mail da conta (só o computador principal troca) ----
+    ['POST', /^\/v1\/conta\/email$/, async (req) => { const c = await corpo(req); const eu = logado(req); return seguranca.pedirTrocaEmail(ctx, eu, c, limitarSenhaSessao(eu)); }],
+    ['POST', /^\/v1\/conta\/email\/confirmar$/, async (req) => { codigoIp(req); const c = await corpo(req); return seguranca.confirmarTrocaEmail(ctx, logado(req), c); }],
+    // ---- PIN do perfil ----
+    ['POST', /^\/v1\/perfis\/([0-9a-fA-F-]{36})\/pin\/conferir$/, async (req, p) => { limites.pinIp('pi:' + ip(req)); const c = await corpo(req); return pin.conferir(ctx, logado(req), p[1], c); }],
+    ['PUT', /^\/v1\/perfis\/([0-9a-fA-F-]{36})\/pin$/, async (req, p) => {
+      limites.pinIp('pi:' + ip(req));
+      const c = await corpo(req);
+      const eu = emUso(req); // mexer no perfil = usar a conta (assinatura e vaga), como renomear
+      return pin.definir(ctx, eu, p[1], c, limitarSenhaSessao(eu));
+    }],
+    ['POST', /^\/v1\/perfis\/([0-9a-fA-F-]{36})\/pin\/esqueci$/, async (req, p) => pin.esqueci(ctx, logado(req), p[1])],
+    ['POST', /^\/v1\/perfis\/([0-9a-fA-F-]{36})\/pin\/redefinir$/, async (req, p) => { codigoIp(req); const c = await corpo(req); return pin.redefinir(ctx, logado(req), p[1], c); }],
+    // ---- computadores (o principal manda nos outros) ----
+    ['GET', /^\/v1\/aparelhos$/, async (req) => aparelhos.listar(ctx, logado(req))],
+    ['DELETE', /^\/v1\/aparelhos\/([0-9a-fA-F-]{36})$/, async (req, p) => aparelhos.remover(ctx, logado(req), p[1])],
+    ['POST', /^\/v1\/aparelhos\/([0-9a-fA-F-]{36})\/bloquear$/, async (req, p) => aparelhos.bloquear(ctx, logado(req), p[1])],
+    ['GET', /^\/v1\/aparelhos\/bloqueados$/, async (req) => aparelhos.listarBloqueados(ctx, logado(req))],
+    ['DELETE', /^\/v1\/aparelhos\/bloqueados\/([0-9a-fA-F-]{36})$/, async (req, p) => aparelhos.desbloquear(ctx, logado(req), p[1])],
+    ['POST', /^\/v1\/aparelhos\/principal$/, async (req) => { const c = await corpo(req); const eu = logado(req); return aparelhos.pedirPrincipal(ctx, eu, c, limitarSenhaSessao(eu)); }],
     ['GET', /^\/v1\/sync$/, async (req, p, url) => sync.baixar(ctx, emUso(req), url.searchParams)],
     ['POST', /^\/v1\/sync$/, async (req) => {
       emUso(req); // antes de ler o corpo: quem não pode sincronizar nem chega a mandar 1 MB
@@ -201,6 +322,9 @@ function criarNuvem(sobrescrever = {}) {
     }]] : []),
     ['POST', /^\/v1\/webhooks\/asaas$/, async (req) => pagamento.webhook(ctx, req, await corpo(req))],
     ['GET', /^\/v1\/admin\/clientes$/, async (req) => admin.listar(ctx, logado(req))],
+    ['GET', /^\/v1\/admin\/clientes\/([0-9a-fA-F-]{36})\/aparelhos$/, async (req, p) => aparelhos.listarParaAdmin(ctx, logado(req), p[1])],
+    // Caixa de saída do modo arquivo (testes e demonstração). Não existe em produção nem com SMTP (404 como rota inexistente).
+    ...(devEmails ? [['GET', /^\/v1\/dev\/emails$/, async (req, p, url) => ctx.email.listarSaida({ para: url.searchParams.get('para') })]] : []),
     ['PUT', /^\/v1\/admin\/clientes\/([0-9a-fA-F-]{36})$/, async (req, p) => {
       const c = await corpo(req);
       const eu = logado(req); // depois do corpo, como na troca de senha (sessão derrubada no meio não age)
@@ -223,6 +347,21 @@ function criarNuvem(sobrescrever = {}) {
       while (fim > 1 && url.pathname.charCodeAt(fim - 1) === 47) fim--;
       const caminho = url.pathname.slice(0, fim) || '/';
       if (caminho === '/' || caminho === '/v1') return enviarJson(res, 200, { app: 'controle-cortes-nuvem', versao: 3, ok: true });
+      // Páginas dos links dos e-mails (HTML). GET só mostra; POST (o botão) age.
+      const mLink = /^\/link\/([A-Za-z0-9_-]{1,100})$/.exec(caminho);
+      if (mLink) {
+        limites.linkIp('l:' + ip(req));
+        if (req.method === 'GET') {
+          const r = aparelhos.paginaLink(ctx, mLink[1], url.searchParams.get('acao'));
+          return enviarHtml(res, r.status, r.html);
+        }
+        if (req.method === 'POST') {
+          const form = await lerFormulario(req);
+          const r = aparelhos.acaoLink(ctx, mLink[1], form.get('acao'));
+          return enviarHtml(res, r.status, r.html);
+        }
+        falha(405, 'Método não permitido.', 'METODO_INVALIDO');
+      }
       let achouCaminho = false;
       for (const [metodo, regex, fn] of rotas) {
         const m = caminho.match(regex);
@@ -235,17 +374,20 @@ function criarNuvem(sobrescrever = {}) {
       if (achouCaminho) falha(405, 'Método não permitido.', 'METODO_INVALIDO');
       falha(404, 'Rota não encontrada.', 'NAO_ENCONTRADO');
     } catch (e) {
-      if (e instanceof ErroHttp) return enviarJson(res, e.status, { erro: e.message, codigo: e.codigo });
+      if (e instanceof ErroHttp) return enviarJson(res, e.status, { ...(e.dados || {}), erro: e.message, codigo: e.codigo });
       console.error('Erro interno:', e);
       return enviarJson(res, 500, { erro: 'Erro interno no servidor.', codigo: 'ERRO_INTERNO' });
     }
   }
 
   const server = http.createServer((req, res) => { tratar(req, res); });
+  // Links dos e-mails: URL_PUBLICA; sem ela (desenvolvimento), o endereço local em que a nuvem está escutando.
+  ctx.urlPublica = () => config.urlPublica || `http://localhost:${(server.address() && server.address().port) || config.porta}`;
   server.requestTimeout = 30_000;
   server.headersTimeout = 15_000;
 
   function rodarRetencao() {
+    try { codigos.limparVencidos(ctx); } catch (e) { console.error('Falha ao limpar códigos vencidos:', e.message); }
     try {
       const r = sync.aplicarRetencao(ctx);
       if (r.removidos || r.atrasadas) console.log(`Retenção: ${r.removidos} corte(s) removido(s), ${r.atrasadas} conta(s) marcada(s) como atrasada(s).`);

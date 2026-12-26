@@ -18,6 +18,7 @@ function montarConteudo(usuario, cortes, agora = new Date()) {
   const limpos = cortes.filter((c) => !c.excluido).map((c) => ({
     id: c.id, cliente: c.cliente, referencia: c.referencia, total_pecas: c.total_pecas,
     valor_peca_centavos: c.valor_peca_centavos, data_entrada: c.data_entrada, data_saida: c.data_saida ?? null,
+    data_validade: c.data_validade ?? null, // opcional; backup antigo sem o campo = sem validade
     observacao: c.observacao || '', entrada_por: c.entrada_por || '', saida_por: c.saida_por || '',
     alterado_por: c.alterado_por || '', criado_em: c.criado_em, alterado_em: c.alterado_em,
   }));
@@ -116,8 +117,8 @@ function lerArquivoBackup(caminho, agora = new Date()) {
   try { obj = JSON.parse(bruto); } catch { throw invalido('O arquivo não é um backup válido (JSON inválido).'); }
   if (!obj || typeof obj !== 'object' || obj.app !== 'controle-cortes') throw invalido('Esse arquivo não é um backup do BN ESTOQUE.');
   if (obj.versao !== VERSAO_BACKUP) throw invalido('Versão de backup não suportada.');
-  if (!Array.isArray(obj.cortes)) throw invalido('Backup sem a lista de cortes.');
-  if (obj.cortes.length > MAX_CORTES) throw invalido('Backup com cortes demais.');
+  if (!Array.isArray(obj.cortes)) throw invalido('Backup sem a lista de produtos.');
+  if (obj.cortes.length > MAX_CORTES) throw invalido('Backup com produtos demais.');
 
   const cortes = [];
   const vistos = new Set();

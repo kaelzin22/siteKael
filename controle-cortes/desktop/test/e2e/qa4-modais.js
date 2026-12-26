@@ -105,7 +105,7 @@ async function semModal(w, onde) {
     await w.click('.modal button:has-text("Editar")');
     await w.fill('.modal [name=observacao]', 'obs nova');
     await w.click('.modal button:has-text("Salvar alterações")');
-    await w.waitForSelector('.modal h2:has-text("Editar corte")', { state: 'detached' });
+    await w.waitForSelector('.modal h2:has-text("Editar produto")', { state: 'detached' });
     await L.esperar(400);
     await w.click('.modal button:has-text("Fechar")');
     await L.esperar(300);

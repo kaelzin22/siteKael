@@ -9,11 +9,12 @@ const { criarNuvem } = require('../../nuvem/lib/app');
 const { criarNucleo } = require('../lib/nucleo');
 const { criarApi } = require('../lib/api');
 const { pastaTemp, cofreFalso, esperar } = require('./ajuda');
+const { criarNucleoTeste, criarApiTeste, NUVEM_TESTE } = require('./ajuda'); // QA 17: etapas de e-mail automáticas
 
 async function montar(t) {
   const log = console.log, aviso = console.warn;
   console.log = () => {}; console.warn = () => {};
-  const nuvem = criarNuvem({
+  const nuvem = criarNuvem({ ...NUVEM_TESTE,
     dataDir: pastaTemp('cc-qa-nuvem-'), adminUsuario: 'admin.qa', adminSenha: 'senha-admin-qa', adminPadrao: false,
     asaasWebhookToken: 'tok-qa', limitePagamento: 1000, limiteRegistrar: 1000,
   });
@@ -24,9 +25,9 @@ async function montar(t) {
   const pastaDados = pastaTemp();
   const eventos = [];
   const nucleo = (baseUrl = base) => {
-    const n = criarNucleo({
+    const n = criarNucleoTeste({
       pastaDados, pastaDocumentos: pastaTemp(), cofre: cofreFalso,
-      api: criarApi({ baseUrl, timeoutMs: 1000 }), chavePublicaPem: nuvem.ctx.chaves.chavePublicaPem, deviceId,
+      api: criarApiTeste({ baseUrl, timeoutMs: 1000 }), chavePublicaPem: nuvem.ctx.chaves.chavePublicaPem, deviceId,
       intervaloSyncMs: 3600_000, esperaBackupMs: 60_000, intervaloPagamentoMs: 50,
       emitir: (ev, d) => { if (ev === 'sync') eventos.push(d.precisaPagar); },
     });
@@ -46,7 +47,7 @@ async function montar(t) {
 const corte = { cliente: 'Loja', referencia: 'R1', total_pecas: 5, data_entrada: '2026-12-01' };
 
 test('QA: pagou (webhook) → o app libera sozinho; admin bloqueia → trava na próxima rodada; desbloqueia → libera', async (t) => {
-  const { nuvem, eventos, nucleo, json } = await montar(t);
+  const { nuvem, base, eventos, nucleo, json } = await montar(t);
   const n = nucleo();
   let est = await n.registrar({ nome: 'Lavanderia Boa Esperança', usuario: 'boaesperanca', senha: 'segredo123' });
   assert.equal(est.precisaPagar, true);
@@ -64,7 +65,8 @@ test('QA: pagou (webhook) → o app libera sozinho; admin bloqueia → trava na 
   await n.perfis.escolher(p.id);
   await n.cortes.criar(corte);
 
-  const adm = await json('POST', '/v1/entrar', { usuario: 'admin.qa', senha: 'senha-admin-qa', device_id: crypto.randomUUID() });
+  // QA 17: computador novo do admin só entra com "Permitir" no e-mail (criarApiTeste clica sozinho).
+  const adm = await criarApiTeste({ baseUrl: base }).chamar('POST', '/v1/entrar', { corpo: { usuario: 'admin.qa', senha: 'senha-admin-qa', device_id: crypto.randomUUID() } });
   const contaId = nuvem.ctx.db.prepare("SELECT id FROM contas WHERE usuario = 'boaesperanca'").get().id;
   const r = await json('PUT', '/v1/admin/clientes/' + contaId, { acao: 'bloquear', senha: 'senha-admin-qa' }, adm.access_token);
   assert.equal(r.status, 'cancelada');

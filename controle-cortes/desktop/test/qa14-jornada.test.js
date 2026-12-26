@@ -13,6 +13,7 @@ const { criarApi } = require('../lib/api');
 const { hojeLocal, somarMeses } = require('../lib/corte');
 const { criarNuvem } = require('../../nuvem/lib/app');
 const { pastaTemp, cofreFalso, redeControlavel } = require('./ajuda');
+const { criarNucleoTeste, criarApiTeste, NUVEM_TESTE } = require('./ajuda'); // QA 17: etapas de e-mail automáticas
 
 const ADMIN = 'mickael2254';
 const SENHA_ADMIN = 'senha-do-admin-qa14';
@@ -23,7 +24,7 @@ async function subir(relogio) {
   console.log = () => {}; console.warn = () => {};
   let nuvem;
   try {
-    nuvem = criarNuvem({
+    nuvem = criarNuvem({ ...NUVEM_TESTE,
       dataDir, adminUsuario: ADMIN, adminSenha: SENHA_ADMIN, adminPadrao: false, asaasWebhookToken: 'tok', agora: relogio,
       limiteEntrar: 1e6, limiteRegistrar: 1e6, limiteRenovar: 1e6, limiteEntrarUsuario: 1e6, limitePagamento: 1e6, limiteSenhaAdmin: 1e6,
     });
@@ -41,9 +42,9 @@ function computador(nuvem, nome, relogio) {
   const eventos = [];
   const docs = pastaTemp('cc-qa14-docs-');
   const dialogos = { salvar: async () => X.destinoBackup, abrir: async () => X.origemBackup };
-  const nucleo = criarNucleo({
+  const nucleo = criarNucleoTeste({
     pastaDados: pastaTemp('cc-qa14-ud-'), pastaDocumentos: docs, cofre: cofreFalso,
-    api: criarApi({ baseUrl: nuvem.base, fetch: rede.fetch, timeoutMs: 5000 }),
+    api: criarApiTeste({ baseUrl: nuvem.base, fetch: rede.fetch, timeoutMs: 5000 }),
     chavePublicaPem: nuvem.chavePublicaPem, deviceId: crypto.randomUUID(), deviceNome: nome, relogio, dialogos,
     emitir: (ev, d) => eventos.push([ev, d]), intervaloSyncMs: 3600_000, intervaloPagamentoMs: 3600_000, esperaBackupMs: 10,
   });
@@ -150,7 +151,7 @@ test('jornada completa do cliente: cadastro → pagamento → perfis → cortes 
       await recusa(n.cortes.criar(CORTE('R-x', d)), 'DADOS_INVALIDOS', /^Data de entrada inválida\.$/);
       await recusa(n.cortes.editar(c0.id, { data_entrada: d }), 'DADOS_INVALIDOS', /^Data de entrada inválida\.$/);
     }
-    await recusa(n.cortes.criar({ ...CORTE('R-x', H), total_pecas: 0 }), 'DADOS_INVALIDOS', /peças/);
+    await recusa(n.cortes.criar({ ...CORTE('R-x', H), total_pecas: 0 }), 'DADOS_INVALIDOS', /itens/);
     await recusa(n.cortes.criar({ ...CORTE('', H) }), 'DADOS_INVALIDOS', /referência/);
     await n.cortes.excluir(c0.id);
     c1 = await n.cortes.criar(CORTE('R-1', MIN));
@@ -331,9 +332,9 @@ test('jornada completa do cliente: cadastro → pagamento → perfis → cortes 
     assert.ok(refsBackup.includes('A-ultimo-dia'), 'o corte ainda não enviado está no backup');
     // pagar exige internet
     await recusa(A.nucleo.pagamento.estado(), 'SEM_INTERNET');
-    // fechar e abrir sem internet: não abre (a licença venceu)
+    // fechar e abrir sem internet: não abre (QA 17: abrir a conta é sempre pela nuvem)
     await A.nucleo.sairDaConta();
-    await recusa(A.nucleo.entrar({ usuario: USUARIO, senha: SENHA2 }), 'SEM_INTERNET', /licença deste computador venceu/);
+    await recusa(A.nucleo.entrar({ usuario: USUARIO, senha: SENHA2 }), 'SEM_INTERNET', /Para abrir a conta é preciso estar conectado/);
     // com internet: abre, vai para o pagamento; a sincronização é recusada mas a fila continua guardada
     A.rede.offline = false;
     const est2 = await A.nucleo.entrar({ usuario: USUARIO, senha: SENHA2 });
@@ -422,7 +423,7 @@ test('jornada completa do cliente: cadastro → pagamento → perfis → cortes 
   });
 });
 
-test('editar um corte antigo que outro computador acabou de excluir: "Corte não encontrado", não a regra dos 12 meses', async (t) => {
+test('editar um corte antigo que outro computador acabou de excluir: "Produto não encontrado", não a regra dos 12 meses', async (t) => {
   const tempo = { ms: Date.parse('2028-02-29T15:00:00Z') };
   const relogio = () => new Date(tempo.ms++);
   const nuvem = await subir(relogio);

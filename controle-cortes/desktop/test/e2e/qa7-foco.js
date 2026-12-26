@@ -137,7 +137,7 @@ const foco = (w) => w.evaluate(() => { const a = document.activeElement; return 
     await k('Enter'); await w.waitForSelector('.modal .detalhe');
     await w.focus('.modal button:has-text("Excluir")'); await k('Enter');
     await w.waitForSelector('.modal-perigo'); await k('Enter');
-    await w.waitForSelector('.toast:has-text("Corte excluído")');
+    await w.waitForSelector('.toast:has-text("Produto excluído")');
     await L.esperar(600);
     f = await foco(w);
     if (f === 'body') R.bug('excluir pela Home (teclado): foco se perde (body)'); else R.ok('excluir pela Home (teclado): foco em ' + f);
@@ -147,7 +147,7 @@ const foco = (w) => w.evaluate(() => { const a = document.activeElement; return 
     await k('Enter'); await w.waitForSelector('.modal .detalhe');
     await w.focus('.modal button:has-text("Excluir")'); await k('Enter');
     await w.waitForSelector('.modal-perigo'); await k('Enter');
-    await w.waitForSelector('.toast:has-text("Corte excluído")');
+    await w.waitForSelector('.toast:has-text("Produto excluído")');
     await L.esperar(800);
     f = await foco(w);
     if (f === 'body') R.bug('excluir pela Pesquisa (teclado): foco se perde (body)'); else R.ok('excluir pela Pesquisa (teclado): foco em ' + f);

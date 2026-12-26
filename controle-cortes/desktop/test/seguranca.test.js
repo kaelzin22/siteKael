@@ -92,9 +92,11 @@ test('editar o arquivo local (super_admin, conta ativa) não libera o app', asyn
   const n2 = nucleoCom(semRede, deviceId, { pastaDados });
   try {
     await assert.rejects(n2.entrar({ usuario: 'hacker', senha: 'qualquer1' }), (e) => e.codigo === 'SEM_INTERNET');
-    // e sem a senha não abre de jeito nenhum (não existe "manter conectado")
+    // e sem a senha não abre de jeito nenhum ("Manter conectado" não estava ligado; e ele também passa pela nuvem)
     await assert.rejects(n2.entrar({ usuario: 'hacker' }), (e) => e.codigo === 'DADOS_INVALIDOS');
-    await assert.rejects(n2.entrar({ usuario: 'hacker', senha: 'errada' }), (e) => e.codigo === 'SENHA_INCORRETA');
+    await assert.rejects(n2.entrarAutomatico({ usuario: 'hacker' }), (e) => e.codigo === 'PRECISA_SENHA');
+    // QA 17: sem internet nem a senha é conferida aqui (não existe senha guardada): sempre SEM_INTERNET
+    await assert.rejects(n2.entrar({ usuario: 'hacker', senha: 'errada' }), (e) => e.codigo === 'SEM_INTERNET');
   } finally {
     n2.encerrar();
   }

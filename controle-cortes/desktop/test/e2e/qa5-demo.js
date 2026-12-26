@@ -86,9 +86,9 @@ function servir(raiz, html) {
     await f.fill('.reg-form [name=total_pecas]', '1'); await f.dispatchEvent('.reg-form [name=total_pecas]', 'input');
     await f.fill('.reg-form [name=valor_peca]', '2,5'); await f.dispatchEvent('.reg-form [name=valor_peca]', 'input');
     const det = (await f.textContent('.reg-total-det')).replace(/\u00a0/g, ' ');
-    if (det === '1 peça × R$ 2,50') R.ok('demo Home: ' + det); else R.bug('demo Home total: ' + det);
+    if (det === '1 item × R$ 2,50') R.ok('demo Home: ' + det); else R.bug('demo Home total: ' + det);
     const tudo = textos.join('\n');
-    const ruins = [...new Set((tudo.match(/[^\n]{0,30}(\(s\)|\(es\)|\bNaN\b|undefined|\bnull\b|\b1 (dias|peças|cortes|clientes|resultados)\b)[^\n]{0,20}/g) || []))];
+    const ruins = [...new Set((tudo.match(/[^\n]{0,30}(\(s\)|\(es\)|\bNaN\b|undefined|\bnull\b|\b1 (dias|peças|cortes|itens|produtos|clientes|resultados)\b)[^\n]{0,20}/g) || []))];
     if (!ruins.length) R.ok('demo textos: sem "(s)", NaN, undefined, "1 cortes"'); else R.bug('demo textos: ' + ruins.slice(0, 8).join(' | '));
     if (!erros.length) R.ok('demo: sem erros no console'); else R.bug('demo erros: ' + erros.slice(0, 5).join(' || '));
     void real;
