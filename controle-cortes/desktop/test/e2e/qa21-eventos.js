@@ -74,7 +74,7 @@ const texto = (w, sel) => w.textContent(sel).then((t) => (t || '').replace(/\s+/
     conferir(okT === 'Teste grátis liberado!', 'vencida + teste grátis → "Teste grátis liberado!"', 'vencida + teste: ' + okT);
     await L.esperarFase(A, 'app', 15000);
     const faixa = await texto(w, '.faixa');
-    conferir(/^Teste grátis: falta 1 dia$|^Teste grátis: faltam 2 dias$/.test(faixa), 'aviso: ' + faixa, 'aviso do teste de 48 h: ' + faixa);
+    conferir(/^Teste grátis: faltam 2 dias$/.test(faixa), 'aviso: ' + faixa, 'aviso do teste de 48 h: ' + faixa);
 
     // ---- teste acaba com o PIN sendo digitado
     await w.click('.barra-perfil');

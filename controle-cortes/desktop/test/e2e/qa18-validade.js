@@ -171,8 +171,9 @@ async function appReal() {
     await w.evaluate(() => window.cc.sync.agora());
     await esperarAlerta(w, nAlerta(4), 'app: produtos com validade chegaram de outro computador (2 vencidos + hoje + 3 dias)', 20000);
     const al = await lerAlerta(w);
-    conferir(al && al.titulo.startsWith('2 vencidos · 2 vencem em até 7 dias'), `app: detalhe do alerta "${al && al.titulo}"`, 'app: detalhe do alerta ' + JSON.stringify(al));
-    conferir(al && /produtos em vencimento: 2 vencidos/.test(al.aria || ''), 'app: alerta com aria-label', 'app: aria-label ' + (al && al.aria));
+    // Pedido do dono: ao passar o mouse mostra só o número (sem detalhar vencidos / vencendo).
+    conferir(al && al.titulo === al.texto && /^\d+ produtos? em vencimento$/.test(al.titulo), `app: dica do alerta só com o número "${al && al.titulo}"`, 'app: dica do alerta ' + JSON.stringify(al));
+    conferir(al && /^\d+ produtos? em vencimento\. Abrir os vencimentos no Estoque\.$/.test(al.aria || ''), 'app: alerta com aria-label', 'app: aria-label ' + (al && al.aria));
     await w.click('.aba[data-aba=home]');
     // Teclado: o alerta é um botão (Tab chega nele; Enter abre).
     await w.focus('.alerta-validade');

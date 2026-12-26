@@ -317,15 +317,16 @@
     if (!els.menu.contains(a) && a !== els.perfilBtn) fecharMenu();
   });
 
-  // Teste grátis: quanto falta, em dias (como o aviso do vencimento) e em horas no último dia.
-  // null = o aviso não aparece (mais de 2 dias, como o aviso normal).
+  // Teste grátis: quanto falta, em dias e em horas no último dia. Os dias são arredondados para CIMA (pedido do
+  // dono): teste de 48 h mostra "faltam 2 dias", de 72 h "faltam 3 dias"; nas últimas 24 h mostra as horas.
+  // null = o aviso não aparece (mais de 3 dias; o teste dado pelo admin é de no máximo 72 h).
   function textoTeste(ateIso, agoraMs = Date.now()) {
     const r = Date.parse(ateIso) - agoraMs;
     if (!Number.isFinite(r) || r <= 0) return null;
     const HORA = 3600_000, DIA = 24 * HORA;
-    if (r >= DIA) {
-      const d = Math.floor(r / DIA);
-      if (d > 2) return null;
+    if (r > DIA) {
+      const d = Math.ceil(r / DIA);
+      if (d > 3) return null;
       return d === 1 ? 'Teste grátis: falta 1 dia' : `Teste grátis: faltam ${d} dias`;
     }
     if (r < HORA) return 'Teste grátis: menos de 1 hora';
@@ -354,10 +355,11 @@
     limpar(b);
     b.hidden = !r.emAlerta;
     if (!r.emAlerta) return;
-    const det = [r.vencidos ? UI.textoVencidos(r) : null, r.ate7 ? UI.textoAte7(r) : null].filter(Boolean).join(' · ');
-    b.append(icone('alerta', 15), h('span', { text: UI.plural(r.emAlerta, 'produto em vencimento', 'produtos em vencimento') }));
-    b.title = det + '. Clique para ver no Estoque.';
-    b.setAttribute('aria-label', `${UI.plural(r.emAlerta, 'produto em vencimento', 'produtos em vencimento')}: ${det}. Abrir os vencimentos no Estoque.`);
+    // Ao passar o mouse: só o número (pedido do dono, mais simples). Clicar abre o Estoque nos vencimentos.
+    const txt = UI.plural(r.emAlerta, 'produto em vencimento', 'produtos em vencimento');
+    b.append(icone('alerta', 15), h('span', { text: txt }));
+    b.title = txt;
+    b.setAttribute('aria-label', `${txt}. Abrir os vencimentos no Estoque.`);
   }
   function abrirVencimentos() {
     fecharTodosModais();
