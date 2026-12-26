@@ -48,11 +48,12 @@ const historico = (ctx, contaId, limite = MAX_HISTORICO) =>
 // Só cobranças do Asaas em uso agora (QA 24): depois de trocar a chave (modo teste → Sandbox → conta real), a cobrança
 // falsa/do Sandbox ainda "aberta" aparecia como a cobrança a pagar (código Pix que nenhum banco aceita).
 // QA 27: nem apagada no Asaas (PAYMENT_DELETED), nem com aviso de pagamento/estorno (já paga, estornada).
-// `forma`: só uma cobrança da mesma forma (Pix ou Boleto) é reaproveitada ao clicar em "Pagar".
-const cobrancaAtual = (ctx, contaId, forma = null) => ctx.db.prepare(`SELECT * FROM cobrancas c WHERE conta_id = ? AND pago = 0 AND vencimento >= ? AND ambiente = ?
-                                                        AND apagada_em IS NULL AND (? IS NULL OR forma = ?)
+// `forma`/`cpfCnpj`: só uma cobrança da mesma forma (Pix ou Boleto) e do mesmo CPF/CNPJ (QA 28) é reaproveitada ao
+// clicar em "Pagar".
+const cobrancaAtual = (ctx, contaId, forma = null, cpfCnpj = null) => ctx.db.prepare(`SELECT * FROM cobrancas c WHERE conta_id = ? AND pago = 0 AND vencimento >= ? AND ambiente = ?
+                                                        AND apagada_em IS NULL AND (? IS NULL OR forma = ?) AND (? IS NULL OR cpf_cnpj = ?)
                                                         AND NOT EXISTS (SELECT 1 FROM pagamentos p WHERE p.pagamento_id = c.id AND (p.recebido = 1 OR p.estornado_em IS NOT NULL))
-                                                        ORDER BY criado_em DESC, rowid DESC LIMIT 1`).get(contaId, hojeBrasil(ctx.agora()), ctx.asaas.ambiente, forma, forma);
+                                                        ORDER BY criado_em DESC, rowid DESC LIMIT 1`).get(contaId, hojeBrasil(ctx.agora()), ctx.asaas.ambiente, forma, forma, cpfCnpj, cpfCnpj);
 
 /** GET /v1/pagamento. */
 function estado(ctx, euAuth) {
@@ -75,10 +76,10 @@ function estado(ctx, euAuth) {
   };
 }
 
-function guardarCobranca(ctx, contaId, forma, valor, vencimento, cobranca) {
-  ctx.db.prepare(`INSERT INTO cobrancas (id, conta_id, forma, valor_centavos, vencimento, dados, modo_teste, criado_em, ambiente)
-                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-    .run(cobranca.cobranca_id, contaId, forma, valor, vencimento, JSON.stringify(cobranca), cobranca.modo_teste ? 1 : 0, ctx.agora().toISOString(), ctx.asaas.ambiente);
+function guardarCobranca(ctx, contaId, forma, valor, vencimento, cobranca, cpfCnpj = null) {
+  ctx.db.prepare(`INSERT INTO cobrancas (id, conta_id, forma, valor_centavos, vencimento, dados, modo_teste, criado_em, ambiente, cpf_cnpj)
+                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(cobranca.cobranca_id, contaId, forma, valor, vencimento, JSON.stringify(cobranca), cobranca.modo_teste ? 1 : 0, ctx.agora().toISOString(), ctx.asaas.ambiente, cpfCnpj);
 }
 
 /** POST /v1/pagamento {forma, cpf_cnpj, nome}. */
@@ -103,7 +104,9 @@ async function gerar(ctx, euAuth, corpo) {
 
 async function gerarUma(ctx, contaId, forma, cpfCnpj, nome) {
   const conta = ctx.db.prepare('SELECT * FROM contas WHERE id = ?').get(contaId);
-  const aberta = conta.asaas_cpf_cnpj === cpfCnpj && conta.asaas_ambiente === ctx.asaas.ambiente ? cobrancaAtual(ctx, conta.id, forma) : null;
+  // QA 28: a cobrança tem de ser do MESMO CPF/CNPJ digitado agora (antes valia o último CPF da conta: Pix do CPF A,
+  // boleto do CPF B e Pix do CPF B devolvia o Pix do CPF A, com o nome de outro pagador).
+  const aberta = cobrancaAtual(ctx, conta.id, forma, cpfCnpj);
   if (aberta && aberta.valor_centavos === ctx.config.mensalidadeCentavos) return JSON.parse(aberta.dados);
   const hoje = hojeBrasil(ctx.agora());
   const vencimento = somarDias(hoje, forma === 'PIX' ? 1 : 3);
@@ -120,7 +123,7 @@ async function gerarUma(ctx, contaId, forma, cpfCnpj, nome) {
   });
   transacao(ctx.db, () => {
     ctx.db.prepare('UPDATE contas SET asaas_cliente_id = ?, asaas_cpf_cnpj = ?, asaas_ambiente = ? WHERE id = ?').run(clienteId, cpfCnpj, ctx.asaas.ambiente, conta.id);
-    guardarCobranca(ctx, conta.id, forma, valor, vencimento, cobranca);
+    guardarCobranca(ctx, conta.id, forma, valor, vencimento, cobranca, cpfCnpj);
   });
   return cobranca;
 }
@@ -255,6 +258,10 @@ function estornar(ctx, pagamentoId, pagamento, motivo) {
   const motivos = lerMotivos(reg);
   // A contestação deste pagamento já foi ganha: aviso de contestação atrasado não trava de novo (QA 25).
   if (motivo === 'contestacao' && motivos.includes(CONTESTACAO_GANHA)) return { ok: true, ignorado: true };
+  // QA 28: "estorno em processamento" que chega DEPOIS do reembolso parcial deste pagamento (fila do Asaas fora de ordem)
+  // é o aviso atrasado do próprio parcial: travava e nada mais destravava (quem pagou ficava travado até pagar de novo).
+  // Ignorado; um estorno total depois continua travando na hora pelo PAYMENT_REFUNDED (e contestação pela dela).
+  if (motivo === 'reembolso_andamento' && reg && reg.reembolso_parcial_em) return { ok: true, ignorado: true };
   if (reg && reg.estornado_em) { // já sem o mês: só anota o motivo (para "estorno negado" não desfazer a contestação)
     gravarMotivos(db, pagamentoId, [...motivos, motivo]);
     return { ok: true, repetido: true };

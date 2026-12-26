@@ -387,11 +387,11 @@
     }
     const d = l.conta.dias_restantes;
     // Aviso pequeno e vermelho no canto de baixo, só nos últimos 2 dias. Clicar leva ao pagamento
-    // (pagar antes soma +1 mês ao fim do período já pago).
+    // (pagar antes soma +30 dias ao fim do período já pago).
     if (typeof d !== 'number' || d > 2 || d < 0) return;
     const quando = d === 0 ? 'Vence hoje' : d === 1 ? '1 dia para vencer' : `${d} dias para vencer`;
     f.hidden = false;
-    f.title = `Sua assinatura vence em ${fmtData(l.conta.pago_ate)}. Clique para pagar agora — o novo mês é somado ao que você já tem.`;
+    f.title = `Sua assinatura vence em ${fmtData(l.conta.pago_ate)}. Clique para pagar agora — os 30 dias novos são somados ao que você já tem.`;
     f.append(icone('alerta', 15), h('span', { text: quando }), icone('direita', 14));
   }
 

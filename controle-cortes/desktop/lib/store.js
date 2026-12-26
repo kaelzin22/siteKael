@@ -573,6 +573,8 @@ function guardarCorrompido(arquivo, agora) {
   try {
     const copias = fs.readdirSync(pasta).filter((n) => n.startsWith(PREFIXO_CORROMPIDO)).sort();
     for (const velho of copias.slice(0, Math.max(0, copias.length - MAX_CORROMPIDOS))) {
+      // QA 28: nunca a que acabou de ser guardada (relógio do computador voltou: o nome dela era o "mais velho").
+      if (velho === nome) continue;
       try { fs.unlinkSync(path.join(pasta, velho)); } catch { /* tenta na próxima */ }
     }
   } catch { /* tenta na próxima */ }
@@ -673,10 +675,13 @@ function criarStore({ pastaBase, cofre = null, relogio = () => new Date() }) {
       // QA 27: o arquivo que está lá não abriu (estragado): PRIMEIRO guarda uma cópia, depois a conta nova pode gravar.
       // Versão mais nova / arquivo em uso: `ler` dá erro e nada é mexido aqui (quem chama já recusou abrir).
       const info = {};
-      try { ler(arquivo, true, info); } catch { /* não é "danificado" */ }
+      let lidos = null;
+      try { lidos = ler(arquivo, true, info); } catch { /* não é "danificado" */ }
       const copia = info.danificado ? guardarCorrompido(arquivo, relogio()) : null;
       if (abertas.has(arquivo)) abertas.get(arquivo).removida = true; // a cópia antiga não grava mais
-      const conta = new ContaLocal(arquivo, dadosVazios(usuario), cofre, relogio);
+      // QA 28: defeito no disco PASSAGEIRO (EIO em `abrir`, a leitura daqui funcionou): o arquivo é bom — usa ele. Antes
+      // a conta vazia era gravada por cima e as alterações que ainda não tinham subido se perdiam.
+      const conta = new ContaLocal(arquivo, lidos || dadosVazios(usuario), cofre, relogio);
       // A tela avisa uma vez ("os dados deste computador estavam danificados; guardamos uma cópia; voltam da nuvem").
       if (copia) conta.recuperada = { copia };
       abertas.set(arquivo, conta);

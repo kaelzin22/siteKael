@@ -640,7 +640,7 @@
       h('ul', { class: 'assin-inclui' }, P.BENEFICIOS.map((t) => h('li', null, icone('check', 14), h('span', { text: t })))),
       h('div', { class: 'acoes-esq' },
         botao({ texto: 'Pagar agora', icone: 'cartao', classe: 'btn-pri', aoClicar: () => UI.app.mostrarPagamento({ podeVoltar: true }) }),
-        h('span', { class: 'dica dica-meio', text: 'Pagando antes, o novo mês é somado ao fim do período atual. Você não perde nenhum dia.' })));
+        h('span', { class: 'dica dica-meio', text: 'Cada mensalidade vale 30 dias. Pagando antes, os 30 dias novos são somados ao fim do período atual. Você não perde nenhum dia.' })));
 
     const l = Array.isArray(e.historico) ? e.historico : [];
     limpar(hist);

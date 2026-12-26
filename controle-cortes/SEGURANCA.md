@@ -114,6 +114,10 @@ Riscos que continuam (conhecidos e aceitos por enquanto):
   exatos** a partir de max(hoje, `pago_ate`); vencimentos já gravados não mudam. **"Pagar" de novo devolve a mesma
   cobrança em aberto** (mesma forma e CPF/CNPJ, mesmo Asaas, não vencida, não apagada — `PAYMENT_DELETED` —, estornada
   ou paga); dois cliques juntos esperam um pelo outro; o limite de cobranças por hora continua.
+  QA 28: só se reaproveita a cobrança do **mesmo CPF/CNPJ digitado agora** (`cobrancas.cpf_cnpj`; antes valia o último
+  CPF da conta e o Pix/boleto de outro pagador podia voltar). "Estorno em processamento" que chega **depois** do reembolso
+  parcial do mesmo pagamento (fila fora de ordem) é ignorado — antes travava e nada mais destravava; estorno total
+  (`PAYMENT_REFUNDED`) e contestação depois do parcial continuam travando na hora.
 - **Computador compartilhado (mesmo usuário do Windows)**: quem mexe nos arquivos da conta pode trocar o
   `senha_hash` do `dados.json` por um de senha que ele conhece, abrir a conta sem internet e, ao reconectar, a
   sincronização usa o refresh token guardado (o `safeStorage`/DPAPI protege contra **outro** usuário do Windows, não

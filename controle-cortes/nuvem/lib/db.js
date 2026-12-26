@@ -296,6 +296,9 @@ function migrar(db) {
   if (!colPagamentos.includes('reembolso_parcial_em')) db.exec('ALTER TABLE pagamentos ADD COLUMN reembolso_parcial_em TEXT');
   const colCobrancas2 = db.prepare("SELECT name FROM pragma_table_info('cobrancas')").all().map((c) => c.name);
   if (!colCobrancas2.includes('apagada_em')) db.exec('ALTER TABLE cobrancas ADD COLUMN apagada_em TEXT');
+  // QA 28: CPF/CNPJ de quem a cobrança é (o Pix/boleto leva o nome do pagador). Só se reaproveita a cobrança do MESMO
+  // CPF/CNPJ digitado — antes valia o último CPF da conta e o Pix de outro CPF voltava. Antigas (NULL) não são reaproveitadas.
+  if (!colCobrancas2.includes('cpf_cnpj')) db.exec('ALTER TABLE cobrancas ADD COLUMN cpf_cnpj TEXT');
 }
 
 /** Executa fn dentro de uma transação (BEGIN IMMEDIATE), com rollback em caso de erro. */
