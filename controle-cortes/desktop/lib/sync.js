@@ -18,7 +18,10 @@ const ESPERA_APOS_ALTERACAO_MS = 400;
  * @param {() => Promise<void>} [op.antesDeSincronizar]  ex.: conferir se o pagamento foi aprovado
  * @param {(erro) => Promise<void>} [op.aoAssinaturaInativa]
  */
-function criarSincronizador({ chamar, conta, aoMudar = () => {}, antesDeSincronizar, aoAssinaturaInativa, intervaloMs = 30_000, relogio = () => new Date() }) {
+/**
+ * @param {() => Date} [op.agoraRetencao]  "hoje" da retenção local (o núcleo não deixa passar muito do horário da nuvem)
+ */
+function criarSincronizador({ chamar, conta, aoMudar = () => {}, antesDeSincronizar, aoAssinaturaInativa, intervaloMs = 30_000, relogio = () => new Date(), agoraRetencao = relogio }) {
   const estado = { online: null, sincronizando: false, ultimaSync: conta.dados.ultimaSync || null, erro: null, recebidos: 0 };
   let emAndamento = null;
   let timerIntervalo = null;
@@ -53,6 +56,11 @@ function criarSincronizador({ chamar, conta, aoMudar = () => {}, antesDeSincroni
       if (!lote.length) { conta.dados.outbox = conta.dados.outbox.filter((id) => conta.dados.cortes[id]); continue; } // ids sem corte (arquivo editado à mão): tira só eles
       seguir();
       const antes = conta.dados.outbox.length;
+      // A nuvem pode gravar e a resposta nunca ser lida: internet caiu (erro abaixo) OU o programa foi fechado/morreu
+      // com o envio no ar (QA 26: queda de energia, fechar com internet lenta). Por isso a versão enviada é guardada
+      // ANTES de enviar (ver envioIncerto) — guardada só no erro, depois do programa morto a correção feita aqui
+      // (ex.: voltar ao valor anterior) perdia para a própria versão antiga deste computador. Some quando confirmar.
+      conta.envioIncerto(lote);
       let resp;
       try {
         resp = await chamar('POST', '/v1/sync', { mudancas: lote });
@@ -61,8 +69,6 @@ function criarSincronizador({ chamar, conta, aoMudar = () => {}, antesDeSincroni
         // 512 KB nunca chegava e a fila ficava parada para sempre (tentando o mesmo lote). A próxima vai com a metade.
         // (Volta ao tamanho normal quando a fila esvazia.)
         bytesPorEnvio = Math.max(MINIMO_BYTES_ENVIO, Math.floor(bytesPorEnvio / 2));
-        // Sem resposta a nuvem pode ter gravado: guarda o que foi enviado para a próxima mescla (ver envioIncerto).
-        conta.envioIncerto(lote);
         throw e;
       }
       conta.confirmarEnvio(resp, lote);
@@ -96,7 +102,7 @@ function criarSincronizador({ chamar, conta, aoMudar = () => {}, antesDeSincroni
       await enviarPendentes();
       estado.recebidos = await baixarNovidades();
       // Cortes que somem pela retenção também contam: a tela e o backup automático precisam se atualizar.
-      estado.recebidos += conta.aplicarRetencao();
+      estado.recebidos += conta.aplicarRetencao(agoraRetencao());
       estado.online = true;
       estado.erro = null;
       estado.ultimaSync = relogio().toISOString();

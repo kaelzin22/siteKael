@@ -669,9 +669,15 @@
           botao({
             texto: 'Remover deste computador', icone: 'lixo', classe: 'btn-perigo-sec btn-peq',
             aoClicar: async () => {
+              // QA 26: alterações que ainda não subiram (sem internet, conta fechada pela nuvem, pagamento vencido) só
+              // existem aqui — "os dados continuam na nuvem" não vale para elas.
+              const n = Number(c.pendentes) || 0;
+              const aviso = n > 0
+                ? `Atenção: ${n === 1 ? '1 alteração feita neste computador ainda não foi enviada' : n + ' alterações feitas neste computador ainda não foram enviadas'} para a nuvem e ${n === 1 ? 'vai sumir' : 'vão sumir'} daqui (ficam só no backup em Documentos). Para não perder, cancele, entre na conta com internet e espere enviar. `
+                : 'A conta sai só deste computador: os dados continuam na nuvem e o backup em Documentos é mantido. ';
               const ok = await pedirSenha({
                 titulo: 'Remover ' + c.nome, perigo: true, textoOk: 'Remover deste computador',
-                mensagem: 'A conta sai só deste computador: os dados continuam na nuvem e o backup em Documentos é mantido. Digite a senha da conta para confirmar (precisa de internet).',
+                mensagem: aviso + 'Digite a senha da conta para confirmar (precisa de internet).',
                 acao: (senha) => cc().removerContaDoComputador({ usuario: c.usuario, senha }),
               });
               if (!ok) return;

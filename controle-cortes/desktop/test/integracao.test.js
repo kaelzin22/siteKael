@@ -76,7 +76,7 @@ test('dois computadores, mesma conta, perfis diferentes, sincronizando pela nuve
     assert.equal(pg.modo_teste, true);
     const cob = await A.nucleo.pagamento.gerar({ forma: 'PIX', cpf_cnpj: '52998224725', nome: 'Maria' });
     assert.equal(cob.modo_teste, true);
-    assert.deepEqual(await A.nucleo.contasSalvas(), [{ usuario, nome: 'Lavanderia Boa Esperança', manterConectado: false }]);
+    assert.deepEqual(await A.nucleo.contasSalvas(), [{ usuario, nome: 'Lavanderia Boa Esperança', manterConectado: false, pendentes: 0 }]);
     assert.equal(est.aparelho.principal, true, 'quem cria a conta é o computador principal');
     assert.equal(est.manterConectado, false);
   });

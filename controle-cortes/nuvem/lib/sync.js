@@ -207,6 +207,8 @@ function enviar(ctx, euAuth, corpo) {
   const aplicadas = [];
   const revAtual = transacao(db, () => {
     const buscar = db.prepare(`SELECT ${COLUNAS} FROM cortes WHERE conta_id = ? AND id = ?`);
+    // Maior rev já apagado pela retenção nesta conta (ver aplicarRetencao).
+    const revMinimo = db.prepare('SELECT rev_minimo FROM contas WHERE id = ?').get(contaId).rev_minimo || 0;
     const proximoRev = db.prepare('UPDATE contas SET rev_atual = rev_atual + 1 WHERE id = ? RETURNING rev_atual');
     const gravarCompleto = db.prepare(`
       INSERT INTO cortes (conta_id, id, cliente, referencia, total_pecas, valor_peca_centavos, data_entrada, data_saida,
@@ -246,6 +248,13 @@ function enviar(ctx, euAuth, corpo) {
         const perde = atual.excluido ? true : (!c.excluido && c.alterado_em <= atual.alterado_em);
         // Ignorada: devolve a versão que ficou valendo, para o app corrigir a cópia local.
         if (perde) { aplicadas.push({ id: c.id, rev: atual.rev, ignorada: true, atual }); continue; }
+      } else if (!c.excluido && c.rev_base !== null && c.rev_base <= revMinimo) {
+        // QA 26: o computador já tinha recebido este corte (rev dele) e ele não existe mais aqui, com rev na faixa já
+        // apagada pela retenção: foi excluído há mais de 13 meses (a lápide já saiu) ou saiu há mais de 12. Gravado
+        // de novo, uma alteração antiga de um computador que ficou muito tempo parado RESSUSCITAVA o excluído em todos
+        // os computadores. Fica valendo a exclusão (o app apaga a cópia dele).
+        aplicadas.push({ id: c.id, rev: revMinimo, ignorada: true, atual: { id: c.id, excluido: 1, criado_em: c.criado_em, alterado_em: c.alterado_em, rev: revMinimo } });
+        continue;
       }
       const rev = proximoRev.get(contaId).rev_atual;
       if (c.excluido) {

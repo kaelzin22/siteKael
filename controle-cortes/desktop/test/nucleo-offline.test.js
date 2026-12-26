@@ -182,7 +182,7 @@ test('arquivo de versão antiga: a senha guardada e a sessão sem "Manter conect
   const nv = nuvemFalsa({ deviceId: crypto.randomUUID(), validoAte: new Date(Date.now() + 86400_000) });
   nv.offline = true;
   const n = nucleo(pasta, crypto.randomUUID(), () => new Date(), nv.fetch);
-  assert.deepEqual(await n.contasSalvas(), [{ usuario: 'lavanderia', nome: 'Lavanderia', manterConectado: false }]);
+  assert.deepEqual(await n.contasSalvas(), [{ usuario: 'lavanderia', nome: 'Lavanderia', manterConectado: false, pendentes: 0 }]);
   const gravado = JSON.parse(fs.readFileSync(p.arquivo, 'utf8'));
   assert.ok(!('senha_hash' in gravado));
   assert.equal(gravado.sessao, null);

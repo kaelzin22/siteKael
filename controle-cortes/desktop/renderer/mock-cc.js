@@ -154,6 +154,9 @@
   let cobranca = null; // { ..., usuario }
   let timerVencer = null, timerAprovar = null, jaVenceu = false;
   let ultimoBackup = new Date(Date.now() - 12 * 60e3).toISOString();
+  // Alterações que não subiram quando a conta fechou (como o dados.json guarda): "Remover deste computador" avisa (QA 26).
+  const pendentesGuardados = {};
+  const guardarPendentes = () => { if (sessao) pendentesGuardados[sessao.usuario] = sync.pendentes; };
   const sync = { online, pendentes: online ? 0 : 2, ultimaSync: new Date(Date.now() - 4 * 60e3).toISOString(), sincronizando: false, erro: null, recebidos: 0 };
   const ouvintes = {};
   function emitir(nome, dados) { (ouvintes[nome] || []).forEach((fn) => { try { fn(copia(dados)); } catch (e) { console.error(e); } }); }
@@ -218,6 +221,7 @@
   function encerrar(erro, mensagem) {
     if (!sessao) return;
     const st = estadoSync();
+    guardarPendentes();
     sessao = null; clearTimeout(timerVencer); clearTimeout(timerTeste);
     emitir('sync', { ...st, erro, mensagem, sessaoEncerrada: true, licencaValida: false, precisaPagar: false, perfilAtual: null });
   }
@@ -364,6 +368,7 @@
   function abrirSessao(usuario, manterConectado) {
     const c = contas[usuario];
     sessao = { usuario, perfilId: null }; lembrar(usuario);
+    delete pendentesGuardados[usuario]; // abrir a conta exige internet: o que estava na fila sobe
     manter[usuario] = !!manterConectado;
     c.ultimo_acesso = agoraIso();
     const a = c.aparelhos.find((x) => ehEste(c, x)); if (a) { a.ultimo_acesso = agoraIso(); a.em_uso = true; }
@@ -424,7 +429,7 @@
   const cc = {
     _mock: true,
     // ---------- Antes de abrir a conta ----------
-    async contasSalvas() { await latencia(); return salvas.filter((u) => contas[u]).map((u) => ({ usuario: u, nome: contas[u].nome, manterConectado: !!manter[u] })); },
+    async contasSalvas() { await latencia(); return salvas.filter((u) => contas[u]).map((u) => ({ usuario: u, nome: contas[u].nome, manterConectado: !!manter[u], pendentes: pendentesGuardados[u] || 0 })); },
     // Criar conta: os dados ficam esperando o código que vai para o e-mail (a conta só nasce depois do código).
     async registrar({ nome, usuario, senha, email, manterConectado } = {}) {
       await espera(450);
@@ -559,7 +564,7 @@
       exigirInternet('Sem internet. Conecte-se para remover a conta deste computador.');
       const c = contas[usuario];
       if (!c || c.senha !== senha) throw falha('Senha incorreta.', 'SENHA_INCORRETA');
-      salvas = salvas.filter((u) => u !== usuario); manter[usuario] = false;
+      salvas = salvas.filter((u) => u !== usuario); manter[usuario] = false; delete pendentesGuardados[usuario];
       c.aparelhos = c.aparelhos.filter((a) => !ehEste(c, a));
       if (sessao && sessao.usuario === usuario) sessao = null;
       return { ok: true };
@@ -568,8 +573,8 @@
     // ---------- Depois de abrir a conta ----------
     async estadoLogin() { await latencia(); return estadoLogin(); },
     // Fechar (tela recarregada/programa fechado): o "Manter conectado" continua. Sair da conta: desliga.
-    async fecharConta() { await latencia(); if (sessao) { const a = contaAtual().aparelhos.find((x) => ehEste(contaAtual(), x)); if (a) a.em_uso = false; } sessao = null; clearTimeout(timerVencer); clearTimeout(timerTeste); return { ok: true }; },
-    async sairDaConta() { await latencia(); if (sessao) { manter[sessao.usuario] = false; const a = contaAtual().aparelhos.find((x) => ehEste(contaAtual(), x)); if (a) a.em_uso = false; } sessao = null; clearTimeout(timerVencer); clearTimeout(timerTeste); return { ok: true }; },
+    async fecharConta() { await latencia(); guardarPendentes(); if (sessao) { const a = contaAtual().aparelhos.find((x) => ehEste(contaAtual(), x)); if (a) a.em_uso = false; } sessao = null; clearTimeout(timerVencer); clearTimeout(timerTeste); return { ok: true }; },
+    async sairDaConta() { await latencia(); guardarPendentes(); if (sessao) { manter[sessao.usuario] = false; const a = contaAtual().aparelhos.find((x) => ehEste(contaAtual(), x)); if (a) a.em_uso = false; } sessao = null; clearTimeout(timerVencer); clearTimeout(timerTeste); return { ok: true }; },
     perfis: {
       async listar() { await latencia(); return contaAtual().perfis.map(perfilPublico); },
       async criar(nome, pin) {

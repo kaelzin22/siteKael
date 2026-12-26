@@ -283,6 +283,9 @@ function migrar(db) {
   // QA 25: por que o pagamento está estornado ('reembolso', 'contestacao', 'dinheiro'; vírgulas) — cada "desfeito" só
   // desfaz o próprio motivo. 'contestacao_ganha' marca que a contestação já foi ganha.
   if (!colPagamentos.includes('estorno_motivos')) db.exec('ALTER TABLE pagamentos ADD COLUMN estorno_motivos TEXT');
+  // QA 26: quando o mês deste pagamento foi creditado de novo (estorno desfeito). NULL = no pago_em. O estorno de outro
+  // pagamento precisa saber em que dia este mês entrou na conta (não pode tirar dias que ele não usou como base).
+  if (!colPagamentos.includes('creditado_em')) db.exec('ALTER TABLE pagamentos ADD COLUMN creditado_em TEXT');
 }
 
 /** Executa fn dentro de uma transação (BEGIN IMMEDIATE), com rollback em caso de erro. */

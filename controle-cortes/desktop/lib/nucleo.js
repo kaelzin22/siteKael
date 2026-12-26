@@ -212,6 +212,17 @@ function criarNucleo({
     const t = Date.parse(r.payload.emitido_em);
     return Number.isFinite(t) ? t : null;
   }
+  /**
+   * "Hoje" da retenção local (apaga daqui o que saiu há mais de 12 meses): o relógio deste computador, mas no máximo
+   * 1 dia depois do horário da NUVEM (emissão da licença guardada, assinada). QA 26: com o relógio do Windows anos
+   * adiantado, só abrir a conta apagava DESTE computador, para sempre, o histórico que a nuvem ainda tem (nada baixa de
+   * novo o que já foi baixado) — e o backup em Documentos era regravado sem ele. Relógio atrasado: vale o dele.
+   */
+  function agoraRetencao(conta) {
+    const agora = relogio();
+    const emissao = emissaoLicenca(conta.dados.licenca);
+    return emissao == null ? agora : new Date(Math.min(agora.getTime(), emissao + 86_400_000));
+  }
   /** A licença recebida é verdadeira e mais nova que a guardada? */
   function licencaMaisNova(nova, atual) {
     const tNova = emissaoLicenca(nova);
@@ -472,6 +483,7 @@ function criarNucleo({
       conta,
       intervaloMs: intervaloSyncMs,
       relogio,
+      agoraRetencao: () => agoraRetencao(conta),
       aoMudar: () => {
         const st = a.sync.estado();
         if (!st.sincronizando) atualizarLimiteEmUso(a, st);
@@ -485,7 +497,7 @@ function criarNucleo({
     ativo = a;
     a.precisaPagarAnterior = precisaPagar(a);
     // Retenção grava o arquivo: com disco cheio não pode impedir de abrir a conta (roda de novo em cada sincronização).
-    try { conta.aplicarRetencao(); } catch (e) { console.error('Retenção não gravada:', e.code || e.message); }
+    try { conta.aplicarRetencao(agoraRetencao(conta)); } catch (e) { console.error('Retenção não gravada:', e.code || e.message); }
     a.backup.agendar();
     reavaliar(a);
     a.sync.iniciar().then(() => {

@@ -176,7 +176,7 @@ test('sem internet a conta não abre (nem com a senha certa nem com "Manter cone
   await rejeita(A.nucleo.entrarAutomatico({ usuario: 'emp17c' }), 'SEM_INTERNET', /Para abrir a conta é preciso estar conectado/);
   await rejeita(A.nucleo.registrar({ nome: 'Y', usuario: 'nova17', senha: SENHA, email: 'a@b.com' }), 'SEM_INTERNET');
   await rejeita(A.nucleo.senha.esqueci({ usuario: 'emp17c' }), 'SEM_INTERNET');
-  assert.deepEqual(await A.nucleo.contasSalvas(), [{ usuario: 'emp17c', nome: 'Empresa emp17c', manterConectado: true }], '"Manter conectado" continua ligado');
+  assert.deepEqual(await A.nucleo.contasSalvas(), [{ usuario: 'emp17c', nome: 'Empresa emp17c', manterConectado: true, pendentes: 0 }], '"Manter conectado" continua ligado');
   A.rede.offline = false;
   const est = await A.nucleo.entrarAutomatico({ usuario: 'emp17c' });
   assert.equal(est.conta.usuario, 'emp17c');
@@ -199,7 +199,7 @@ test('"Manter conectado": ligado abre sem senha depois de reiniciar (validado na
   assert.equal(d.sessao.cifrado, true);
   assert.ok(!('senha_hash' in d));
   await A.reiniciar();
-  assert.deepEqual(await A.nucleo.contasSalvas(), [{ usuario: 'emp17d', nome: 'Empresa emp17d', manterConectado: true }]);
+  assert.deepEqual(await A.nucleo.contasSalvas(), [{ usuario: 'emp17d', nome: 'Empresa emp17d', manterConectado: true, pendentes: 0 }]);
   let est = await A.nucleo.entrarAutomatico({ usuario: 'EMP17D' });
   assert.equal(est.manterConectado, true);
   assert.equal(est.conta.usuario, 'emp17d');

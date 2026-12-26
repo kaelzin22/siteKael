@@ -35,13 +35,13 @@ test('contas no disco (uma pasta por conta), sem senha local; refresh cifrado s�
   const store2 = criarStore({ pastaBase: pasta, cofre: cofreFalso });
   const p2 = store2.abrir('MARIA.SILVA');
   assert.equal(p2.lerRefresh(), 'a'.repeat(64));
-  assert.deepEqual(store2.listarContas(), [{ usuario: 'Maria.Silva', nome: 'Lavanderia Boa Esperança', manterConectado: true }]);
+  assert.deepEqual(store2.listarContas(), [{ usuario: 'Maria.Silva', nome: 'Lavanderia Boa Esperança', manterConectado: true, pendentes: 0 }]);
   // Desligar: some do disco (a sessão aberta continua em memória).
   p2.definirManterConectado(false);
   p2.salvar();
   assert.equal(JSON.parse(fs.readFileSync(arquivo, 'utf8')).sessao, null);
   assert.equal(p2.lerRefresh(), 'a'.repeat(64));
-  assert.deepEqual(store2.listarContas(), [{ usuario: 'Maria.Silva', nome: 'Lavanderia Boa Esperança', manterConectado: false }]);
+  assert.deepEqual(store2.listarContas(), [{ usuario: 'Maria.Silva', nome: 'Lavanderia Boa Esperança', manterConectado: false, pendentes: 0 }]);
   assert.throws(() => store.abrir('../etc'), /Usuário inválido/);
   store.remover('maria.silva');
   assert.deepEqual(store.listarContas(), []);

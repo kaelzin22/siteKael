@@ -83,7 +83,8 @@ Erros: `{message, codigo, dados?}` — `dados` (congelado) traz os detalhes segu
 (`token_email`, `pedido_segredo`, `cadastro_id`) ficam no processo principal e **nunca** vão para a tela.
 
 Antes de abrir a conta:
-- `cc.contasSalvas()` → `[{usuario, nome, manterConectado}]`.
+- `cc.contasSalvas()` → `[{usuario, nome, manterConectado, pendentes}]` (QA 26: `pendentes` = alterações deste computador
+  que ainda não subiram; "Remover deste computador" avisa que elas ficam só no backup).
 - `cc.registrar({nome, usuario, senha, email, manterConectado?})` → `{etapa:'CODIGO_EMAIL', email_mascarado, expira_em}`.
 - `cc.confirmarCadastro({codigo})` → `EstadoLogin`. `cc.reenviarCodigoCadastro()` → `{email_mascarado, expira_em}`.
 - `cc.entrar({usuario, senha, manterConectado?})` → `EstadoLogin`, ou erro:
@@ -254,6 +255,13 @@ Dados locais: `userData/contas/<usuario>/dados.json`; backup em `Documentos/BN E
   junto nos próximos envios; campo que na nuvem está igual a uma delas conta como mudado só por ESTE computador (vale
   o valor atual dele). Corte novo nessa situação (sem `base`) passa a usar a versão enviada como `base`. Sem isso, a
   correção feita depois da resposta perdida sumia quando outro computador mudava outro campo do corte (QA 13).
+  QA 26: a versão enviada é guardada em `base.enviados` ANTES de cada envio (não só no erro): programa fechado/morto
+  com o envio no ar é o mesmo caso da resposta perdida.
+- **Retenção x computador parado (QA 26)**: `POST /v1/sync` de um corte que a nuvem não tem mais, com `rev` (já
+  recebido) ≤ `rev_minimo` da conta (faixa apagada pela retenção: lápide de mais de 13 meses ou saída de mais de 12),
+  responde `ignorada` com `atual` = lápide (`excluido: 1`): o app apaga a cópia dele. Antes o excluído voltava em todos.
+  Corte sem `rev` (novo, backup) continua entrando. A retenção LOCAL usa o relógio do computador, mas no máximo 1 dia
+  depois da emissão da licença guardada (horário da nuvem): relógio anos adiantado não apaga mais o histórico daqui.
 - **Ajustes de contrato da rodada de QA (dez/2026)**:
   - `POST /v1/conta/senha`: 10 senhas atuais erradas por sessão em 15 min → 429 `MUITAS_TENTATIVAS`. Trocar a senha também libera as vagas de uso dos computadores derrubados.
   - `GET /v1/sync?desde=N` com N maior que o `rev_atual` da conta (banco restaurado de backup) → `reset: true` e

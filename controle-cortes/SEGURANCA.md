@@ -99,7 +99,7 @@ Riscos que continuam (conhecidos e aceitos por enquanto):
   (`PAYMENT_AWAITING_CHARGEBACK_REVERSAL`) ou estorno negado (`PAYMENT_REFUND_DENIED`) devolvem o mês (uma vez) — cada
   um só desfaz o PRÓPRIO motivo (QA 25: estorno feito + contestação ganha não devolve o mês; aviso de contestação que
   chega depois da vitória não trava de novo); "recebimento em dinheiro desfeito" volta a valer quando a mesma cobrança é
-  paga de novo. `PAYMENT_RESTORED` (cobrança apagada restaurada, em aberto) não devolve nada. Limite: o computador que está aberto e **sem internet** só trava na próxima conexão ou quando a
+  paga de novo. `PAYMENT_RESTORED` (cobrança apagada restaurada, em aberto) não devolve nada. QA 26 (conferido contra um modelo independente das regras): o vencimento é refeito como se o pagamento estornado nunca tivesse entrado (meses pagos, mês devolvido e "+1 mês"/"definir vencimento" do admin, na ordem em que entraram) — mês que já tinha passado ou que o admin já tinha apagado não tira nada do que veio depois; a mensagem de estorno e o fim do teste grátis só quando o estorno tirou o acesso pago que a conta tinha; contestação ganha que chega antes de tudo fica guardada. Limite: o computador que está aberto e **sem internet** só trava na próxima conexão ou quando a
   licença dele vencer (no máximo o `pago_ate` que ele já tinha).
 - **Computador compartilhado (mesmo usuário do Windows)**: quem mexe nos arquivos da conta pode trocar o
   `senha_hash` do `dados.json` por um de senha que ele conhece, abrir a conta sem internet e, ao reconectar, a

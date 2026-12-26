@@ -175,7 +175,7 @@
     const mudouAparelho = 'aparelho' in s && chaveAp(s.aparelho) !== chaveAp(estado.login.aparelho);
     if (mudouAparelho) estado.login.aparelho = s.aparelho ? { ...s.aparelho } : null;
     const ca = estado.login.conta;
-    const mudouConta = !!(s.conta && ca && ['nome', 'status', 'pago_ate', 'dias_restantes', 'teste_ate', 'em_teste', 'teste_acabou', 'email_mascarado', 'email_verificado'].some((k) => s.conta[k] !== ca[k]));
+    const mudouConta = !!(s.conta && ca && ['nome', 'status', 'pago_ate', 'dias_restantes', 'teste_ate', 'em_teste', 'teste_acabou', 'estornado', 'email_mascarado', 'email_verificado'].some((k) => s.conta[k] !== ca[k]));
     if (mudouConta) Object.assign(ca, s.conta);
     if (estado.fase === 'pagamento') {
       const t = estado.telaCheia;

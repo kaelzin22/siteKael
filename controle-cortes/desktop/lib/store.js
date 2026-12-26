@@ -607,10 +607,12 @@ function criarStore({ pastaBase, cofre = null, relogio = () => new Date() }) {
           // senão entrar/remover recusam "~636f6e" como "Usuário inválido".
           const cod = /^~((?:[0-9a-f]{2})+)$/.exec(n);
           const u = cod ? Buffer.from(cod[1], 'hex').toString('utf8') : n;
-          lista.push({ usuario: u, nome: u, manterConectado: false });
+          lista.push({ usuario: u, nome: u, manterConectado: false, pendentes: 0 });
           continue;
         }
-        if (d) lista.push({ usuario: d.conta.usuario, nome: String(d.conta.nome || d.conta.usuario), manterConectado: !!(d.manterConectado && d.sessao && d.sessao.valor) });
+        // pendentes (QA 26): alterações feitas aqui que ainda não subiram (sem internet, sessão encerrada pela nuvem,
+        // pagamento vencido/estornado). "Remover deste computador" avisa: elas só existem aqui e no backup.
+        if (d) lista.push({ usuario: d.conta.usuario, nome: String(d.conta.nome || d.conta.usuario), manterConectado: !!(d.manterConectado && d.sessao && d.sessao.valor), pendentes: Array.isArray(d.outbox) ? d.outbox.length : 0 });
       }
       return lista.sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
     },

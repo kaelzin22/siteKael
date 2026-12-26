@@ -150,12 +150,12 @@ function contaDoPagamento(db, pagamento, cobranca) {
 }
 
 /**
- * Estorno/contestação do pagamento: tira o tempo que ELE deu, mesmo que não seja o último. Os pagamentos seguintes
- * que vinham "em cima" dele são recontados (cada um a partir do fim do anterior ou do dia em que foi pago, como no
- * crédito); um pagamento feito depois de um período vencido não perde nada (o mês estornado já tinha passado). Se o
- * admin mexeu no vencimento depois, tira os mesmos dias do vencimento atual (o mês dado pelo admin fica). Acabou o
- * acesso → conta travada na hora (licença nova já vencida, sync 402) com a mensagem de estorno. Um teste grátis em
- * andamento acaba junto (o estorno não "ressuscita" o teste).
+ * Estorno/contestação do pagamento: tira o tempo que ELE deu, mesmo que não seja o último. O vencimento é refeito como
+ * se ele nunca tivesse entrado (QA 26): os meses seguintes (pagos ou "+1 mês" do admin) são recontados, cada um a partir
+ * do maior entre o dia em que entrou e o fim do anterior; um mês que entrou depois de um período vencido não perde nada
+ * (o mês estornado já tinha passado); "definir vencimento" do admin perde só os dias deste pagamento que ela incluía.
+ * Acabou o acesso pago que a conta tinha → travada na hora (licença nova já vencida, sync 402) com a mensagem de estorno,
+ * e um teste grátis em andamento acaba junto (o estorno não deixa o teste "por baixo" do mês estornado).
  */
 function estornar(ctx, pagamentoId, pagamento, motivo) {
   const db = ctx.db;
@@ -188,36 +188,69 @@ function estornar(ctx, pagamentoId, pagamento, motivo) {
   if (!conta) return { ok: true, ignorado: true };
   const hoje = hojeBrasil(agora);
   const diaDe = (iso) => hojeBrasil(new Date(iso));
-  // Fim da conta antes deste pagamento ('' = não tinha; NULL = pagamento antigo: 1 mês antes do fim dele).
-  const antesP = reg.pago_ate_antes != null ? reg.pago_ate_antes || null : somarMeses(reg.pago_ate, -1);
-  const inicioP = antesP && antesP > diaDe(reg.pago_em) ? antesP : diaDe(reg.pago_em);
-  let fimOriginal = reg.pago_ate; // fim da corrente como estava
-  let fimNovo = antesP;           // fim da corrente sem este pagamento
-  let intacta = true;
-  const seguintes = db.prepare(`SELECT rowid AS rid, * FROM pagamentos WHERE conta_id = ? AND recebido = 1 AND estornado_em IS NULL
-                                AND (pago_em > ? OR (pago_em = ? AND rowid > ?)) ORDER BY pago_em, rowid`)
-    .all(reg.conta_id, reg.pago_em, reg.pago_em, reg.rid);
-  for (const q of seguintes) {
-    // Algo mudou o vencimento entre os dois (admin) ou pagamento antigo sem o "antes": para de recontar.
-    if (q.pago_ate_antes !== fimOriginal) { intacta = false; break; }
-    const base = fimNovo && fimNovo > diaDe(q.pago_em) ? fimNovo : diaDe(q.pago_em);
-    const fimQ = somarMeses(base, 1);
-    db.prepare('UPDATE pagamentos SET pago_ate_antes = ?, pago_ate = ? WHERE rowid = ?').run(fimNovo || '', fimQ, q.rid);
-    fimOriginal = q.pago_ate;
-    fimNovo = fimQ;
-  }
+  // QA 26: refaz a conta do zero com tudo o que mexeu no vencimento — os meses que valem (na ordem em que entraram:
+  // pagamento, ou estorno desfeito que creditou de novo) e as ações do admin (+1 mês, definir vencimento) — com e sem
+  // este pagamento. Antes era uma "corrente" de pagamentos que, quando o admin tinha mexido no meio, tirava um mês
+  // inteiro do vencimento atual: o estorno de um mês que já tinha passado (ou que o admin já tinha apagado) tirava o mês
+  // dado pelo admin ou um mês pago depois (cliente em dia travado com "Pagamento estornado"), e um mês devolvido
+  // depois perdia dias.
+  const creditoDe = (q) => q.creditado_em || q.pago_em;
+  const lerData = (j) => { try { const v = JSON.parse(j).pago_ate; return typeof v === 'string' ? v : null; } catch { return null; } };
+  const ops = [
+    ...db.prepare(`SELECT rowid AS rid, pagamento_id, pago_em, creditado_em FROM pagamentos
+                   WHERE conta_id = ? AND recebido = 1 AND estornado_em IS NULL`).all(reg.conta_id)
+      .map((q) => ({ em: creditoDe(q), ord: q.rid, pag: q.pagamento_id })),
+    ...db.prepare(`SELECT id, em, acao, antes, depois FROM acoes_admin WHERE conta_id = ? AND acao IN ('mais_um_mes', 'definir_vencimento')`)
+      .all(reg.conta_id)
+      .map((x) => ({ em: x.em, ord: x.id, mes: x.acao === 'mais_um_mes', antes: lerData(x.antes), data: lerData(x.depois) })),
+  ].sort((x, y) => (x.em < y.em ? -1 : x.em > y.em ? 1 : x.ord - y.ord));
+  /** Vencimento refeito sem o pagamento `sem` (e o fim de cada mês pago, para gravar). */
+  const refazer = (sem) => {
+    let fim = null;
+    const meses = new Map();
+    for (const op of ops) {
+      if (op.pag === sem) continue;
+      const dia = diaDe(op.em);
+      const base = fim && fim > dia ? fim : dia;
+      if (op.pag || op.mes) {
+        // pagamento ou "+1 mês" do admin: 1 mês a partir do maior entre o dia e o vencimento de então
+        const antes = fim;
+        fim = somarMeses(base, 1);
+        if (op.pag) meses.set(op.pag, { antes, fim });
+      } else if (op.data && op.data !== op.antes) {
+        // "definir vencimento": a data do admin — menos os dias que ela incluía e que agora sumiram (o que vinha pela
+        // frente naquele dia, até a data nova); o que já tinha passado ou ficou depois da data nova não conta.
+        const ate = op.antes && op.antes < op.data ? op.antes : op.data;
+        const sumiu = op.antes ? Math.max(0, diasEntre(base, ate)) : 0;
+        fim = somarDias(op.data, -sumiu);
+      }
+    }
+    return { fim, meses };
+  };
+  const comP = refazer(null);
+  const semP = refazer(pagamentoId);
   let novo;
-  if (intacta && conta.pago_ate === fimOriginal) novo = fimNovo;
-  else {
-    // O vencimento atual não é o fim da corrente (admin deu mês/definiu data depois): tira os dias que a corrente perdeu.
-    const dias = Math.max(0, diasEntre(fimNovo && fimNovo > inicioP ? fimNovo : inicioP, fimOriginal));
+  if (comP.fim === conta.pago_ate) {
+    novo = semP.fim;
+    for (const [id, m] of semP.meses) {
+      db.prepare('UPDATE pagamentos SET pago_ate_antes = ?, pago_ate = ? WHERE pagamento_id = ?').run(m.antes || '', m.fim, id);
+    }
+  } else {
+    // O refeito não bate com a conta (banco de antes da QA 24, sem o registro do admin; relógio do servidor que voltou):
+    // na dúvida, tira os dias que este pagamento somou quando entrou — nunca menos (nada de mês de graça).
+    const antesP = reg.pago_ate_antes != null ? reg.pago_ate_antes || null : somarMeses(reg.pago_ate, -1);
+    const inicio = diaDe(creditoDe(reg));
+    const dias = Math.max(0, diasEntre(antesP && antesP > inicio ? antesP : inicio, reg.pago_ate));
     novo = conta.pago_ate ? somarDias(conta.pago_ate, -dias) : null;
   }
   const status = conta.status === 'cancelada' ? 'cancelada' : novo && novo >= hoje ? conta.status : novo ? 'atrasada' : 'pendente';
+  // Mensagem de estorno (e fim do teste grátis em andamento) só quando ESTE estorno tirou o acesso pago que a conta tinha
+  // hoje. Se ainda há dias pagos, ao vencer é "venceu" normal. QA 26: se a conta já estava vencida (mês estornado já
+  // tinha passado), o estorno não tira nada — antes ele acabava com o teste grátis que o admin tinha dado depois, e
+  // também acabava com o teste quando ainda sobravam dias pagos (o teste sumia sem aviso).
+  const cortou = !!conta.pago_ate && conta.pago_ate >= hoje && !(novo && novo >= hoje);
   const t = conta.teste_ate ? Date.parse(conta.teste_ate) : NaN;
-  const testeAte = Number.isFinite(t) && t > agora.getTime() ? agoraIso : conta.teste_ate;
-  // Mensagem de estorno só quando o estorno tirou o acesso (se ainda há dias pagos, ao vencer é "venceu" normal).
-  const cortou = !(novo && novo >= hoje);
+  const testeAte = cortou && Number.isFinite(t) && t > agora.getTime() ? agoraIso : conta.teste_ate;
   db.prepare('UPDATE contas SET pago_ate = ?, status = ?, teste_ate = ?, estornado_em = CASE WHEN ? THEN ? ELSE estornado_em END WHERE id = ?')
     .run(novo, status, testeAte, cortou ? 1 : 0, agoraIso, reg.conta_id);
   db.prepare('UPDATE pagamentos SET estornado_em = ? WHERE pagamento_id = ?').run(agoraIso, pagamentoId);
@@ -231,10 +264,23 @@ function estornar(ctx, pagamentoId, pagamento, motivo) {
  * credita o mês de novo. Só se o MESMO motivo o tirou e nenhum outro continua valendo (QA 25: estorno feito + contestação
  * ganha não devolve o mês; o dinheiro já voltou para o cliente).
  */
-function desfazerEstorno(ctx, pagamentoId, motivo) {
+function desfazerEstorno(ctx, pagamentoId, motivo, pagamento = {}) {
   const db = ctx.db;
   const reg = db.prepare('SELECT * FROM pagamentos WHERE pagamento_id = ?').get(pagamentoId);
-  if (!reg) return { ok: true, ignorado: true };
+  if (!reg) {
+    // QA 26: contestação ganha ANTES de qualquer outro aviso deste pagamento (fila do Asaas fora de ordem): guarda a
+    // marca. Antes nada ficava anotado — o aviso de contestação atrasado travava o pagamento e quem pagou não liberava.
+    if (motivo === 'contestacao') {
+      const cobranca = db.prepare('SELECT conta_id, valor_centavos, forma, modo_teste FROM cobrancas WHERE id = ?').get(pagamentoId);
+      const contaId = contaDoPagamento(db, pagamento, cobranca);
+      if (contaId) {
+        db.prepare(`INSERT INTO pagamentos (pagamento_id, conta_id, pago_em, valor_centavos, forma, pago_ate, modo_teste, recebido, estorno_motivos)
+                    VALUES (?, ?, ?, ?, ?, '', ?, 0, ?)`)
+          .run(pagamentoId, contaId, ctx.agora().toISOString(), cobranca ? cobranca.valor_centavos : 0, cobranca ? cobranca.forma : '', cobranca && cobranca.modo_teste ? 1 : 0, CONTESTACAO_GANHA);
+      }
+    }
+    return { ok: true, ignorado: true };
+  }
   const motivos = lerMotivos(reg);
   const marca = motivo === 'contestacao' ? [CONTESTACAO_GANHA] : motivos.filter((m) => m === CONTESTACAO_GANHA);
   const tinha = ativos(motivos);
@@ -253,8 +299,8 @@ function desfazerEstorno(ctx, pagamentoId, motivo) {
   const antes = db.prepare('SELECT pago_ate FROM contas WHERE id = ?').get(reg.conta_id);
   if (!antes) return { ok: true, ignorado: true };
   const pagoAte = creditarMes(ctx, reg.conta_id);
-  db.prepare('UPDATE pagamentos SET estornado_em = NULL, pago_ate = ?, pago_ate_antes = ? WHERE pagamento_id = ?')
-    .run(pagoAte, antes.pago_ate || '', pagamentoId);
+  db.prepare('UPDATE pagamentos SET estornado_em = NULL, pago_ate = ?, pago_ate_antes = ?, creditado_em = ? WHERE pagamento_id = ?')
+    .run(pagoAte, antes.pago_ate || '', ctx.agora().toISOString(), pagamentoId);
   console.log(`[asaas] estorno do pagamento ${pagamentoId} desfeito: conta ${reg.conta_id} paga até ${pagoAte}.`);
   return { ok: true, pago_ate: pagoAte };
 }
@@ -276,7 +322,7 @@ function processarEventoPagamento(ctx, corpo) {
     db.prepare('INSERT INTO eventos_asaas (id, recebido_em) VALUES (?, ?)').run(eventoId, ctx.agora().toISOString());
     if (!pagamentoId) return { ok: true, ignorado: true };
     if (EVENTOS_ESTORNO.has(evento)) return estornar(ctx, pagamentoId, pagamento, MOTIVO_ESTORNO[evento]);
-    if (MOTIVO_DESFAZ[evento]) return desfazerEstorno(ctx, pagamentoId, MOTIVO_DESFAZ[evento]);
+    if (MOTIVO_DESFAZ[evento]) return desfazerEstorno(ctx, pagamentoId, MOTIVO_DESFAZ[evento], pagamento);
     if (!EVENTOS_PAGO.has(evento)) return { ok: true, ignorado: true };
     // CONFIRMED e RECEIVED chegam para o mesmo pagamento: credita uma vez só.
     const reg = db.prepare('SELECT recebido, estornado_em, estorno_motivos FROM pagamentos WHERE pagamento_id = ?').get(pagamentoId);
