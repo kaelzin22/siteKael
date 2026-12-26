@@ -20,9 +20,14 @@ const { fileURLToPath } = require('node:url');
 // SEGURANÇA: no app instalado (empacotado) a chave pública vem SÓ de dentro do instalador.
 // Se CC_LICENCA_PUBLICA ou a pasta de desenvolvimento valessem também em produção, qualquer cliente
 // poderia gerar o próprio par de chaves, assinar uma licença falsa e usar o app sem pagar.
-function estaEmpacotado() {
+// `app.isPackaged` só olha o NOME do executável (≠ "electron.exe"): renomear o "BN ESTOQUE.exe" instalado para
+// "electron.exe" (ou abrir o app.asar com o Electron baixado da internet) fazia o app instalado, sem mudar uma linha,
+// aceitar CC_LICENCA_PUBLICA — e uma licença assinada pela chave do próprio cliente. Código rodando de dentro de um
+// .asar é sempre o do instalador (pelo código-fonte nunca há .asar no caminho).
+function estaEmpacotado({ electron, dirname = __dirname } = {}) {
+  if (/\.asar(?:[\\/]|$)/i.test(dirname)) return true;
   try {
-    const electron = require('electron');
+    if (electron === undefined) electron = require('electron');
     return !!(electron && typeof electron === 'object' && electron.app && electron.app.isPackaged);
   } catch {
     return false;
@@ -98,4 +103,4 @@ function idDoAparelho(pasta) {
   return deviceId;
 }
 
-module.exports = { nuvemUrl, ARQUIVO_CHAVE, lerChavePublica, problemaUrlNuvem, ehArquivoDaTela, idDoAparelho, EMPACOTADO };
+module.exports = { nuvemUrl, ARQUIVO_CHAVE, lerChavePublica, problemaUrlNuvem, ehArquivoDaTela, idDoAparelho, EMPACOTADO, estaEmpacotado };
