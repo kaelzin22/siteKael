@@ -114,6 +114,8 @@ function lerArquivoBackup(caminho, agora = new Date()) {
     // Travado por outro programa ou arquivo do OneDrive ainda não baixado (sem internet).
     throw invalido('Não foi possível ler o arquivo (em uso por outro programa ou ainda não baixado do OneDrive). Tente de novo em instantes.');
   }
+  // Aberto e salvo no Bloco de Notas (ou outro editor do Windows): pode ganhar o BOM no início — o backup continua bom.
+  if (bruto.charCodeAt(0) === 0xfeff) bruto = bruto.slice(1);
   try { obj = JSON.parse(bruto); } catch { throw invalido('O arquivo não é um backup válido (JSON inválido).'); }
   if (!obj || typeof obj !== 'object' || obj.app !== 'controle-cortes') throw invalido('Esse arquivo não é um backup do BN ESTOQUE.');
   if (obj.versao !== VERSAO_BACKUP) throw invalido('Versão de backup não suportada.');

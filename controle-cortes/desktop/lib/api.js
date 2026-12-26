@@ -14,6 +14,18 @@ class ErroApp extends Error {
   }
 }
 
+const MSG_CERTIFICADO = 'Não foi possível fazer uma conexão segura com a nuvem do BN ESTOQUE (certificado de segurança '
+  + 'recusado). Confira se a data e a hora deste computador estão certas. Se estiver na rede de uma empresa, hotel ou '
+  + 'wi-fi público, tente outra rede. Nada foi enviado.';
+// Códigos do Node/OpenSSL para certificado inválido ou conexão TLS recusada (vêm em erro.cause, às vezes mais fundo).
+const REGEX_CERTIFICADO = /CERT|SELF_SIGNED|ISSUER|LEAF_SIGNATURE|ALTNAME|HOSTNAME_MISMATCH|^ERR_TLS_|^ERR_SSL_/;
+function erroDeCertificado(e) {
+  for (let x = e, i = 0; x && i < 5; x = x.cause, i++) {
+    if (typeof x.code === 'string' && REGEX_CERTIFICADO.test(x.code)) return true;
+  }
+  return false;
+}
+
 /** `recusar`: mensagem de erro — a nuvem não é usada (ex.: endereço sem HTTPS no app instalado; ver config.js). */
 /**
  * `timeoutSyncMs`: a sincronização baixa/sobe muito mais que as outras rotas — o reset (nuvem restaurada de um
@@ -38,7 +50,10 @@ function criarApi({ baseUrl, fetch = globalThis.fetch, timeoutMs = 8000, timeout
         body: corpo !== undefined ? JSON.stringify(corpo) : undefined,
         signal: AbortSignal.timeout(rota.startsWith('/v1/sync') ? Math.max(timeoutMs, timeoutSyncMs) : timeoutMs),
       });
-    } catch {
+    } catch (e) {
+      // Certificado recusado (QA 22): relógio do computador errado, wi-fi de hotel/empresa no meio, alguém se passando
+      // pela nuvem. Nada foi enviado. Antes aparecia "Sem internet" — com a internet funcionando no navegador.
+      if (erroDeCertificado(e)) throw new ErroApp(MSG_CERTIFICADO, 'NUVEM_INSEGURA');
       throw new ErroApp('Sem conexão com a internet (ou o servidor não respondeu).', 'SEM_INTERNET');
     }
     let dados;
@@ -69,4 +84,4 @@ function criarApi({ baseUrl, fetch = globalThis.fetch, timeoutMs = 8000, timeout
   return { chamar, baseUrl: base };
 }
 
-module.exports = { criarApi, ErroApp };
+module.exports = { criarApi, ErroApp, erroDeCertificado, MSG_CERTIFICADO };

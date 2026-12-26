@@ -613,6 +613,10 @@ quem os ignora) e decisões que não estavam escritas. Onde o resto do documento
   (sincronização, backup) continua aceitando qualquer data válida que já exista. `cortes.darBaixa` num corte que já
   saiu → `JA_SAIU`.
 - Uma licença nova recebida da nuvem (assinatura válida e emitida depois da guardada) zera o "maior horário visto".
-- Variáveis: `CC_NUVEM_URL` (padrão `http://localhost:3000`), `CC_LICENCA_PUBLICA` (só rodando pelo código-fonte).
+- Variáveis: `CC_NUVEM_URL` (padrão `http://localhost:3000`), `CC_LICENCA_PUBLICA` (as duas só rodando pelo
+  código-fonte). No app instalado (QA 22) o endereço vem de `desktop/lib/nuvem.json` (`npm run definir-nuvem https://...`).
+  Códigos locais novos: `NUVEM_INSEGURA` também para certificado recusado; `VERSAO_NOVA` (dados de uma versão mais nova
+  do programa — instalaram um instalador antigo por cima: o arquivo não é sobrescrito).
   Chave pública: `npm run copiar-chave` copia `nuvem/dados/licenca-publica.pem` para `desktop/lib/licenca-publica.pem`.
-- Rodar: `cd desktop && npm install && npm start`. Testes: `npm test`. Instalador Windows: `npm run dist:win`.
+- Rodar: `cd desktop && npm install && npm start`. Testes: `npm test`. Instalador Windows: `npm run copiar-chave <pem>`,
+  `npm run definir-nuvem https://...` e `npm run dist:win` (no Windows; no Linux o NSIS precisa do `wine`).

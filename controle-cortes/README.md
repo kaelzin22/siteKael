@@ -49,4 +49,6 @@ Veja o checklist do `SEGURANCA.md`. Os principais pontos:
 1. Hospedar a nuvem com **HTTPS** e disco persistente.
 2. **Trocar a senha do admin**, definindo `ADMIN_USUARIO` e `ADMIN_SENHA`.
 3. Gerar a chave de licença de produção e embutir a chave pública no programa (`npm run copiar-chave`).
-4. Gerar o instalador: `npm run dist:win`, de preferência com assinatura de código.
+4. Gravar o endereço da nuvem no programa: `npm run definir-nuvem https://<endereço da nuvem>`.
+5. Gerar o instalador (num PC Windows): `npm run dist:win`, de preferência com assinatura de código. Ele se recusa a
+   gerar sem a chave pública ou sem o endereço `https://`.

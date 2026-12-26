@@ -145,8 +145,13 @@ class ContaLocal {
   guardarRefresh(token) {
     this._refreshMem = token || null;
     if (!token || !this.dados.manterConectado) { this.dados.sessao = null; return; }
-    if (this.cofre && this.cofre.disponivel()) this.dados.sessao = { cifrado: true, valor: this.cofre.cifrar(token) };
-    else this.dados.sessao = { cifrado: false, valor: token };
+    let disponivel = false;
+    try { disponivel = !!(this.cofre && this.cofre.disponivel()); } catch { /* sem cofre */ }
+    if (!disponivel) { this.dados.sessao = { cifrado: false, valor: token }; return; }
+    // Cofre do sistema (DPAPI no Windows) falhou ao cifrar (perfil do Windows temporário/corrompido): antes o erro
+    // derrubava o login e cada sincronização ("Erro inesperado"). Agora a sessão segue só em memória — o "Manter
+    // conectado" não fica gravado (na próxima abertura a senha é pedida) e nunca vai para o disco sem cifrar.
+    try { this.dados.sessao = { cifrado: true, valor: this.cofre.cifrar(token) }; } catch { this.dados.sessao = null; }
   }
   /** Liga/desliga o "Manter conectado" (grava ou apaga o refresh token do disco; o da memória continua). */
   definirManterConectado(sim) {
@@ -561,8 +566,15 @@ function criarStore({ pastaBase, cofre = null, relogio = () => new Date() }) {
       }
       return null;
     }
+    let dados;
+    try { dados = JSON.parse(texto); } catch { return null; }
+    // Arquivo de uma versão MAIS NOVA do programa (QA 22: instalaram um instalador antigo por cima do novo): não é
+    // "arquivo estragado". Tratado como "não existe", entrar criava uma cópia vazia POR CIMA dele — e o que ainda não
+    // tinha subido para a nuvem se perdia.
+    if (estrito && dados && Number.isSafeInteger(dados.versao) && dados.versao > VERSAO) {
+      throw new ErroApp('Os dados desta conta neste computador são de uma versão mais nova do BN ESTOQUE. Instale a versão mais nova do programa para continuar.', 'VERSAO_NOVA');
+    }
     try {
-      const dados = JSON.parse(texto);
       if (!dados || dados.versao !== VERSAO || !dados.conta || typeof dados.conta.usuario !== 'string') return null;
       if (!Array.isArray(dados.perfis)) dados.perfis = [];
       // Versão antiga: apaga a senha guardada (não existe mais abrir sem internet) e a sessão gravada sem "Manter
@@ -623,7 +635,8 @@ function criarStore({ pastaBase, cofre = null, relogio = () => new Date() }) {
     remover(usuario) {
       const arquivo = arquivoDe(usuario);
       if (abertas.has(arquivo)) { abertas.get(arquivo).removida = true; abertas.delete(arquivo); }
-      fs.rmSync(path.dirname(arquivo), { recursive: true, force: true });
+      // Windows: antivírus/indexador segurando o dados.json por um instante (EBUSY/EPERM) — tenta de novo antes de desistir.
+      fs.rmSync(path.dirname(arquivo), { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     },
   };
 }

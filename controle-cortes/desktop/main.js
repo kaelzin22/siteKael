@@ -46,6 +46,8 @@ if (!app.requestSingleInstanceLock()) {
         sandbox: true,
         webSecurity: true,
         spellcheck: false,
+        // App instalado: sem DevTools (QA 22). Rodando pelo código-fonte continuam disponíveis.
+        devTools: !config.EMPACOTADO,
       },
     });
     janela.once('ready-to-show', () => janela.show());

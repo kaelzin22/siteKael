@@ -571,6 +571,7 @@
         await latencia(); exigirLicenca();
         const c = contaAtual(); nome = validarNomePerfil(nome);
         if (pin != null && !/^\d{6}$/.test(String(pin))) throw falha('O PIN precisa ter 6 números.', 'PIN_INVALIDO');
+        exigirInternet(); // como o app: criar/renomear/excluir perfil é feito na nuvem
         if (c.perfis.length >= LIMITE_PERFIS) throw falha('Sua conta já tem 3 perfis, que é o limite.', 'LIMITE_PERFIS');
         if (c.perfis.some((p) => norm(p.nome) === norm(nome))) throw falha('Já existe um perfil com esse nome.', 'PERFIL_EXISTE');
         const p = { id: uuid(), nome, criado_em: agoraIso(), pin: pin != null ? String(pin) : null, erros: 0, travado_ate: null }; c.perfis.push(p); return perfilPublico(p);
@@ -579,13 +580,14 @@
       async renomear(id, nome, prova) {
         await latencia(); exigirLicenca();
         const c = contaAtual(); nome = validarNomePerfil(nome);
+        exigirInternet();
         const p = c.perfis.find((x) => x.id === id); if (!p) throw falha('Perfil não encontrado.', 'NAO_ENCONTRADO');
         provaDoPerfil(c, p, prova, 'renomear um perfil com PIN');
         if (c.perfis.some((x) => x !== p && norm(x.nome) === norm(nome))) throw falha('Já existe um perfil com esse nome.', 'PERFIL_EXISTE');
         p.nome = nome; return { id: p.id, nome: p.nome };
       },
       async excluir(id, prova) {
-        await latencia(); exigirLicenca();
+        await latencia(); exigirLicenca(); exigirInternet();
         const c = contaAtual();
         const p = c.perfis.find((x) => x.id === id);
         if (!p) throw falha('Perfil não encontrado.', 'NAO_ENCONTRADO');
@@ -657,14 +659,15 @@
     },
     conta: {
       async mudarNome(nome) {
-        await latencia(); nome = String(nome || '').trim();
+        await latencia(); contaAtual(); exigirInternet(); // como o app: o nome e a senha da conta mudam na nuvem
+        nome = String(nome || '').trim();
         if (!nome) throw falha('Informe o nome da conta.', 'DADOS_INVALIDOS');
         if (nome.length > 80) throw falha('O nome da conta pode ter no máximo 80 caracteres.', 'DADOS_INVALIDOS');
         contaAtual().nome = nome; return { nome };
       },
       async mudarSenha({ atual, nova } = {}) {
         await espera(280);
-        const c = contaAtual();
+        const c = contaAtual(); exigirInternet();
         if (c.senha !== atual) throw falha('A senha atual está incorreta.', 'SENHA_INCORRETA');
         if (String(nova || '').length < 6) throw falha('A nova senha deve ter pelo menos 6 caracteres.', 'DADOS_INVALIDOS');
         c.senha = nova; return { ok: true };
@@ -791,7 +794,7 @@
     pagamento: {
       async estado() {
         await latencia();
-        const c = contaAtual();
+        const c = contaAtual(); exigirInternet(); // como o app: a situação vem da nuvem (a tela mostra o que sabe)
         const cob = cobranca && cobranca.usuario === c.usuario ? cobranca : null;
         return {
           status: statusEfetivo(c), pago_ate: c.pago_ate, dias_restantes: diasRestantes(c), licenca_ativa: ativa(c), ...camposTeste(c),
@@ -884,7 +887,7 @@
     admin: {
       // Só ver: computadores de um cliente.
       async aparelhos(conta_id) {
-        await espera(200);
+        await espera(200); contaAtual(); exigirInternet();
         if (!contaAtual().super_admin) throw falha('Acesso restrito.', 'PROIBIDO');
         const real = Object.values(contas).find((c) => c.id === conta_id);
         if (real) return { aparelhos: real.aparelhos.map((a) => copia(a)), bloqueados: copia(real.bloqueados), pedidos_pendentes: pendente && pendente.tipo === 'aprovacao' && pendente.usuario === real.usuario ? 1 : 0 };
@@ -893,12 +896,12 @@
         return { aparelhos: Array.from({ length: x.aparelhos }, (_, i) => ({ id: x.conta_id + '-' + i, nome: 'COMPUTADOR-' + (i + 1), so: 'Windows 11', principal: i === 0, em_uso: false, ultimo_acesso: x.ultimo_acesso })), bloqueados: [], pedidos_pendentes: 0 };
       },
       async clientes() {
-        await espera(200);
+        await espera(200); contaAtual(); exigirInternet();
         if (!contaAtual().super_admin) throw falha('Acesso restrito.', 'PROIBIDO');
         return [...Object.values(contas).filter((c) => !c.super_admin).map(clienteAdmin), ...contasFicticias.map(clienteAdmin)];
       },
       async acao(conta_id, { acao, senha, pago_ate, observacao, horas } = {}) {
-        await espera(300);
+        await espera(300); contaAtual(); exigirInternet();
         const adm = contaAtual();
         if (!adm.super_admin) throw falha('Acesso restrito.', 'PROIBIDO');
         const agora = Date.now();

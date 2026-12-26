@@ -108,7 +108,8 @@ function criarSincronizador({ chamar, conta, aoMudar = () => {}, antesDeSincroni
         // Sem .codigo = erro de disco (e.code) ou de programação (TypeError...): vira 'ERRO' na tela, e vai para o log.
         if (!e || !e.codigo) console.error('Falha na sincronização:', e && e.syscall ? e.code : e);
         estado.erro = e && e.codigo ? e.codigo : 'ERRO';
-        estado.online = estado.erro !== 'SEM_INTERNET';
+        // Certificado recusado / endereço inseguro (NUVEM_INSEGURA): a nuvem não foi alcançada — conta como sem conexão.
+        estado.online = estado.erro !== 'SEM_INTERNET' && estado.erro !== 'NUVEM_INSEGURA';
         if (estado.erro === 'ASSINATURA_INATIVA' && aoAssinaturaInativa) {
           try { await aoAssinaturaInativa(e); } catch { /* sem internet de novo, tenta no próximo ciclo */ }
         }

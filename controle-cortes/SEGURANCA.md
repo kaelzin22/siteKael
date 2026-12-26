@@ -176,9 +176,15 @@ Riscos que continuam (conhecidos e aceitos por enquanto):
   `https://` em domínios do Asaas (nunca repassar URL qualquer vinda da tela).
 - CSP restrita no `index.html` (`default-src 'self'`, sem `unsafe-inline`/`unsafe-eval`, sem scripts externos,
   `object-src`/`frame-src`/`base-uri`/`form-action` `'none'` — os dois últimos não são cobertos por `default-src`).
-- DevTools: sem menu no Windows não há atalho para abrir; mesmo aberto, só dá acesso ao mesmo `window.cc` da tela
-  (a lista fechada acima), nada além. O `renderer/mock-cc.js` vai no instalador mas não faz nada quando o preload
-  definiu `window.cc`.
+- DevTools: desligadas no app instalado (`devTools: false`, QA 22); pelo código-fonte continuam. Mesmo abertas, só
+  dariam acesso ao mesmo `window.cc` da tela (a lista fechada acima). O `renderer/mock-cc.js` (contas de exemplo, painel
+  Demonstração) **não vai no instalador** (QA 22): se o preload falhasse, a tela mostraria "Erro ao iniciar" em vez de um
+  programa falso que não grava nada.
+- **App instalado x ambiente (QA 22)**: o endereço da nuvem vem só de `desktop/lib/nuvem.json` (dentro do instalador);
+  `CC_NUVEM_URL` é ignorada. `NODE_TLS_REJECT_UNAUTHORIZED` é apagada ao iniciar (com `=0` posto no Windows para outro
+  programa, o app aceitava qualquer certificado). Fuses do Electron: `RunAsNode`, `NODE_OPTIONS` e `--inspect` desligados,
+  só carrega do `app.asar`, com conferência de integridade do `app.asar` no Windows. Certificado recusado (relógio errado,
+  wi-fi de hotel, alguém no meio) → `NUVEM_INSEGURA` com mensagem clara, nada enviado.
 - Tela não usa `innerHTML` com dados do usuário sem escapar (evita XSS por nome de cliente).
 
 ### 8. Servidor
@@ -289,15 +295,14 @@ Nunca no código, no Git, no app instalado ou em documentos.
 - [ ] Sem `SEGREDO_TOKENS`/`LICENCA_CHAVE_PRIVADA` a nuvem gera os dois em `DATA_DIR` (0600). Funciona, mas perder a
       pasta troca a chave da licença (todos os apps instalados deixam de aceitar licenças novas): prefira as variáveis,
       ou inclua `segredo-tokens.key` e `licenca-privada.pem` no backup seguro (separado do banco).
-- [ ] No app instalado, `CC_NUVEM_URL` deve ser `https://...`: com `http://` (fora `localhost`) o app
-      instalado **recusa** falar com a nuvem (erro `NUVEM_INSEGURA`; nem a senha sai do computador) —
-      `desktop/lib/config.js` (`problemaUrlNuvem`). Rodando pelo código-fonte qualquer endereço vale.
-      Decisão pendente do dono: hoje a URL vem só da variável de ambiente (padrão `http://localhost:3000`);
-      para o instalador é preciso embutir a URL de produção (ex.: um arquivo dentro do app, como a chave
-      pública) e, de preferência, ignorar `CC_NUVEM_URL` no app instalado.
-- [ ] Ao empacotar o Electron, desligar os "fuses" `RunAsNode`, `EnableNodeOptionsEnvironmentVariable`
-      e `EnableNodeCliInspectArguments` e ligar `EnableEmbeddedAsarIntegrityValidation`
-      (`@electron/fuses`) — dificulta rodar/alterar o código do app instalado.
+- [ ] **Endereço da nuvem no instalador** (QA 22): `npm run definir-nuvem https://<endereço da nuvem>` grava
+      `desktop/lib/nuvem.json`; o app instalado usa só ele (`CC_NUVEM_URL` vale só pelo código-fonte). Sem `https://`
+      (fora `localhost`) o app instalado **recusa** falar com a nuvem (`NUVEM_INSEGURA`; nem a senha sai do computador).
+      `npm run dist:win` **não gera** o instalador sem a chave pública, sem esse endereço `https://` ou com algo que
+      pareça segredo nos arquivos empacotados (`scripts/conferir-instalador.js`, gancho `beforePack`).
+- [x] Fuses do Electron (QA 22, `package.json` → `build.electronFuses`): `RunAsNode`, `EnableNodeOptionsEnvironmentVariable`
+      e `EnableNodeCliInspectArguments` desligados; `EnableEmbeddedAsarIntegrityValidation` e `OnlyLoadAppFromAsar`
+      ligados. Conferir no Windows de verdade que o programa abre (se não abrir, a integridade do asar é a primeira suspeita).
 - [ ] Atualizar Node e Electron regularmente (correções de segurança).
 - [ ] **Rotação de chaves**:
   - `SEGREDO_TOKENS`: trocar derruba todos os access tokens (os apps renovam sozinhos com o refresh).

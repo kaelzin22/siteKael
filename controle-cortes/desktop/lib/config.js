@@ -1,8 +1,9 @@
 'use strict';
 // Configuração do app desktop.
 //
-// URL da nuvem: variável de ambiente CC_NUVEM_URL (padrão http://localhost:3000). No app instalado só https://
-// (ou http://localhost) — ver problemaUrlNuvem.
+// URL da nuvem: rodando pelo código-fonte, variável de ambiente CC_NUVEM_URL (padrão http://localhost:3000). No app
+// INSTALADO (QA 22) vale SÓ o endereço embutido em desktop/lib/nuvem.json (`npm run definir-nuvem https://...` antes de
+// gerar o instalador); CC_NUVEM_URL é ignorada. Só https:// (ou http://localhost) — ver problemaUrlNuvem.
 //
 // Chave PÚBLICA da licença (Ed25519). Ordem de busca:
 //   1. arquivo apontado por CC_LICENCA_PUBLICA (caminho de um .pem)
@@ -35,7 +36,43 @@ function estaEmpacotado({ electron, dirname = __dirname } = {}) {
 }
 const EMPACOTADO = estaEmpacotado();
 
-const nuvemUrl = (process.env.CC_NUVEM_URL || 'http://localhost:3000').replace(/\/+$/, '');
+const ARQUIVO_NUVEM = path.join(__dirname, 'nuvem.json');
+const semBarraNoFim = (s) => { let t = String(s).trim(); while (t.endsWith('/')) t = t.slice(0, -1); return t; };
+
+/** Endereço da nuvem embutido no instalador ({"url": "https://..."}); '' se não há (ou está estragado). */
+function lerNuvemEmbutida(arquivo = ARQUIVO_NUVEM) {
+  try {
+    // Sem o BOM que o Bloco de Notas do Windows pode pôr no início (JSON.parse recusaria).
+    const d = JSON.parse(fs.readFileSync(arquivo, 'utf8').replace(/^\uFEFF/, ''));
+    return d && typeof d.url === 'string' ? semBarraNoFim(d.url) : '';
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * SEGURANÇA (QA 22): no app instalado o endereço vem SÓ de dentro do instalador. Antes o app instalado obedecia
+ * CC_NUVEM_URL (uma variável de ambiente qualquer o mandava para outra "nuvem", com a senha junto) e, sem ela, ia para
+ * http://localhost:3000 — o instalador gerado nunca falava com a nuvem de produção.
+ */
+function escolherNuvemUrl({ empacotado = EMPACOTADO, env = process.env, arquivo = ARQUIVO_NUVEM } = {}) {
+  if (empacotado) return lerNuvemEmbutida(arquivo);
+  return semBarraNoFim(env.CC_NUVEM_URL || 'http://localhost:3000');
+}
+
+/**
+ * Variáveis de ambiente que desligam a conferência do certificado HTTPS (QA 22). NODE_TLS_REJECT_UNAUTHORIZED=0 —
+ * às vezes posta "no Windows inteiro" para outro programa funcionar atrás de um proxy — fazia o app instalado aceitar
+ * qualquer certificado: num wi-fi público alguém no meio leria a senha e os tokens. No app instalado ela é apagada
+ * antes de qualquer conexão (o Node a lê a cada conexão).
+ */
+function protegerAmbiente({ empacotado = EMPACOTADO, env = process.env } = {}) {
+  if (!empacotado) return;
+  delete env.NODE_TLS_REJECT_UNAUTHORIZED;
+}
+protegerAmbiente();
+
+const nuvemUrl = escolherNuvemUrl();
 
 /**
  * No app instalado a nuvem tem de ser https:// (só o próprio computador — localhost — pode ser http).
@@ -45,13 +82,14 @@ const nuvemUrl = (process.env.CC_NUVEM_URL || 'http://localhost:3000').replace(/
  */
 function problemaUrlNuvem(url, { empacotado = EMPACOTADO } = {}) {
   if (!empacotado) return null;
+  if (!url) return 'Este programa foi instalado sem o endereço da nuvem. Fale com o suporte do BN ESTOQUE.';
   let u;
   try { u = new URL(url); } catch { return 'Endereço da nuvem inválido. Fale com o suporte do BN ESTOQUE.'; }
   if (u.protocol === 'https:') return null;
   if (u.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname)) return null;
   return 'Endereço da nuvem sem HTTPS (conexão insegura). Fale com o suporte do BN ESTOQUE.';
 }
-if (problemaUrlNuvem(nuvemUrl)) console.warn('AVISO: CC_NUVEM_URL precisa usar https:// no app instalado; o app não vai falar com a nuvem.');
+if (problemaUrlNuvem(nuvemUrl)) console.warn('AVISO: o app instalado precisa do endereço https:// da nuvem em lib/nuvem.json (npm run definir-nuvem); o app não vai falar com a nuvem.');
 const ARQUIVO_CHAVE = path.join(__dirname, 'licenca-publica.pem');
 const CHAVE_DEV = path.join(__dirname, '..', '..', 'nuvem', 'dados', 'licenca-publica.pem');
 
@@ -103,4 +141,4 @@ function idDoAparelho(pasta) {
   return deviceId;
 }
 
-module.exports = { nuvemUrl, ARQUIVO_CHAVE, lerChavePublica, problemaUrlNuvem, ehArquivoDaTela, idDoAparelho, EMPACOTADO, estaEmpacotado };
+module.exports = { nuvemUrl, ARQUIVO_NUVEM, lerNuvemEmbutida, escolherNuvemUrl, protegerAmbiente, ARQUIVO_CHAVE, lerChavePublica, problemaUrlNuvem, ehArquivoDaTela, idDoAparelho, EMPACOTADO, estaEmpacotado };

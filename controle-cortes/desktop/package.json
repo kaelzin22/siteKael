@@ -10,6 +10,8 @@
     "start": "electron .",
     "test": "node --no-warnings --test test/*.test.js",
     "copiar-chave": "node scripts/copiar-chave-publica.js",
+    "definir-nuvem": "node scripts/definir-nuvem.js",
+    "conferir-instalador": "node scripts/conferir-instalador.js",
     "dist:win": "electron-builder --win nsis",
     "dist:dir": "electron-builder --dir"
   },
@@ -29,8 +31,17 @@
       "preload.js",
       "lib/**",
       "renderer/**",
-      "package.json"
+      "package.json",
+      "!renderer/mock-cc.js"
     ],
+    "beforePack": "scripts/conferir-instalador.js",
+    "electronFuses": {
+      "runAsNode": false,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "enableEmbeddedAsarIntegrityValidation": true,
+      "onlyLoadAppFromAsar": true
+    },
     "win": {
       "target": "nsis",
       "icon": "build/icon.ico"
