@@ -13,6 +13,11 @@ Lista combinada com o dono do produto. Quando começarmos a parte do servidor, s
    - A senha vai **só no painel da hospedagem** (variável de ambiente), nunca no código nem no GitHub.
    - Testar o primeiro envio de verdade (o ambiente de desenvolvimento não alcança o servidor de e-mail do Google).
    - Futuro opcional: domínio próprio (ex.: `bnestoque.com.br`, ~R$ 40/ano) para enviar de `nao-responda@...`.
-3. **Pagamento: Asaas** — o dono cria a conta e passa a chave; ligar Pix e boleto reais (`ASAAS_API_KEY`).
+3. **Pagamento: Asaas** — ligar Pix e boleto reais (`ASAAS_API_KEY`).
+   - **Não criar cobranças nem clientes à mão no painel do Asaas**: a nuvem cadastra o cliente e gera a cobrança
+     sozinha quando ele clica em "Pagar agora" (`nuvem/lib/pagamento/asaas.js`).
+   - Do Asaas só precisa: conta aprovada, **chave de API** (Integrações → Chave de API; vai só no painel da
+     hospedagem) e o **webhook** apontando para `https://<nuvem>/v1/webhooks/asaas` com o token secreto.
+   - Testar antes no **Sandbox** do Asaas (conta separada, sem dinheiro de verdade).
 4. **Instalador do programa** com o endereço da nuvem de produção embutido; assinatura de código e "fuses" do Electron
    (ver `SEGURANCA.md`).
