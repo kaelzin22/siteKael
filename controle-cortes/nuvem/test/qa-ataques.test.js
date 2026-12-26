@@ -77,7 +77,7 @@ test('admin: vencimento muito distante é recusado (senão +1 mês gera data inv
   assert.equal(r.status, 200);
   r = await n.acaoAdmin(s.conta.id, { acao: 'mais_um_mes' }, adm);
   assert.equal(r.status, 200);
-  assert.equal(r.dados.pago_ate, '3000-01-31');
+  assert.equal(r.dados.pago_ate, '3000-01-30'); // +30 dias (QA 27)
   assert.equal(r.dados.licenca_ativa, true);
   assert.equal(r.dados.status, 'ativa');
 });

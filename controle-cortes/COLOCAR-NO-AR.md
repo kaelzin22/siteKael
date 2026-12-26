@@ -140,8 +140,15 @@ npm run dist:win
    confirmar no painel). Em até 1 minuto o programa sai da tela de pagamento sozinho. Se não sair: Asaas → Webhooks →
    ver o envio (resposta 401 = token diferente; outro nome de evento = avisar o programador).
 4. Em outro computador, entrar com a mesma conta → e-mail "Um computador novo..." → Permitir → abre e mostra os mesmos
-   cortes. No 1º computador: Configurações → Computadores → **Bloquear** o 2º → ele fecha a conta.
-5. Fazer o "Teste no Windows" (fim desta página) com este instalador.
+   produtos. No 1º computador: Configurações → Computadores → **Bloquear** o 2º → ele fecha a conta.
+5. **Estornos** (ainda no Sandbox, gerando uma cobrança nova e pagando como no item 3 para cada teste):
+   - **Reembolso parcial** (ex.: devolver R$ 10,00): a conta **continua liberada**. Se o programa bloquear por um
+     instante ("Pagamento estornado") e liberar sozinho em até 1 minuto, está certo (o Asaas às vezes avisa "estorno em
+     processamento" antes). Se ficar bloqueada: Asaas → Webhooks → anotar a ordem dos eventos e avisar o programador.
+   - **Reembolso total**: em até 1 minuto o programa mostra "Pagamento estornado. Para continuar usando, faça um novo
+     pagamento." e, na aba Clientes do admin, a conta aparece como **Estornado**.
+   - Clicar **Pagar** duas vezes seguidas sem pagar: aparece **o mesmo Pix** (não cria duas cobranças no Asaas).
+6. Fazer o "Teste no Windows" (fim desta página) com este instalador.
 
 ## Passo 8 — Virar para o Asaas de verdade (15 min)
 
@@ -175,7 +182,7 @@ npm run dist:win
 ## Backup e nuvem fora do ar
 
 - **Backup**: a Render tira uma "foto" (snapshot) do disco **todo dia** e guarda por pelo menos 7 dias (aba **Disks** →
-  Snapshots; confirmar no painel). O disco tem tudo: clientes, cortes, pagamentos **e a chave da licença**.
+  Snapshots; confirmar no painel). O disco tem tudo: clientes, produtos, pagamentos **e a chave da licença**.
   - **Nunca** apagar o disco nem o serviço. Perder a chave = todos os programas instalados param de aceitar licenças.
   - Uma vez por mês, pedir ao programador uma cópia de `/var/data` guardada fora da Render (pelo Shell/SSH da Render).
   - Restaurar um snapshot **volta tudo** para aquele dia (o que foi feito depois se perde): só em caso de desastre.

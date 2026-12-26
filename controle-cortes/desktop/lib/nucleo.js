@@ -611,7 +611,11 @@ function criarNucleo({
     const conta = store.abrir(r.conta.usuario) || store.criar(r.conta.usuario);
     conta.dados.manterConectado = !!manterConectado;
     aplicarRespostaNuvem(conta, r); // guarda o refresh token (no disco só com "Manter conectado"), licença, perfis...
-    return ativar(conta, { accessToken: r.access_token });
+    const est = ativar(conta, { accessToken: r.access_token });
+    // QA 27: o arquivo desta conta estava estragado — a cópia dele foi guardada (store.criar) e os dados voltam da nuvem.
+    // A tela avisa uma vez.
+    if (conta.recuperada) { est.dadosRecuperados = true; conta.recuperada = null; }
+    return est;
   }
 
   /** Esquece a sessão deste computador nesta conta (token, "Manter conectado" e licença). */

@@ -114,7 +114,7 @@ test('online: o app trava no instante exato do fim do teste, com a mensagem do t
   await A.nucleo.sync.agora();
   await m.rel.avancar(1000); // (relógio falso parado: a licença nova precisa ser emitida depois da guardada)
   const r = await A.nucleo.pagamento.simular();
-  assert.equal(r.pago_ate, '2027-01-27', 'mês contado do dia do pagamento (27/12), sem somar o teste');
+  assert.equal(r.pago_ate, '2027-01-26', '30 dias contados do dia do pagamento (27/12), sem somar o teste');
   const liberado = await A.nucleo.estadoLogin();
   assert.equal(liberado.precisaPagar, false);
   assert.equal(liberado.conta.teste_acabou, false);
@@ -161,7 +161,7 @@ test('sem internet: a licença do teste vale até teste_ate e depois trava (mens
   const pg = await A.nucleo.pagamento.simular();
   est = await A.nucleo.estadoLogin();
   assert.equal(est.precisaPagar, false);
-  assert.equal(pg.pago_ate, '2027-01-28');
+  assert.equal(pg.pago_ate, '2027-01-27'); // 28/12 + 30 dias
   await A.nucleo.perfis.escolher(est.perfis[0].id);
   assert.equal((await A.nucleo.sync.agora()).erro, null);
   const B = m.computador('PC-B');

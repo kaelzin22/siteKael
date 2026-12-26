@@ -22,6 +22,7 @@
   // Sincronização recusada pelo certificado (NUVEM_INSEGURA — QA 23): a internet pode estar funcionando; dizer só
   // "Sem internet" confundia (relógio do computador errado, wi-fi de hotel/empresa).
   const MSG_SYNC_INSEGURA = 'Sem conexão segura com a nuvem (certificado de segurança recusado). Confira se a data e a hora deste computador estão certas ou tente outra rede. As alterações ficam guardadas neste computador.';
+  const MSG_DADOS_RECUPERADOS = 'Os dados desta conta neste computador estavam danificados. Guardamos uma cópia do arquivo antigo e os seus dados vão voltar da nuvem agora. O que ainda não tinha sido enviado pode estar no backup (Documentos > BN Estoque).';
 
   // Troca de tela cheia: desmonta a anterior (timers, ouvintes).
   function trocarFase(fase, controle) {
@@ -47,9 +48,12 @@
     estado.login = est;
     estado.aba = 'home';
     // Já pagou antes (tem pago_ate): é vencimento ("Sua assinatura venceu"), não ativação.
-    if (est.precisaPagar && !ehAdmin()) return mostrarPagamento({ novaConta: !!opcoes.novaConta, venceu: !opcoes.novaConta && !!(est.conta && est.conta.pago_ate) });
-    if (est.limiteEmUso && !ehAdmin()) return mostrarLimiteUso();
-    mostrarEscolherPerfil();
+    if (est.precisaPagar && !ehAdmin()) mostrarPagamento({ novaConta: !!opcoes.novaConta, venceu: !opcoes.novaConta && !!(est.conta && est.conta.pago_ate) });
+    else if (est.limiteEmUso && !ehAdmin()) mostrarLimiteUso();
+    else mostrarEscolherPerfil();
+    // QA 27: o arquivo desta conta neste computador estava estragado (cópia guardada; os dados voltam da nuvem). Depois
+    // de trocar de tela (a troca fecha os modais).
+    if (est.dadosRecuperados) UI.avisoModal({ titulo: 'Dados deste computador recuperados', icone: 'info', mensagem: MSG_DADOS_RECUPERADOS });
   }
 
   // 3 computadores já estão usando a conta: espera uma vaga (a tela libera sozinha).

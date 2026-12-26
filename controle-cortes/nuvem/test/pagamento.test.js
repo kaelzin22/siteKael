@@ -4,7 +4,9 @@ const assert = require('node:assert/strict');
 const { subirNuvem } = require('./ajuda');
 const fs = require('node:fs');
 const path = require('node:path');
-const { hojeBrasil, somarMeses, somarDias } = require('../lib/util');
+const { hojeBrasil, somarDias } = require('../lib/util');
+// QA 27 (decisão do dono): cada mensalidade/"+1 mês" = 30 dias exatos.
+const mensal = (data, n) => somarDias(data, 30 * n);
 const { cpfValido, cnpjValido } = require('../lib/pagamento');
 const { verificarLicenca } = require('../lib/licenca');
 
@@ -62,7 +64,7 @@ test('pagamento em modo teste e webhook do Asaas', async (t) => {
     const pid = cob.dados.cobranca_id;
     let r = await webhook({ id: 'evt_a', event: 'PAYMENT_CONFIRMED', payment: { id: pid } });
     assert.equal(r.status, 200);
-    const esperado = somarMeses(hojeBrasil(), 1);
+    const esperado = mensal(hojeBrasil(), 1);
     let eu = await n.chamar('GET', '/v1/eu', { token: s.access_token });
     assert.equal(eu.dados.conta.status, 'ativa');
     assert.equal(eu.dados.conta.pago_ate, esperado);
@@ -77,14 +79,14 @@ test('pagamento em modo teste e webhook do Asaas', async (t) => {
     // outro pagamento (por externalReference) soma mais um mês a partir do pago_ate
     await webhook({ id: 'evt_c', event: 'PAYMENT_RECEIVED', payment: { id: 'pay_outro', value: 89.9, externalReference: s.conta.id } });
     eu = await n.chamar('GET', '/v1/eu', { token: s.access_token });
-    assert.equal(eu.dados.conta.pago_ate, somarMeses(esperado, 1));
+    assert.equal(eu.dados.conta.pago_ate, mensal(esperado, 1));
     // eventos desconhecidos são aceitos e ignorados
     r = await webhook({ id: 'evt_d', event: 'PAYMENT_CREATED', payment: { id: 'pay_z' } });
     assert.equal(r.dados.ignorado, true);
     // histórico de pagamentos recebidos (mais recente primeiro), sem repetidos
     const est = await n.chamar('GET', '/v1/pagamento', { token: s.access_token });
     assert.equal(est.dados.historico.length, 2);
-    assert.deepEqual(Object.keys(est.dados.historico[0]).sort(), ['estornado', 'forma', 'pago_em', 'referencia', 'valor_centavos']);
+    assert.deepEqual(Object.keys(est.dados.historico[0]).sort(), ['estornado', 'forma', 'pago_em', 'reembolso_parcial', 'referencia', 'valor_centavos']);
     assert.deepEqual(est.dados.historico.map((h) => h.referencia).sort(), [pid, 'pay_outro'].sort());
     assert.equal(est.dados.historico.find((h) => h.referencia === pid).forma, 'PIX');
     assert.equal(est.dados.historico.find((h) => h.referencia === pid).valor_centavos, 8990);
@@ -99,7 +101,7 @@ test('pagamento em modo teste e webhook do Asaas', async (t) => {
     const cob = await n.chamar('POST', '/v1/pagamento', { token: s.access_token, corpo: { forma: 'BOLETO', cpf_cnpj: CPF, nome: 'Fulano' } });
     let r = await n.chamar('POST', '/v1/pagamento/simular', { token: s.access_token });
     assert.equal(r.status, 200);
-    assert.equal(r.dados.pago_ate, somarMeses(hojeBrasil(), 1));
+    assert.equal(r.dados.pago_ate, mensal(hojeBrasil(), 1));
     // liberado na hora: sync, /v1/eu e licença nova
     assert.equal((await n.chamar('GET', '/v1/sync?desde=0', { token: s.access_token })).status, 200);
     const eu = await n.chamar('GET', '/v1/eu', { token: s.access_token });
@@ -113,7 +115,7 @@ test('pagamento em modo teste e webhook do Asaas', async (t) => {
     assert.equal(r.dados.repetido, true);
     // sem cobrança aberta, a simulação cria uma de teste e credita mais um mês
     r = await n.chamar('POST', '/v1/pagamento/simular', { token: s.access_token });
-    assert.equal(r.dados.pago_ate, somarMeses(hojeBrasil(), 2));
+    assert.equal(r.dados.pago_ate, mensal(hojeBrasil(), 2));
     assert.equal((await n.chamar('GET', '/v1/pagamento', { token: s.access_token })).dados.historico.length, 2);
     // sem sessão não simula; admin não paga
     assert.equal((await n.chamar('POST', '/v1/pagamento/simular')).status, 401);

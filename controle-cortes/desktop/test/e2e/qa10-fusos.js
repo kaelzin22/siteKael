@@ -4,7 +4,7 @@
 //  - o campo de data (dd/mm/aaaa) aceita a data digitada em UTC+14 (Kiritimati), UTC+13 (Auckland no verão),
 //    UTC−12 e Brasília (antes, "T12:00 local" virava outro dia em UTC e toda data digitada era "inválida");
 //  - corte lançado com data digitada entra com essa data;
-//  - admin "+1 mês" em conta paga até 31/01: a mensagem e o resultado batem com a nuvem (28/02, último dia do mês);
+//  - admin "+1 mês" em conta paga até 31/01: a mensagem e o resultado batem com a nuvem (QA 27: +30 dias → 02/03);
 //  - computador em Manaus (UTC−4): às 00:30 de Brasília (23:30 local) a lista de Clientes aberta já conta o dia novo.
 // Rodar: cd desktop && node test/e2e/qa10-fusos.js
 const fs = require('node:fs');
@@ -88,7 +88,7 @@ async function entrar(page, usuario = null, senha = '123456') {
       await page.keyboard.press('Enter');
       await page.clock.runFor(1500);
       const depois = await page.evaluate(() => document.querySelector('.tabela-linha[data-conta="c5"] .cel-2l strong').textContent);
-      R[/28\/02\/2027/.test(msg) && depois === '28/02/2027' ? 'ok' : 'bug'](`+1 mês a partir de 31/01/2027: mensagem "${msg.slice(0, 60)}…", ficou ${depois} (a nuvem dá 28/02/2027)`);
+      R[/02\/03\/2027/.test(msg) && depois === '02/03/2027' ? 'ok' : 'bug'](`+1 mês (30 dias) a partir de 31/01/2027: mensagem "${msg.slice(0, 60)}…", ficou ${depois} (a nuvem dá 02/03/2027)`);
       await ctx.close();
     }
 

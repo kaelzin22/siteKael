@@ -547,6 +547,38 @@ class ContaLocal {
   }
 }
 
+// QA 27: arquivo da conta que não pôde ser lido/entendido (defeito no disco, arquivo cortado, lixo) é guardado ao lado
+// como "dados.json.corrompido-<data-hora>" ANTES de a cópia nova (que vem da nuvem) ser gravada por cima. Só as 3 mais
+// novas ficam (cada uma tem o tamanho do arquivo inteiro).
+const PREFIXO_CORROMPIDO = 'dados.json.corrompido-';
+const MAX_CORROMPIDOS = 3;
+const carimboArquivo = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}_`
+  + `${String(d.getHours()).padStart(2, '0')}-${String(d.getMinutes()).padStart(2, '0')}-${String(d.getSeconds()).padStart(2, '0')}`;
+
+/** Guarda o arquivo danificado ao lado (renomeia; sem conseguir, copia). → nome da cópia. Falhou: erro (não grava nada). */
+function guardarCorrompido(arquivo, agora) {
+  const pasta = path.dirname(arquivo);
+  const base = PREFIXO_CORROMPIDO + carimboArquivo(agora);
+  let nome = base;
+  for (let i = 2; fs.existsSync(path.join(pasta, nome)); i++) nome = `${base}-${i}`;
+  const destino = path.join(pasta, nome);
+  try {
+    renomearComInsistencia(arquivo, destino);
+  } catch {
+    try { fs.copyFileSync(arquivo, destino, fs.constants.COPYFILE_EXCL); } catch {
+      throw new ErroApp('Os dados desta conta neste computador estão danificados e não foi possível guardar uma cópia deles. Feche outros programas e tente de novo.', 'ARQUIVO_OCUPADO');
+    }
+  }
+  // Só as 3 cópias mais novas (o nome tem a data e a hora: ordem do nome = ordem em que foram guardadas).
+  try {
+    const copias = fs.readdirSync(pasta).filter((n) => n.startsWith(PREFIXO_CORROMPIDO)).sort();
+    for (const velho of copias.slice(0, Math.max(0, copias.length - MAX_CORROMPIDOS))) {
+      try { fs.unlinkSync(path.join(pasta, velho)); } catch { /* tenta na próxima */ }
+    }
+  } catch { /* tenta na próxima */ }
+  return nome;
+}
+
 function criarStore({ pastaBase, cofre = null, relogio = () => new Date() }) {
   const pastaContas = path.join(pastaBase, 'contas');
   const arquivoDe = (usuario) => path.join(pastaContas, nomePasta(usuario), 'dados.json');
@@ -555,27 +587,35 @@ function criarStore({ pastaBase, cofre = null, relogio = () => new Date() }) {
   /**
    * `estrito`: arquivo que existe mas não pôde ser LIDO (travado por antivírus/OneDrive, sem permissão) é erro —
    * tratar como "não existe" criaria uma cópia vazia por cima dele, perdendo cortes ainda não enviados.
+   * `info.danificado` (QA 27): o arquivo existe mas está estragado (defeito no disco, cortado, lixo, formato errado) —
+   * `criar` guarda uma cópia dele antes de gravar a conta nova. Versão mais nova NÃO é "danificado".
    */
-  function ler(arquivo, estrito = false) {
+  function ler(arquivo, estrito = false, info = {}) {
     let texto;
     try {
       texto = fs.readFileSync(arquivo, 'utf8');
     } catch (e) {
+      // Defeito no disco (EIO): não é "em uso" — a pessoa ficava presa para sempre. Vira "danificado" (cópia + nuvem).
+      if (e.code === 'EIO') { info.danificado = true; return null; }
       if (estrito && e.code !== 'ENOENT' && e.code !== 'ENOTDIR') {
         throw new ErroApp('Não foi possível abrir os dados desta conta neste computador (o arquivo está em uso por outro programa ou sem permissão). Feche outros programas e tente de novo.', 'ARQUIVO_OCUPADO');
       }
       return null;
     }
     let dados;
-    try { dados = JSON.parse(texto); } catch { return null; }
+    try { dados = JSON.parse(texto); } catch { info.danificado = true; return null; }
     // Arquivo de uma versão MAIS NOVA do programa (QA 22: instalaram um instalador antigo por cima do novo): não é
     // "arquivo estragado". Tratado como "não existe", entrar criava uma cópia vazia POR CIMA dele — e o que ainda não
     // tinha subido para a nuvem se perdia.
-    if (estrito && dados && Number.isSafeInteger(dados.versao) && dados.versao > VERSAO) {
+    const maisNova = !!dados && Number.isSafeInteger(dados.versao) && dados.versao > VERSAO;
+    if (estrito && maisNova) {
       throw new ErroApp('Os dados desta conta neste computador são de uma versão mais nova do BN ESTOQUE. Instale a versão mais nova do programa para continuar.', 'VERSAO_NOVA');
     }
     try {
-      if (!dados || dados.versao !== VERSAO || !dados.conta || typeof dados.conta.usuario !== 'string') return null;
+      if (!dados || dados.versao !== VERSAO || !dados.conta || typeof dados.conta.usuario !== 'string') {
+        if (!maisNova) info.danificado = true;
+        return null;
+      }
       if (!Array.isArray(dados.perfis)) dados.perfis = [];
       // Versão antiga: apaga a senha guardada (não existe mais abrir sem internet) e a sessão gravada sem "Manter
       // conectado" (ela nem vale mais: computadores de antes da aprovação por e-mail precisam ser aprovados).
@@ -587,6 +627,7 @@ function criarStore({ pastaBase, cofre = null, relogio = () => new Date() }) {
       if (!dados.excluidos || typeof dados.excluidos !== 'object' || Array.isArray(dados.excluidos)) dados.excluidos = {};
       return dados;
     } catch {
+      info.danificado = true;
       return null;
     }
   }
@@ -629,8 +670,15 @@ function criarStore({ pastaBase, cofre = null, relogio = () => new Date() }) {
     },
     criar(usuario) {
       const arquivo = arquivoDe(usuario);
+      // QA 27: o arquivo que está lá não abriu (estragado): PRIMEIRO guarda uma cópia, depois a conta nova pode gravar.
+      // Versão mais nova / arquivo em uso: `ler` dá erro e nada é mexido aqui (quem chama já recusou abrir).
+      const info = {};
+      try { ler(arquivo, true, info); } catch { /* não é "danificado" */ }
+      const copia = info.danificado ? guardarCorrompido(arquivo, relogio()) : null;
       if (abertas.has(arquivo)) abertas.get(arquivo).removida = true; // a cópia antiga não grava mais
       const conta = new ContaLocal(arquivo, dadosVazios(usuario), cofre, relogio);
+      // A tela avisa uma vez ("os dados deste computador estavam danificados; guardamos uma cópia; voltam da nuvem").
+      if (copia) conta.recuperada = { copia };
       abertas.set(arquivo, conta);
       return conta;
     },

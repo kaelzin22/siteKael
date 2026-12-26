@@ -2,7 +2,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { subirNuvem, novoCorte } = require('./ajuda');
-const { hojeBrasil, somarMeses, somarDias } = require('../lib/util');
+const { hojeBrasil, somarDias } = require('../lib/util');
+// QA 27 (decisão do dono): cada mensalidade/"+1 mês" = 30 dias exatos.
+const mensal = (data, n) => somarDias(data, 30 * n);
 
 test('painel do super admin (aba Clientes)', async (t) => {
   const n = await subirNuvem();
@@ -53,11 +55,11 @@ test('painel do super admin (aba Clientes)', async (t) => {
     let r = await acao({ acao: 'mais_um_mes' });
     assert.equal(r.status, 200);
     assert.equal(r.dados.status, 'ativa');
-    assert.equal(r.dados.pago_ate, somarMeses(hoje, 1));
+    assert.equal(r.dados.pago_ate, mensal(hoje, 1));
     assert.equal(r.dados.licenca_ativa, true);
     assert.ok(r.dados.dias_restantes >= 28);
     r = await acao({ acao: 'mais_um_mes' });
-    assert.equal(r.dados.pago_ate, somarMeses(hoje, 2), 'soma a partir do pago_ate quando ainda está em dia');
+    assert.equal(r.dados.pago_ate, mensal(hoje, 2), 'soma a partir do pago_ate quando ainda está em dia');
 
     await n.chamar('POST', '/v1/sync', { token: s.access_token, corpo: { mudancas: [novoCorte()] } });
     await n.criarPerfil(s, 'Maria');
@@ -87,13 +89,13 @@ test('painel do super admin (aba Clientes)', async (t) => {
     assert.equal(r.dados.licenca_ativa, false);
     // bloqueada + definir vencimento futuro continua bloqueada
     await acao({ acao: 'bloquear' });
-    r = await acao({ acao: 'definir_vencimento', pago_ate: somarMeses(hoje, 1) });
+    r = await acao({ acao: 'definir_vencimento', pago_ate: mensal(hoje, 1) });
     assert.equal(r.dados.status, 'cancelada');
     r = await acao({ acao: 'desbloquear' });
     assert.equal(r.dados.status, 'ativa');
     // o cliente não consegue mudar o próprio status pela rota da conta
     await n.chamar('PUT', '/v1/conta', { token: s.access_token, corpo: { nome: 'X', status: 'ativa', pago_ate: '2099-01-01', super_admin: 1 } });
-    assert.equal((await situacao()).pago_ate, somarMeses(hoje, 1));
+    assert.equal((await situacao()).pago_ate, mensal(hoje, 1));
   });
 
   await t.test('rotina periódica: conta ativa com pago_ate < hoje vira "atrasada" (sem tolerância)', async () => {

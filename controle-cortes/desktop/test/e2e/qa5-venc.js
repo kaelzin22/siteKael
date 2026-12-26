@@ -1,8 +1,8 @@
 'use strict';
 // QA5 — a assinatura no dia a dia (app REAL): faltando 2 dias aparece o aviso pequeno "2 dias para vencer" no canto;
-// no outro dia "1 dia para vencer"; depois "Vence hoje". Clicar abre o pagamento (antecipado soma +1 mês ao período).
+// no outro dia "1 dia para vencer"; depois "Vence hoje". Clicar abre o pagamento (antecipado soma +30 dias ao período).
 // Vence (admin põe o vencimento para ontem, como depois das 23:59:59 de Brasília) → trava na tela de pagamento;
-// paga na manhã seguinte → libera sozinho com +1 mês a partir de hoje. Admin bloqueia → trava em até ~30 s
+// paga na manhã seguinte → libera sozinho com +30 dias a partir de hoje. Admin bloqueia → trava em até ~30 s
 // ("Sua conta está bloqueada") → o cliente paga → volta sozinho (decisão do dono).
 // Rodar: cd desktop && xvfb-run -a -s "-screen 0 1400x900x24" node test/e2e/qa5-venc.js
 const L = require('./qa2-lib');
@@ -14,12 +14,11 @@ const SENHA = 'senha123';
 const limpo = (t) => String(t).replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
 const hojeBR = (desloc = 0) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(Date.now() + desloc * 86400_000));
 const br = (iso) => iso.split('-').reverse().join('/');
+// QA 27 (decisão do dono): cada mensalidade paga vale 30 dias exatos (antes, 1 mês do calendário).
 function maisUmMes(iso) {
-  const [a, m, d] = iso.split('-').map(Number);
-  const alvo = new Date(Date.UTC(a, m, 1));
-  const ult = new Date(Date.UTC(alvo.getUTCFullYear(), alvo.getUTCMonth() + 1, 0)).getUTCDate();
-  alvo.setUTCDate(Math.min(d, ult));
-  return alvo.toISOString().slice(0, 10);
+  const x = new Date(iso + 'T00:00:00Z');
+  x.setUTCDate(x.getUTCDate() + 30);
+  return x.toISOString().slice(0, 10);
 }
 const syncAgora = (pc) => pc.w.evaluate(() => window.cc.sync.agora().catch((e) => ({ erro: e.codigo })));
 

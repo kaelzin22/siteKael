@@ -6,7 +6,9 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { subirNuvem, novoCorte } = require('./ajuda');
 const { verificarLicenca } = require('../lib/licenca');
-const { somarMeses, hojeBrasil, fimDoDiaBrasil } = require('../lib/util');
+const { hojeBrasil, fimDoDiaBrasil, somarDias } = require('../lib/util');
+// QA 27 (decisão do dono): cada mensalidade/"+1 mês" = 30 dias exatos.
+const mensal = (data, n) => somarDias(data, 30 * n);
 
 const HORA = 3600_000;
 const MIN = 60_000;
@@ -166,14 +168,14 @@ test('depois do teste: mensagem própria, mesmo bloqueio; paga e continua com to
   const pg = await n.chamar('POST', '/v1/pagamento/simular', { token: s.access_token });
   assert.equal(pg.status, 200, JSON.stringify(pg.dados));
   const hoje = hojeBrasil(new Date(relogio.t));
-  assert.equal(pg.dados.pago_ate, somarMeses(hoje, 1));
+  assert.equal(pg.dados.pago_ate, mensal(hoje, 1));
   const e = await eu(n, s);
   assert.equal(e.dados.conta.licenca_ativa, true);
   assert.equal(e.dados.conta.teste_acabou, false);
   assert.equal(e.dados.conta.em_teste, false);
   assert.equal(e.dados.conta.status, 'ativa');
   const p = lic(e.dados.licenca);
-  assert.equal(p.valido_ate, fimDoDiaBrasil(somarMeses(hoje, 1)).toISOString());
+  assert.equal(p.valido_ate, fimDoDiaBrasil(mensal(hoje, 1)).toISOString());
   assert.equal(p.teste, undefined, 'licença paga não é do teste');
   const baixa = await usar(n, s);
   assert.equal(baixa.status, 200);
@@ -181,7 +183,7 @@ test('depois do teste: mensagem própria, mesmo bloqueio; paga e continua com to
   assert.deepEqual((await n.chamar('GET', '/v1/perfis', { token: s.access_token })).dados.map((x) => x.nome), ['Moacir']);
 
   // muito depois, quando o mês pago vence, a mensagem é a normal (pagou depois do teste)
-  relogio.t = fimDoDiaBrasil(somarMeses(hoje, 1)).getTime() + HORA;
+  relogio.t = fimDoDiaBrasil(mensal(hoje, 1)).getTime() + HORA;
   const v = await usar(n, s);
   assert.equal(v.status, 402);
   assert.notEqual(v.dados.erro, MSG);
@@ -194,19 +196,19 @@ test('pagar durante o teste não soma as horas do teste; conta já paga recebe o
   const a = await n.registrar();
   assert.equal((await dar(a.conta.id, 72)).status, 200);
   let pg = await n.chamar('POST', '/v1/pagamento/simular', { token: a.access_token });
-  assert.equal(pg.dados.pago_ate, '2027-01-26', 'mês contado de hoje (26/12), não do fim do teste (29/12)');
+  assert.equal(pg.dados.pago_ate, '2027-01-25', '30 dias contados de hoje (26/12), não do fim do teste (29/12)');
   let e = await eu(n, a);
   assert.equal(e.dados.conta.em_teste, false, 'o acesso agora vem do pagamento');
-  assert.equal(lic(e.dados.licenca).valido_ate, fimDoDiaBrasil('2027-01-26').toISOString());
+  assert.equal(lic(e.dados.licenca).valido_ate, fimDoDiaBrasil('2027-01-25').toISOString());
 
-  // paga quase no fim de um teste de 72 h (dia 29/12): mês a partir de 29/12
+  // paga quase no fim de um teste de 72 h (dia 29/12): 30 dias a partir de 29/12
   const b = await n.registrar();
   assert.equal((await dar(b.conta.id, 72)).status, 200);
   relogio.t = T0 + 70 * HORA; // 29/12 10:00 de Brasília
   pg = await n.chamar('POST', '/v1/pagamento/simular', { token: b.access_token });
-  assert.equal(pg.dados.pago_ate, '2027-01-29');
+  assert.equal(pg.dados.pago_ate, '2027-01-28');
 
-  // conta já paga (até 26/01) recebe 24 h de teste: nada muda
+  // conta já paga (até 25/01) recebe 24 h de teste: nada muda
   relogio.t = T0;
   const c = await n.registrar();
   await n.liberar(c.conta.id);

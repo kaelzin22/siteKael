@@ -114,7 +114,7 @@ const ESQUEMA = `
       id TEXT PRIMARY KEY,
       recebido_em TEXT NOT NULL
     );
-    -- Pagamentos recebidos (cada pagamento_id credita 1 mês uma única vez). É o histórico da assinatura.
+    -- Pagamentos recebidos (cada pagamento_id credita 1 mensalidade = 30 dias, uma única vez). É o histórico da assinatura.
     CREATE TABLE IF NOT EXISTS pagamentos (
       pagamento_id TEXT PRIMARY KEY,
       conta_id TEXT NOT NULL REFERENCES contas(id) ON DELETE CASCADE,
@@ -283,9 +283,19 @@ function migrar(db) {
   // QA 25: por que o pagamento está estornado ('reembolso', 'contestacao', 'dinheiro'; vírgulas) — cada "desfeito" só
   // desfaz o próprio motivo. 'contestacao_ganha' marca que a contestação já foi ganha.
   if (!colPagamentos.includes('estorno_motivos')) db.exec('ALTER TABLE pagamentos ADD COLUMN estorno_motivos TEXT');
-  // QA 26: quando o mês deste pagamento foi creditado de novo (estorno desfeito). NULL = no pago_em. O estorno de outro
-  // pagamento precisa saber em que dia este mês entrou na conta (não pode tirar dias que ele não usou como base).
+  // QA 26: quando o mês deste pagamento foi creditado de novo. NULL = no pago_em. O estorno de outro pagamento precisa
+  // saber em que dia este mês entrou na conta (não pode tirar dias que ele não usou como base). QA 27: só a mesma
+  // cobrança paga de novo depois de "recebimento em dinheiro desfeito" grava isto (dinheiro novo = mês novo a partir de
+  // hoje); estorno negado/contestação ganha devolve o mês ao lugar dele (pago_em, ou o creditado_em que ele já tinha).
   if (!colPagamentos.includes('creditado_em')) db.exec('ALTER TABLE pagamentos ADD COLUMN creditado_em TEXT');
+  // QA 27: qual pagamento travou a conta com a mensagem de estorno (contas.estornado_em). NULL em contas antigas: compara
+  // pelo horário do estorno. Estorno negado/contestação ganha de um mês que já passou só tira a mensagem se foi ELE.
+  if (!colContas.includes('estornado_por')) db.exec('ALTER TABLE contas ADD COLUMN estornado_por TEXT');
+  // QA 27 (decisões do dono): reembolso PARCIAL não tira o acesso, só fica anotado no histórico; cobrança apagada no
+  // Asaas (PAYMENT_DELETED) não é reaproveitada quando o cliente clica em "Pagar" de novo.
+  if (!colPagamentos.includes('reembolso_parcial_em')) db.exec('ALTER TABLE pagamentos ADD COLUMN reembolso_parcial_em TEXT');
+  const colCobrancas2 = db.prepare("SELECT name FROM pragma_table_info('cobrancas')").all().map((c) => c.name);
+  if (!colCobrancas2.includes('apagada_em')) db.exec('ALTER TABLE cobrancas ADD COLUMN apagada_em TEXT');
 }
 
 /** Executa fn dentro de uma transação (BEGIN IMMEDIATE), com rollback em caso de erro. */

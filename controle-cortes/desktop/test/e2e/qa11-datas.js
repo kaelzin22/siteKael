@@ -16,13 +16,11 @@ const URL_DEMO = 'file://' + path.join(RENDERER, 'index.html');
 const R = { n: 0, ok: (t) => console.log('OK   ' + t), bug: (t) => { R.n++; console.log('BUG  ' + t); }, info: (t) => console.log('INFO ' + t) };
 const checa = (cond, t) => R[cond ? 'ok' : 'bug'](t);
 
-// Mesmo cálculo da nuvem (nuvem/lib/util.js somarMeses).
-function somarMesesNuvem(data, meses) {
-  const [a, m, d] = data.split('-').map(Number);
-  const alvo = new Date(Date.UTC(a, m - 1 + meses, 1));
-  const ultimoDia = new Date(Date.UTC(alvo.getUTCFullYear(), alvo.getUTCMonth() + 1, 0)).getUTCDate();
-  alvo.setUTCDate(Math.min(d, ultimoDia));
-  return alvo.toISOString().slice(0, 10);
+// Mesmo cálculo da nuvem (QA 27, decisão do dono): cada mensalidade e o "+1 mês" do admin valem 30 dias exatos.
+function maisUmaMensalidade(data) {
+  const x = new Date(data + 'T00:00:00Z');
+  x.setUTCDate(x.getUTCDate() + 30);
+  return x.toISOString().slice(0, 10);
 }
 const br = (iso) => iso.split('-').reverse().join('/');
 
@@ -145,7 +143,7 @@ async function rodar(browser, fuso) {
     await p.click('.modal button[type=submit]');
     await p.waitForSelector('.modal', { state: 'detached' }); await p.waitForTimeout(400);
     const real = await p.evaluate(async (id) => (await window.cc.admin.clientes()).find((x) => (x.conta_id || x.id) === id).pago_ate, conta);
-    const esperado = somarMesesNuvem(base > hojeBr ? base : hojeBr, 1);
+    const esperado = maisUmaMensalidade(base > hojeBr ? base : hojeBr);
     checa(prev === br(esperado) && real === esperado, `${fuso}: +1 mês de ${br(base)} → prévia ${prev}, gravado ${real && br(real)} (nuvem: ${br(esperado)})`);
   }
   // Date fields no modal "Definir vencimento": inválido não salva

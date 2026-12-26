@@ -108,15 +108,15 @@ test('jornada completa do cliente: cadastro → pagamento → perfis → cortes 
     assert.equal(pag.status, 'pendente');
   });
 
-  await t.test('2. paga (simulado): libera na hora, 1 mês a partir de hoje', async () => {
+  await t.test('2. paga (simulado): libera na hora, 30 dias a partir de hoje', async () => {
     const r = await P1.nucleo.pagamento.simular();
     assert.equal(r.ok, true);
-    assert.equal(r.pago_ate, '2028-03-29');
+    assert.equal(r.pago_ate, '2028-03-30'); // QA 27: 29/02 + 30 dias
     const est = await P1.nucleo.estadoLogin();
     assert.equal(est.precisaPagar, false);
     assert.equal(est.conta.status, 'ativa');
-    assert.equal(est.conta.pago_ate, '2028-03-29');
-    assert.equal(est.conta.dias_restantes, 29);
+    assert.equal(est.conta.pago_ate, '2028-03-30');
+    assert.equal(est.conta.dias_restantes, 30);
     assert.equal(P1.ultimo().precisaPagar, false, 'a tela é avisada');
     const pag = await P1.nucleo.pagamento.estado();
     assert.equal(pag.historico.length, 1);
@@ -311,13 +311,13 @@ test('jornada completa do cliente: cadastro → pagamento → perfis → cortes 
 
   await t.test('9. a assinatura vence: o que funciona sem internet e o que trava; nada se perde', async () => {
     const A = P['Escritório'];
-    // 29/03 às 23:00 em Brasília: ainda vale; A fica sem internet e registra um corte
-    tempo.ms = Date.parse('2028-03-30T02:00:00Z');
+    // 30/03 às 23:00 em Brasília: ainda vale; A fica sem internet e registra um corte
+    tempo.ms = Date.parse('2028-03-31T02:00:00Z');
     A.rede.offline = true;
     await A.nucleo.cortes.criar(CORTE('A-ultimo-dia', hoje()));
     assert.equal((await A.nucleo.estadoLogin()).conta.dias_restantes, 0);
-    // 30/03 00:00:01 em Brasília: venceu
-    tempo.ms = Date.parse('2028-03-30T03:00:01Z');
+    // 31/03 00:00:01 em Brasília: venceu
+    tempo.ms = Date.parse('2028-03-31T03:00:01Z');
     await recusa(A.nucleo.cortes.criar(CORTE('A-depois', hoje())), 'ASSINATURA_INATIVA', /pagamento/i);
     await recusa(A.nucleo.cortes.pesquisar({}), 'ASSINATURA_INATIVA');
     await recusa(A.nucleo.estoque.resumo(), 'ASSINATURA_INATIVA');
@@ -350,7 +350,7 @@ test('jornada completa do cliente: cadastro → pagamento → perfis → cortes 
   await t.test('10. paga de novo: libera nos dois, dados intactos e a fila sobe', async () => {
     const A = P['Escritório'];
     const r = await A.nucleo.pagamento.simular();
-    assert.equal(r.pago_ate, '2028-04-30', '1 mês a partir de hoje (30/03)');
+    assert.equal(r.pago_ate, '2028-04-30', '30 dias a partir de hoje (31/03)');
     const est = await A.nucleo.estadoLogin();
     assert.equal(est.precisaPagar, false);
     await A.nucleo.perfis.escolher(perfis.Moacir.id);

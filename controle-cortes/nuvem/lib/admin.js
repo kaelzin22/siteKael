@@ -61,7 +61,7 @@ function listar(ctx, euAuth) {
 
 /**
  * PUT /v1/admin/clientes/:id {acao, senha, pago_ate?, observacao?}.
- * - mais_um_mes: +1 mês a partir de max(hoje, pago_ate), status 'ativa' (mesma regra do pagamento).
+ * - mais_um_mes: +30 dias a partir de max(hoje, pago_ate), status 'ativa' (mesma regra do pagamento — QA 27).
  * - bloquear: status 'cancelada' (bloqueia na hora, mesmo com pago_ate no futuro).
  * - desbloquear: 'ativa' se pago_ate ≥ hoje; senão continua bloqueado até pagar ('atrasada' ou 'pendente').
  * - definir_vencimento: pago_ate = YYYY-MM-DD (conta bloqueada continua bloqueada; senão o status segue a data).
@@ -97,7 +97,7 @@ async function acao(ctx, euAuth, contaId, corpo, { antesDeConferir = () => {}, a
       const status = conta.pago_ate && conta.pago_ate >= hoje ? 'ativa' : conta.pago_ate ? 'atrasada' : 'pendente';
       db.prepare('UPDATE contas SET status = ? WHERE id = ?').run(status, conta.id);
     } else if (tipo === 'definir_vencimento') {
-      // Teto de ano: perto de 9999, somar +1 mês (pagamento/mais_um_mes) gera "+010000-01" e a conta paga trava.
+      // Teto de ano: perto de 9999, somar +30 dias (pagamento/mais_um_mes) gera "+010000-01" e a conta paga trava.
       if (!dataValida(corpo.pago_ate) || corpo.pago_ate > VENCIMENTO_MAXIMO) falha(400, 'Data de vencimento inválida (use AAAA-MM-DD).', 'DADOS_INVALIDOS');
       let status = conta.status;
       if (status !== 'cancelada') {

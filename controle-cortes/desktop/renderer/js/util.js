@@ -130,13 +130,16 @@
     const p = String(nome || '?').trim().split(/\s+/).filter(Boolean).map(letras);
     return ((p[0] || ['?'])[0] + (p.length > 1 ? p[p.length - 1][0] : (p[0] || [])[1] || '')).toUpperCase();
   };
-  // Como a nuvem e o núcleo: 31/01 + 1 mês = 28/02 (último dia do mês), não 03/03.
+  // Datas do calendário: 31/01 + 1 mês = 28/02 (último dia do mês), não 03/03.
   const somarMeses = (iso, n) => {
     const [a, m, d] = String(iso || hoje()).split('-').map(Number);
     const alvo = new Date(Date.UTC(a, m - 1 + n, 1));
     alvo.setUTCDate(Math.min(d, new Date(Date.UTC(alvo.getUTCFullYear(), alvo.getUTCMonth() + 1, 0)).getUTCDate()));
     return alvo.toISOString().slice(0, 10);
   };
+  // QA 27 (decisão do dono): a mensalidade e o "+1 mês" do admin valem 30 dias exatos (como a nuvem).
+  const DIAS_MENSALIDADE = 30;
+  const somarDias = (iso, n) => { const d = new Date(String(iso || hoje()) + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
   const tempoAtras = (iso) => {
     if (!iso) return 'nunca';
     const s = Math.round((Date.now() - new Date(iso).getTime()) / 1000);
@@ -483,7 +486,7 @@
 
   Object.assign(UI, {
     h, anexar, $, $$, limpar, esc, hoje, hojeBrasil, fmtData, fmtDataHora, fmtDataHoraBrasil, fmtNum, plural, fmtReal, lerValor, temTexto, paraCentavos, valorParaCampo,
-    diasEntre, diasEmEstoque, totalCorte, VALIDADE_MIN, VALIDADE_MAX, VALIDADE_ALERTA_DIAS, situacaoValidade, resumoValidade, textoVencidos, textoAte7, iniciais, somarMeses, tempoAtras, debounce, botao, ocupado, campo, campoSenha,
+    diasEntre, diasEmEstoque, totalCorte, VALIDADE_MIN, VALIDADE_MAX, VALIDADE_ALERTA_DIAS, situacaoValidade, resumoValidade, textoVencidos, textoAte7, iniciais, somarMeses, somarDias, DIAS_MENSALIDADE, tempoAtras, debounce, botao, ocupado, campo, campoSenha,
     campoData, definirData, focar, caixaErro, mostrarErro, selo, seloCorte, avatar, estadoVazio, carregando, chave, toast, abrirModal, fecharTodosModais, aoFecharModais, temModalAberto, guardarFocoLinha,
     confirmar, pedirSenha, autocompletar, copiarTexto, norm, cliqueRepetido,
   });

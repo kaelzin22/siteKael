@@ -3,7 +3,7 @@
 'use strict';
 (function () {
   const UI = window.UI;
-  const { h, icone, limpar, botao, ocupado, campo, campoSenha, campoData, caixaErro, mostrarErro, toast, abrirModal, fmtData, fmtNum, fmtReal, fmtDataHora, tempoAtras, selo, estadoVazio, carregando, somarMeses, hojeBrasil, norm, avatar } = UI;
+  const { h, icone, limpar, botao, ocupado, campo, campoSenha, campoData, caixaErro, mostrarErro, toast, abrirModal, fmtData, fmtNum, fmtReal, fmtDataHora, tempoAtras, selo, estadoVazio, carregando, somarDias, DIAS_MENSALIDADE, hojeBrasil, norm, avatar } = UI;
   const cc = () => window.cc;
   const memoria = { busca: '', filtro: 'todos' };
 
@@ -91,7 +91,7 @@
         const up = ultimoPagamento(x);
         const dias = textoDias(x);
         const ch = (a) => ({ 'data-chave': idDe(x) + ':' + a });
-        const bMes = botao({ texto: '+1 mês', icone: 'calendarioMais', classe: 'btn-sec btn-peq', titulo: 'Dar mais um mês de acesso', attrs: ch('mes') });
+        const bMes = botao({ texto: '+1 mês', icone: 'calendarioMais', classe: 'btn-sec btn-peq', titulo: 'Dar mais 30 dias de acesso', attrs: ch('mes') });
         const bBloq = sit === 'bloqueada'
           ? botao({ texto: 'Desbloquear', icone: 'cadeadoAberto', classe: 'btn-sec btn-peq', titulo: 'Desbloquear conta', attrs: ch('bloq') })
           : botao({ texto: 'Bloquear', icone: 'bloquear', classe: 'btn-perigo-sec btn-peq', titulo: 'Bloquear acesso', attrs: ch('bloq') });
@@ -118,7 +118,7 @@
         bTeste.addEventListener('click', () => testeGratis(x, sit));
         bMes.addEventListener('click', () => {
           const base = x.pago_ate && x.pago_ate > hojeBrasil() ? x.pago_ate : hojeBrasil(); // como a nuvem (dia de Brasília)
-          const novo = somarMeses(base, 1);
+          const novo = somarDias(base, DIAS_MENSALIDADE); // 30 dias (QA 27), como a nuvem
           acao(x, { acao: 'mais_um_mes', titulo: 'Dar mais um mês', icone: 'calendarioMais', textoOk: 'Dar mais um mês',
             mensagem: `${x.nome} fica liberada até ${fmtData(novo)}. Use só em casos especiais: o pagamento normal já libera sozinho.`,
             sucesso: `${x.nome}: acesso até ${fmtData(novo)}.` });

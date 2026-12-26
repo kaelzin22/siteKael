@@ -243,6 +243,14 @@ test('tela inicial e demonstração: "Remover deste computador" avisa quando há
   await cc.fecharConta();
   const silva = (await cc.contasSalvas()).find((c) => c.usuario === 'silva');
   assert.ok(silva.pendentes > 0, JSON.stringify(silva));
+  // QA 27: a contagem é da conta (como o dados.json de cada uma): abrir e fechar a outra sem mexer não a muda, e a
+  // outra não herda as alterações da Silva.
+  const outraAntes = (await cc.contasSalvas()).find((c) => c.usuario === 'boaesperanca').pendentes;
+  await cc.entrar({ usuario: 'boaesperanca', senha: '123456' });
+  await cc.fecharConta();
+  const depois = await cc.contasSalvas();
+  assert.equal(depois.find((c) => c.usuario === 'boaesperanca').pendentes, outraAntes);
+  assert.equal(depois.find((c) => c.usuario === 'silva').pendentes, silva.pendentes);
 });
 
 // ---------- aleatório: 3 computadores, sessões derrubadas, 402, vencimento, programa morto ----------

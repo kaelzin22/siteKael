@@ -8,7 +8,9 @@ const os = require('node:os');
 const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const { subirNuvem, novoCorte } = require('./ajuda');
-const { hojeBrasil, somarMeses } = require('../lib/util');
+const { hojeBrasil, somarDias } = require('../lib/util');
+// QA 27 (decisão do dono): cada mensalidade/"+1 mês" = 30 dias exatos.
+const mensal = (data, n) => somarDias(data, 30 * n);
 const { verificarLicenca } = require('../lib/licenca');
 
 const CPF = '52998224725';
@@ -76,7 +78,7 @@ test('trocar o Asaas (modo teste → Sandbox → conta real) com o mesmo banco: 
     corpo: { id: 'evt_prd_1', event: 'PAYMENT_RECEIVED', payment: { id: r.dados.cobranca_id, value: 89.9 } },
     headers: { 'asaas-access-token': 'token-webhook-teste' },
   });
-  assert.equal((await estado(n, s)).pago_ate, somarMeses(hojeBrasil(), 1));
+  assert.equal((await estado(n, s)).pago_ate, mensal(hojeBrasil(), 1));
 });
 
 test('banco antigo (sem as colunas novas) ganha as colunas e não reaproveita o cliente sem origem', async (t) => {
@@ -122,7 +124,7 @@ async function cenario(t) {
   return { n, webhook, cobrar, pagar, conta, banco, sync };
 }
 const hoje = () => hojeBrasil();
-const mais = (m) => somarMeses(hojeBrasil(), m);
+const mais = (m) => mensal(hojeBrasil(), m);
 
 test('estorno do único pagamento: trava na hora (sync 402, licença vencida, mensagem de estorno, admin vê "estornado")', async (t) => {
   const { n, webhook, pagar, conta, sync } = await cenario(t);
@@ -170,7 +172,8 @@ test('estorno do único pagamento: trava na hora (sync 402, licença vencida, me
 
 test('todos os eventos de estorno/contestação tiram o acesso; repetidos ou fora de ordem não tiram nem dão duas vezes', async (t) => {
   const { n, webhook, pagar, banco } = await cenario(t);
-  for (const ev of ['PAYMENT_REFUNDED', 'PAYMENT_PARTIALLY_REFUNDED', 'PAYMENT_REFUND_IN_PROGRESS', 'PAYMENT_CHARGEBACK_REQUESTED',
+  // QA 27 (decisão do dono): PAYMENT_PARTIALLY_REFUNDED saiu da lista — reembolso parcial não trava (qa27-decisoes).
+  for (const ev of ['PAYMENT_REFUNDED', 'PAYMENT_REFUND_IN_PROGRESS', 'PAYMENT_CHARGEBACK_REQUESTED',
     'PAYMENT_CHARGEBACK_DISPUTE', 'PAYMENT_RECEIVED_IN_CASH_UNDONE']) {
     const s = await n.registrar();
     const pid = await pagar(s);
@@ -222,7 +225,7 @@ test('estorno de um mês antigo (já usado) não tira o mês pago depois de a co
   n.relogio.deslocamentoMs = 40 * 86400_000;     // venceu; paga de novo 40 dias depois
   const p2 = await pagar(s);
   const fim2 = banco(s).pago_ate;
-  assert.equal(fim2, somarMeses(hojeBrasil(new Date(Date.now() + 40 * 86400_000)), 1));
+  assert.equal(fim2, mensal(hojeBrasil(new Date(Date.now() + 40 * 86400_000)), 1));
   await webhook('PAYMENT_REFUNDED', p1);
   assert.equal(banco(s).pago_ate, fim2, 'o mês do 2º pagamento continua');
   assert.equal((await sync(s)).status, 200);
@@ -239,7 +242,7 @@ test('mês dado pelo admin continua quando o pagamento é estornado', async (t) 
   assert.equal(banco(s).pago_ate, mais(2));
   await webhook('PAYMENT_REFUNDED', pid);
   const fim = banco(s).pago_ate;
-  assert.ok(fim >= somarMeses(hoje(), 1) || fim >= hoje(), fim);
+  assert.ok(fim >= mensal(hoje(), 1) || fim >= hoje(), fim);
   assert.equal(banco(s).status, 'ativa');
 });
 

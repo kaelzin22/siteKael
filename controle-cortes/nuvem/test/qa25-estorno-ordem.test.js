@@ -10,7 +10,9 @@ const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const { subirNuvem } = require('./ajuda');
 const { criarNuvem } = require('../lib/app');
-const { hojeBrasil, somarMeses, somarDias } = require('../lib/util');
+const { hojeBrasil, somarDias } = require('../lib/util');
+// QA 27 (decisão do dono): cada mensalidade/"+1 mês" = 30 dias exatos.
+const mensal = (data, n) => somarDias(data, 30 * n);
 const { situacaoAcesso, MSG_ESTORNADO } = require('../lib/auth');
 
 const CPF = '52998224725';
@@ -29,7 +31,7 @@ async function cenario(t, opcoes) {
   const sync = (s) => n.chamar('GET', '/v1/sync?desde=0', { token: s.access_token });
   return { n, webhook, cobrar, pagar, banco, sync };
 }
-const mais = (m) => somarMeses(hojeBrasil(), m);
+const mais = (m) => mensal(hojeBrasil(), m);
 
 test('estorno feito + contestação + contestação ganha: NÃO devolve o mês (o dinheiro já voltou ao cliente)', async (t) => {
   const { n, webhook, pagar, banco, sync } = await cenario(t);

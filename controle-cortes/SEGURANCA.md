@@ -90,7 +90,7 @@ Riscos que continuam (conhecidos e aceitos por enquanto):
   e quase nunca ocupar vaga: até 5 computadores (o limite de cadastrados continua valendo) em vez de 3.
 - **Sem internet** não há como contar computadores em uso: um 4º/5º computador já cadastrado usa a conta
   offline até a licença vencer (as alterações dele só sobem quando houver vaga).
-- **Estorno / contestação** (QA 24, decisão do dono: "bloqueia na hora"): `PAYMENT_REFUNDED`, `PAYMENT_PARTIALLY_REFUNDED`,
+- **Estorno / contestação** (QA 24, decisão do dono: "bloqueia na hora"): `PAYMENT_REFUNDED`,
   `PAYMENT_REFUND_IN_PROGRESS`, `PAYMENT_CHARGEBACK_REQUESTED`, `PAYMENT_CHARGEBACK_DISPUTE` e
   `PAYMENT_RECEIVED_IN_CASH_UNDONE` tiram na hora o tempo que AQUELE pagamento deu (mesmo que não seja o último; os
   seguintes são recontados; mês dado pelo admin fica). Sem acesso: sync/perfis 402 com "Pagamento estornado. Para
@@ -101,6 +101,19 @@ Riscos que continuam (conhecidos e aceitos por enquanto):
   chega depois da vitória não trava de novo); "recebimento em dinheiro desfeito" volta a valer quando a mesma cobrança é
   paga de novo. `PAYMENT_RESTORED` (cobrança apagada restaurada, em aberto) não devolve nada. QA 26 (conferido contra um modelo independente das regras): o vencimento é refeito como se o pagamento estornado nunca tivesse entrado (meses pagos, mês devolvido e "+1 mês"/"definir vencimento" do admin, na ordem em que entraram) — mês que já tinha passado ou que o admin já tinha apagado não tira nada do que veio depois; a mensagem de estorno e o fim do teste grátis só quando o estorno tirou o acesso pago que a conta tinha; contestação ganha que chega antes de tudo fica guardada. Limite: o computador que está aberto e **sem internet** só trava na próxima conexão ou quando a
   licença dele vencer (no máximo o `pago_ate` que ele já tinha).
+  QA 27 (decisões do dono, conferido de novo contra o modelo independente): **estorno negado / contestação ganha devolve o
+  pagamento ao LUGAR dele** no histórico (como se nunca tivesse sido estornado) e o vencimento é refeito — antes o mês
+  entrava de novo inteiro a partir do dia do "desfeito" (mês de 29 dias usados, estornado e devolvido no dia seguinte =
+  quase um mês de graça). Mês que já passou: o acesso fica como está (precisa pagar; a mensagem de estorno sai se foi o
+  estorno DESTE pagamento que travou — `contas.estornado_por`); não desbloqueia conta bloqueada pelo admin nem devolve o
+  teste grátis que o estorno acabou. "Recebimento em dinheiro desfeito" + a mesma cobrança paga de novo continua sendo
+  dinheiro novo (30 dias a partir do novo pagamento). **Reembolso parcial (`PAYMENT_PARTIALLY_REFUNDED`) não trava** (o
+  dono devolve parte do valor, ex.: desconto): fica `reembolso_parcial` no histórico; se um "estorno em processamento"
+  (`PAYMENT_REFUND_IN_PROGRESS`, motivo próprio) já tinha travado, o parcial devolve o pagamento ao lugar dele; estorno
+  total (`PAYMENT_REFUNDED`) e contestação continuam travando. **Cada mensalidade (e o "+1 mês" do admin) = 30 dias
+  exatos** a partir de max(hoje, `pago_ate`); vencimentos já gravados não mudam. **"Pagar" de novo devolve a mesma
+  cobrança em aberto** (mesma forma e CPF/CNPJ, mesmo Asaas, não vencida, não apagada — `PAYMENT_DELETED` —, estornada
+  ou paga); dois cliques juntos esperam um pelo outro; o limite de cobranças por hora continua.
 - **Computador compartilhado (mesmo usuário do Windows)**: quem mexe nos arquivos da conta pode trocar o
   `senha_hash` do `dados.json` por um de senha que ele conhece, abrir a conta sem internet e, ao reconectar, a
   sincronização usa o refresh token guardado (o `safeStorage`/DPAPI protege contra **outro** usuário do Windows, não

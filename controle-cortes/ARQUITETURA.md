@@ -143,7 +143,7 @@ Conta aberta:
   pagamento (o núcleo agenda um timer para `valido_ate` e emite o evento `sync` com `precisaPagar: true`;
   todas as funções de cortes/estoque/perfis rejeitam `ASSINATURA_INATIVA`).
 - **Liberação automática**: webhook do Asaas (`PAYMENT_RECEIVED`/`PAYMENT_CONFIRMED`) ativa e estende
-  `pago_ate` +1 mês a partir de max(hoje, pago_ate). Enquanto `precisaPagar`, o app consulta
+  `pago_ate` +30 dias a partir de max(hoje, pago_ate) (QA 27, decisão do dono: cada mensalidade vale exatamente 30 dias; pagou dia 31 não encolhe para o dia 28). Enquanto `precisaPagar`, o app consulta
   `GET /v1/pagamento` a cada **5 s**; quando a conta fica ativa, renova a licença e emite `sync` com
   `precisaPagar: false` → a tela libera sozinha, na hora.
 - **Modo teste** (sem `ASAAS_API_KEY`, `NODE_ENV` ≠ production e fora da Render): `POST /v1/pagamento/simular` marca a
@@ -161,7 +161,7 @@ Conta aberta:
   do teste, com ou sem internet; a proteção contra relógio voltado continua igual). Quando o acesso vem do teste (ou
   o teste acabou e não há mês pago depois dele) a licença leva `teste: true` — o app sabe dar a mensagem do teste
   mesmo sem internet.
-- Teste e pagamento não se misturam: pagar durante o teste credita +1 mês a partir de max(hoje, `pago_ate`) — as
+- Teste e pagamento não se misturam: pagar durante o teste credita +30 dias a partir de max(hoje, `pago_ate`) — as
   horas do teste não são somadas. Conta já paga pode receber o teste (só faz diferença se acabar depois do pago).
 - Fim do teste = **o mesmo** que assinatura vencida (mesmo bloqueio, telas, pagamento e comportamento offline,
   código `402 ASSINATURA_INATIVA`); a única diferença é o texto: **"Seu teste grátis acabou. Agora assine para
@@ -193,7 +193,7 @@ Conta aberta:
 | `DELETE /v1/perfis/:id` | excluir (registros mantêm o nome). Exige licença ativa |
 | `GET /v1/pagamento` | `{status, pago_ate, dias_restantes, licenca_ativa, valor_centavos, cobranca_atual, modo_teste, historico:[{pago_em, valor_centavos, forma, referencia}]}` |
 | `POST /v1/pagamento/simular` | só modo teste → `{ok, pago_ate}` |
-| `PUT /v1/admin/clientes/:conta_id` | `{acao, senha, pago_ate?, observacao?}` — **`senha` do admin obrigatória** (`SENHA_INCORRETA`). `acao`: `mais_um_mes` (+1 mês a partir de max(hoje,pago_ate), status ativa), `bloquear` (status `cancelada`), `desbloquear` (status ativa se pago_ate ≥ hoje, senão continua bloqueado até pagar), `definir_vencimento` (`pago_ate` YYYY-MM-DD), `observacao`, `teste_gratis` (`horas`: 24, 48 ou 72 — ver "Teste grátis") |
+| `PUT /v1/admin/clientes/:conta_id` | `{acao, senha, pago_ate?, observacao?}` — **`senha` do admin obrigatória** (`SENHA_INCORRETA`). `acao`: `mais_um_mes` (+30 dias a partir de max(hoje,pago_ate), status ativa — o botão continua "+1 mês"), `bloquear` (status `cancelada`), `desbloquear` (status ativa se pago_ate ≥ hoje, senão continua bloqueado até pagar), `definir_vencimento` (`pago_ate` YYYY-MM-DD), `observacao`, `teste_gratis` (`horas`: 24, 48 ou 72 — ver "Teste grátis") |
 | `GET /v1/admin/clientes` | `[{conta_id, nome, usuario, perfis:[nome], status, pago_ate, dias_restantes, licenca_ativa, teste_ate, em_teste, teste_acabou, aparelhos, cortes, ultimo_pagamento, criado_em, ultimo_acesso, observacao}]` |
 
 Cortes: campos `entrada_por`, `saida_por`, `alterado_por` (texto, nome do perfil, ≤40) enviados pelo app.
@@ -274,7 +274,7 @@ Dados locais: `userData/contas/<usuario>/dados.json`; backup em `Documentos/BN E
     apresentado duas vezes juntas); qualquer outro reuso revoga a família (`SESSAO_REVOGADA`) — inclusive dono e
     ladrão alternando renovações. O app só encerra a sessão com 401 `SESSAO_INVALIDA`/`SESSAO_REVOGADA`.
 - **Aviso de vencimento**: só nos **últimos 2 dias** ("2 dias para vencer", "1 dia para vencer", "Vence hoje"), pequeno,
-  vermelho claro, no canto inferior direito; clicar abre o pagamento (pagar antes soma +1 mês ao período já pago).
+  vermelho claro, no canto inferior direito; clicar abre o pagamento (pagar antes soma +30 dias ao período já pago).
 - **Nomes na tela (dez/2026)**: o usuário vê **produto/produtos** (antes "corte") e **item/itens** (antes "peça"),
   no masculino ("o produto", "nenhum item", "1 item"); nunca "lote". Vale para telas, demonstração e mensagens de erro
   do núcleo e da nuvem ("Produto não encontrado.", "Valor por item inválido."). **Nomes internos não mudam**: tabela
@@ -414,7 +414,7 @@ Erros: `{ "erro": "mensagem em português", "codigo": "CODIGO" }`.
 | `POST /v1/sync` | `{mudancas:[corte,...]}` → `{aplicadas:[{id, rev}], rev_atual}`. Última escrita vence. Exige licença ativa |
 | `GET /v1/pagamento` | `{status, pago_ate, valor_centavos, cobranca_atual}` |
 | `POST /v1/pagamento` | `{forma: "PIX" \| "BOLETO", cpf_cnpj, nome}` → `{cobranca_id, forma, valor_centavos, vencimento, pix_copia_cola?, pix_qrcode_base64?, boleto_url?, linha_digitavel?, modo_teste}` |
-| `POST /v1/webhooks/asaas` | chamado pelo Asaas. Valida header `asaas-access-token` = `ASAAS_WEBHOOK_TOKEN`. `PAYMENT_RECEIVED`/`PAYMENT_CONFIRMED` → conta `ativa`, `pago_ate += 1 mês` |
+| `POST /v1/webhooks/asaas` | chamado pelo Asaas. Valida header `asaas-access-token` = `ASAAS_WEBHOOK_TOKEN`. `PAYMENT_RECEIVED`/`PAYMENT_CONFIRMED` → conta `ativa`, `pago_ate += 30 dias`. `PAYMENT_PARTIALLY_REFUNDED` só anota (`reembolso_parcial` no histórico); `PAYMENT_DELETED`/`PAYMENT_RESTORED` marcam/desmarcam a cobrança como apagada (ver SEGURANCA.md, estorno) |
 | `GET /v1/admin/clientes` | (super admin) lista contas: nome do dono, usuários, status, pago_ate, aparelhos, nº de cortes, último acesso |
 | `PUT /v1/admin/clientes/:conta_id` | (super admin) `{status?, pago_ate?, observacao?}` — liberar/bloquear manualmente |
 
@@ -507,7 +507,7 @@ quem os ignora) e decisões que não estavam escritas. Onde o resto do documento
 - **Banco v3**: `contas` tem `nome`, `usuario` (único, sem diferenciar maiúsculas), `senha_hash`, `status`,
   `pago_ate`, `super_admin`; `perfis` só `id`, `conta_id`, `nome` (+ `nome_chave` minúsculo, único por conta);
   `sessoes` é por conta; `cortes.alterado_por`; tabela `pagamentos` (pagamentos recebidos = histórico; também
-  garante que cada pagamento credita 1 mês uma vez só). Um `nuvem.db` da v2 encontrado ao subir é renomeado
+  garante que cada pagamento credita 30 dias uma vez só). Um `nuvem.db` da v2 encontrado ao subir é renomeado
   para `nuvem-v2-<data>.db.bak` e um banco v3 novo é criado (não havia clientes em produção).
 - **Sessão** = `{access_token, refresh_token, access_expira_em, conta, perfis, licenca}`; `conta` =
   `{id, nome, usuario, status, pago_ate, dias_restantes, licenca_ativa, super_admin}`.
@@ -533,7 +533,7 @@ quem os ignora) e decisões que não estavam escritas. Onde o resto do documento
   (cobrança) no Asaas; `cobranca_atual` = última cobrança não paga e não vencida. Cobrança: Pix vence amanhã,
   boleto em 3 dias. CPF/CNPJ validados. Super admin → `400 NAO_PRECISA_PAGAR` (gerar e simular).
 - **Webhook e simulação usam a mesma função** (`processarEventoPagamento`): idempotente por id do evento e por
-  id do pagamento; credita 1 mês a partir de max(hoje, `pago_ate`), status `ativa`, grava em `pagamentos`.
+  id do pagamento; credita 30 dias a partir de max(hoje, `pago_ate`), status `ativa`, grava em `pagamentos`. QA 27: `POST /v1/pagamento` devolve a MESMA cobrança em aberto da conta (mesma forma, mesmo CPF/CNPJ, mesmo Asaas, não vencida, não apagada/estornada/paga) em vez de criar outra; cliques simultâneos da mesma conta esperam um pelo outro (uma cobrança só). O limite de cobranças por hora continua.
   `POST /v1/pagamento/simular` marca como paga a `cobranca_atual`; se não houver, cria uma cobrança Pix de teste
   antes. Só é registrada quando `ctx.modoTeste` (sem `ASAAS_API_KEY` **e** `NODE_ENV` ≠ production); fora disso
   responde `404 NAO_ENCONTRADO` como rota inexistente. `modo_teste` em `GET /v1/pagamento` segue a mesma regra.
@@ -619,6 +619,12 @@ quem os ignora) e decisões que não estavam escritas. Onde o resto do documento
   conta recriada), se o backup existente tem cortes que ela não tem, ele é copiado para
   `backup-controle-cortes-anterior-<data-hora>.json` (mesma pasta) antes de ser sobrescrito. `backup.carregar` recusa
   backup de outra conta (`BACKUP_INVALIDO`). Uma cópia em memória por conta (sair e entrar de novo não cria outra).
+- **Arquivo da conta estragado (QA 27)**: `dados.json` que não pôde ser lido/entendido (defeito no disco `EIO`, arquivo
+  cortado, lixo, formato errado) é guardado como `dados.json.corrompido-AAAA-MM-DD_HH-MM-SS` (mesma pasta; renomeia, ou
+  copia se não der) por `store.criar` ANTES de a cópia nova gravar; ficam só as 3 mais novas. Sem conseguir guardar a
+  cópia: erro (`ARQUIVO_OCUPADO`) e nada é gravado. A resposta do login traz `dadosRecuperados: true` uma vez e a tela
+  mostra o aviso "Dados deste computador recuperados"; os dados voltam da nuvem. "Versão mais nova" (`VERSAO_NOVA`) e
+  arquivo em uso não contam como estragado (nada é mexido). A tela inicial só olha: não mexe no arquivo.
 - **Datas (decisão do produto)**: a **baixa é sempre no dia do clique** — `cortes.darBaixa(id)` ignora qualquer data
   recebida e usa hoje (ou a data de entrada, se ela vier "do futuro" de outro computador); a tela não tem campo de data
   na baixa. `cortes.editar` **não altera `data_saida`** (o campo é ignorado). A **data de entrada** vai de **12 meses

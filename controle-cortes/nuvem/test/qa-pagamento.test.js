@@ -3,7 +3,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { subirNuvem } = require('./ajuda');
-const { hojeBrasil, somarMeses } = require('../lib/util');
+const { hojeBrasil, somarDias } = require('../lib/util');
+// QA 27 (decisão do dono): cada mensalidade/"+1 mês" = 30 dias exatos.
+const mensal = (data, n) => somarDias(data, 30 * n);
 
 const CPF = '52998224725';
 
@@ -25,7 +27,7 @@ test('QA pagamento: webhook não credita com valor inválido nem pagamento avuls
     assert.equal((await status(s)).status, 'pendente');
     // o pagamento certo continua funcionando depois
     await webhook({ id: 'evt_txt_ok', event: 'PAYMENT_RECEIVED', payment: { id: pid, value: 89.9 } });
-    assert.equal((await status(s)).pago_ate, somarMeses(hojeBrasil(), 1));
+    assert.equal((await status(s)).pago_ate, mensal(hojeBrasil(), 1));
   });
 
   await t.test('pagamento sem cobrança nossa (só externalReference) precisa ter o valor da mensalidade', async () => {

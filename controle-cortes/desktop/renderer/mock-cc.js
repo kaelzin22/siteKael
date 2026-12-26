@@ -45,8 +45,8 @@
   const diaBr = (n) => { const d = new Date(hojeBr() + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
   const isoEm = (data, hora) => new Date(`${data}T${hora}`).toISOString();
   const diasEntre = (a, b) => Math.round((Date.parse(b + 'T12:00:00') - Date.parse(a + 'T12:00:00')) / 86400000);
-  // Como a nuvem: 31/01 + 1 mês = 28/02 (último dia do mês).
-  const somarMes = (iso) => { const [a, m, d] = iso.split('-').map(Number); const x = new Date(Date.UTC(a, m, 1)); x.setUTCDate(Math.min(d, new Date(Date.UTC(a, m + 1, 0)).getUTCDate())); return x.toISOString().slice(0, 10); };
+  // Como a nuvem (QA 27, decisão do dono): cada mensalidade paga e o "+1 mês" do admin valem 30 dias exatos.
+  const somarMes = (iso) => { const x = new Date(iso + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() + 30); return x.toISOString().slice(0, 10); };
   // Como o núcleo (lib/corte.js normalizar): sem acento, minúsculas, espaços repetidos contam como um.
   const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
   const copia = (o) => (o == null ? o : JSON.parse(JSON.stringify(o)));
@@ -155,7 +155,10 @@
   let timerVencer = null, timerAprovar = null, jaVenceu = false;
   let ultimoBackup = new Date(Date.now() - 12 * 60e3).toISOString();
   // Alterações que não subiram quando a conta fechou (como o dados.json guarda): "Remover deste computador" avisa (QA 26).
+  // Por conta, como no programa (QA 27: a contagem era uma só para o computador e a outra conta, aberta e fechada sem
+  // mexer, "herdava" as alterações da primeira). Sem internet cada conta salva começa com as 2 da demonstração.
   const pendentesGuardados = {};
+  if (!online) salvas.forEach((u) => { pendentesGuardados[u] = 2; });
   const guardarPendentes = () => { if (sessao) pendentesGuardados[sessao.usuario] = sync.pendentes; };
   const sync = { online, pendentes: online ? 0 : 2, ultimaSync: new Date(Date.now() - 4 * 60e3).toISOString(), sincronizando: false, erro: null, recebidos: 0 };
   const ouvintes = {};
@@ -329,7 +332,7 @@
   // ---------------- v4: e-mail da empresa, autorização de computador, PIN (como a nuvem, tudo em memória) ----------------
   const MIN = 60e3;
   // Opções do painel Demonstração.
-  const DEMO = { computadorNovo: false, semInternetAbrir: false, contaSemEmail: false };
+  const DEMO = { computadorNovo: false, semInternetAbrir: false, contaSemEmail: false, dadosDanificados: false };
   const caixaEntrada = []; // e-mails que a "nuvem" mandou (mais novo primeiro): {id, para, assunto, texto, quando, botoes}
   let aoMudarCaixa = () => {};
   const mascarar = (email) => { const [u, d] = String(email || '').split('@'); return u && d ? u[0] + '***@' + d : null; };
@@ -368,11 +371,16 @@
   function abrirSessao(usuario, manterConectado) {
     const c = contas[usuario];
     sessao = { usuario, perfilId: null }; lembrar(usuario);
-    delete pendentesGuardados[usuario]; // abrir a conta exige internet: o que estava na fila sobe
+    // A fila é da conta aberta: com internet o que estava nela sobe; sem internet (cenário "offline", a internet cai
+    // logo depois de abrir) continua a da própria conta.
+    sync.pendentes = sync.online ? 0 : (pendentesGuardados[usuario] || 0);
+    delete pendentesGuardados[usuario];
     manter[usuario] = !!manterConectado;
     c.ultimo_acesso = agoraIso();
     const a = c.aparelhos.find((x) => ehEste(c, x)); if (a) { a.ultimo_acesso = agoraIso(); a.em_uso = true; }
     aoAbrirConta();
+    // QA 27 (como o núcleo): o arquivo da conta neste computador estava estragado — cópia guardada, dados da nuvem.
+    if (DEMO.dadosDanificados) { DEMO.dadosDanificados = false; return { ...estadoLogin(), dadosRecuperados: true }; }
     return estadoLogin();
   }
   // Computador novo: e-mail com Permitir/Bloquear (30 min, uso único; reenviar mata o link anterior).
@@ -809,7 +817,7 @@
         return {
           status: statusEfetivo(c), pago_ate: c.pago_ate, dias_restantes: diasRestantes(c), licenca_ativa: ativa(c), ...camposTeste(c),
           valor_centavos: MENSALIDADE, modo_teste: true, historico: copia(c.historico),
-          cobranca_atual: cob ? (({ usuario, ...r }) => copia(r))(cob) : null,
+          cobranca_atual: cob ? (({ usuario, doc, ...r }) => copia(r))(cob) : null,
         };
       },
       async gerar({ forma, cpf_cnpj, nome } = {}) {
@@ -820,14 +828,18 @@
         const dig = String(cpf_cnpj || '').replace(/\D/g, '');
         if (dig.length !== 11 && dig.length !== 14) throw falha('CPF ou CNPJ inválido.', 'DADOS_INVALIDOS');
         if (!String(nome || '').trim()) throw falha('Informe o nome do pagador.', 'DADOS_INVALIDOS');
-        const base = { cobranca_id: 'pay_' + uuid().slice(0, 8), forma, valor_centavos: MENSALIDADE, vencimento: forma === 'PIX' ? diasFrente(1) : diasFrente(3), modo_teste: true, usuario: c.usuario };
+        // Como a nuvem (QA 27): "Pagar" de novo devolve a MESMA cobrança em aberto (mesma forma e CPF/CNPJ, não vencida).
+        if (cobranca && cobranca.usuario === c.usuario && cobranca.forma === forma && cobranca.doc === dig && cobranca.vencimento >= hojeBr()) {
+          const { usuario, doc, ...r } = cobranca; return copia(r);
+        }
+        const base = { cobranca_id: 'pay_' + uuid().slice(0, 8), forma, valor_centavos: MENSALIDADE, vencimento: forma === 'PIX' ? diasFrente(1) : diasFrente(3), modo_teste: true, usuario: c.usuario, doc: dig };
         cobranca = forma === 'PIX'
           ? { ...base, pix_copia_cola: '00020126580014br.gov.bcb.pix0136a1b2c3d4-0000-4000-8000-teste00000000520400005303986540589.905802BR5915CONTROLE CORTES6009SAO PAULO62070503***6304ABCD', pix_qrcode_base64: QR_TESTE }
           : { ...base, boleto_url: 'https://sandbox.asaas.com/b/pdf/teste', linha_digitavel: '23793.38128 60082.677139 66000.063307 9 98760000008990' };
         clearTimeout(timerAprovar);
         const u = c.usuario;
         timerAprovar = setTimeout(() => { if (cobranca && cobranca.usuario === u) { console.info('[mock-cc] pagamento aprovado sozinho'); aprovarPagamento(u); } }, AUTO_APROVAR_MS);
-        const { usuario, ...r } = cobranca; return copia(r);
+        const { usuario, doc, ...r } = cobranca; return copia(r);
       },
       async simular() {
         await espera(300);
@@ -1075,6 +1087,7 @@
       }),
       alternar('Sem internet ao abrir', 'semInternetAbrir', (l) => avisoDemo(l ? 'Tente abrir uma conta (com ou sem "Manter conectado").' : '')),
       item('Próximo login: conta antiga sem e-mail', () => { DEMO.contaSemEmail = true; avisoDemo('Saia da conta e entre de novo: o programa vai pedir o e-mail da empresa.'); }),
+      item('Próximo login: dados deste computador danificados', () => { DEMO.dadosDanificados = true; avisoDemo('Saia da conta e entre de novo: aparece o aviso de dados recuperados.'); }),
       item('Outro computador bloqueou este', () => {
         if (!sessao) { avisoDemo('Abra uma conta primeiro.'); return; }
         const c = contas[sessao.usuario]; const este = c.aparelhos.find((a) => ehEste(c, a));

@@ -1,7 +1,7 @@
 'use strict';
 // QA3 — muitos cortes (~200) num computador REAL: Home "Mostrar mais/menos", Pesquisa (contagens e ordem de cada filtro),
 // Estoque (cards de totais, painel por cliente, filtro, ordenação "Dias em estoque" nos dois sentidos) conferidos contra
-// os dados; e o aviso de vencimento (2/1/0 dias) → pagamento antecipado com "Voltar ao sistema" e +1 mês somado.
+// os dados; e o aviso de vencimento (2/1/0 dias) → pagamento antecipado com "Voltar ao sistema" e +30 dias somados.
 // Rodar: cd desktop && xvfb-run -a -s "-screen 0 1400x900x24" node test/e2e/qa3-estoque.js
 const L = require('./qa2-lib');
 
@@ -143,8 +143,9 @@ const num = (s) => Number(String(s).replace(/[^\d,]/g, '').replace(',', '.'));
     const okTxt = await w.textContent('.pag-ok');
     await L.esperarFase(A, 'app', 10000);
     const novo = await w.evaluate(() => window.UI.app.estado.login.conta.pago_ate);
-    const esperadoMes = (() => { const x = new Date(hojeBR(2) + 'T12:00:00'); x.setMonth(x.getMonth() + 1); return x.toISOString().slice(0, 10); })();
-    if (novo === esperadoMes) R.ok(`pagar antes: ${hojeBR(2)} + 1 mês = ${novo} ("${okTxt.replace(/\s+/g, ' ').trim()}")`); else R.bug(`pagar antes: pago_ate ${novo}, esperado ${esperadoMes}`);
+    // QA 27 (decisão do dono): cada mensalidade paga vale 30 dias exatos.
+    const esperadoMes = (() => { const x = new Date(hojeBR(2) + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() + 30); return x.toISOString().slice(0, 10); })();
+    if (novo === esperadoMes) R.ok(`pagar antes: ${hojeBR(2)} + 30 dias = ${novo} ("${okTxt.replace(/\s+/g, ' ').trim()}")`); else R.bug(`pagar antes: pago_ate ${novo}, esperado ${esperadoMes}`);
     if (await w.$('.faixa:not([hidden])')) R.bug('aviso continua depois de pagar'); else R.ok('aviso some depois de pagar');
     for (const [dias, t] of [[1, '1 dia para vencer'], [0, 'Vence hoje'], [3, null]]) {
       await L.admin(amb, 'definir_vencimento', U, { pago_ate: hojeBR(dias) });
